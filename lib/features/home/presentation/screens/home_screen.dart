@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/places_service.dart';
-import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/home/presentation/widgets/trip_card.dart';
@@ -49,7 +48,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final colorScheme = theme.colorScheme;
     final recentTrips = ref.watch(recentTripsProvider);
     final placesService = ref.watch(placesServiceProvider);
-    final mq = MediaQuery.of(context);
 
     return Scaffold(
       body: CustomScrollView(

@@ -10,7 +10,7 @@ class CustomMarkerPainter {
   }) async {
     final bgColor = isSelected ? const Color(0xFF138A7D) : Colors.white;
     final textColor = isSelected ? Colors.white : const Color(0xFF1D1B16);
-    final borderColor = isSelected ? const Color(0xFFFFCF36) : const Color(0xFFE5E2D0);
+    final borderColor = isSelected ? const Color(0xFFE8B730) : const Color(0xFFECECE8);
 
     final textPainter = TextPainter(
       text: TextSpan(
@@ -103,7 +103,7 @@ class CustomMarkerPainter {
     final label = name.length > 18 ? '${name.substring(0, 15)}...' : name;
     final bgColor = isSelected ? const Color(0xFF138A7D) : Colors.white;
     final textColor = isSelected ? Colors.white : const Color(0xFF1D1B16);
-    final accentColor = isSelected ? const Color(0xFFFFCF36) : _categoryAccent(category);
+    final accentColor = isSelected ? const Color(0xFFE8B730) : _categoryAccent(category);
 
     final dotSize = 8.0 * devicePixelRatio;
     final dotGap = 6.0 * devicePixelRatio;
@@ -154,7 +154,7 @@ class CustomMarkerPainter {
     canvas.drawRRect(pillRect, bgPaint);
 
     final borderPaint = Paint()
-      ..color = isSelected ? const Color(0xFFFFCF36) : const Color(0xFFE5E2D0)
+      ..color = isSelected ? const Color(0xFFE8B730) : const Color(0xFFECECE8)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0 * devicePixelRatio;
     canvas.drawRRect(pillRect, borderPaint);
@@ -199,7 +199,7 @@ class CustomMarkerPainter {
       'restaurant' => const Color(0xFFE27D60),
       'hotel' => const Color(0xFF138A7D),
       'petrol_station' => const Color(0xFF7A7768),
-      'viewpoint' => const Color(0xFFFFCF36),
+      'viewpoint' => const Color(0xFFE8B730),
       'park' => const Color(0xFF8BC34A),
       'cafe' => const Color(0xFF795548),
       'ev_station' => const Color(0xFF4CAF50),

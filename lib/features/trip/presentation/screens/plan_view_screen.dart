@@ -174,8 +174,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                           icon: Icons.straighten_rounded,
                           value: '${totalDist.toStringAsFixed(0)} km',
                           label: 'Distance',
-                          color: colorScheme.secondary,
-                          onColor: Colors.white,
+                          color: colorScheme.primaryContainer,
+                          onColor: colorScheme.onPrimaryContainer,
                         ),
                       ),
                     if (totalDist != null) const SizedBox(width: 8),
@@ -184,9 +184,9 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                         child: _StatPill(
                           icon: Icons.schedule_rounded,
                           value: '${totalTripHrs.toStringAsFixed(1)}h',
-                          label: 'Trip Duration',
-                          color: colorScheme.primary,
-                          onColor: colorScheme.onPrimary,
+                          label: 'Duration',
+                          color: colorScheme.secondaryContainer,
+                          onColor: colorScheme.onSecondaryContainer,
                         ),
                       ),
                     if (totalTripHrs != null && totalCost != null) const SizedBox(width: 8),
@@ -196,8 +196,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                           icon: Icons.account_balance_wallet_rounded,
                           value: '₹${totalCost.toStringAsFixed(0)}',
                           label: 'Est. Cost',
-                          color: colorScheme.tertiary,
-                          onColor: Colors.white,
+                          color: colorScheme.tertiaryContainer,
+                          onColor: colorScheme.onTertiaryContainer,
                         ),
                       ),
                   ],
@@ -331,25 +331,26 @@ class _StatPill extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: onColor.withAlpha(200), size: 18),
+          Icon(icon, color: onColor.withAlpha(180), size: 18),
           const SizedBox(height: 6),
           Text(
             value,
-            style: theme.textTheme.titleMedium?.copyWith(
+            style: theme.textTheme.titleSmall?.copyWith(
               color: onColor,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
             ),
           ),
+          const SizedBox(height: 2),
           Text(
             label,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: onColor.withAlpha(180),
-              fontSize: 10,
+              color: onColor.withAlpha(160),
+              fontSize: 11,
             ),
           ),
         ],
@@ -614,18 +615,15 @@ class _BottomActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Container(
       padding: EdgeInsets.fromLTRB(
-          16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
+          20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(15),
-            blurRadius: 8,
-            offset: const Offset(0, -2),
-          ),
-        ],
+        color: colorScheme.surface,
+        border: Border(
+          top: BorderSide(color: colorScheme.outlineVariant.withAlpha(60)),
+        ),
       ),
       child: Row(
         children: [

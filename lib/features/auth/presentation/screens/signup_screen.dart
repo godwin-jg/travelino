@@ -37,9 +37,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           _passwordController.text,
           _displayNameController.text.trim(),
         );
-
-    // On success the auth stream fires and the router redirects to /home.
-    // Errors are shown inline via the watched authNotifierProvider state.
   }
 
   @override
@@ -47,59 +44,55 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final authState = ref.watch(authNotifierProvider);
     final isLoading = authState.isLoading;
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 28),
             child: Form(
               key: _formKey,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 40),
+
                   Container(
-                    width: 80,
-                    height: 80,
+                    width: 64,
+                    height: 64,
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.secondary,
-                      borderRadius: BorderRadius.circular(26),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.colorScheme.secondary.withAlpha(50),
-                          blurRadius: 20,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
+                      color: colorScheme.primary,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Icon(Icons.explore_rounded, size: 40, color: Colors.white),
+                    child: Icon(
+                      Icons.person_add_rounded,
+                      size: 32,
+                      color: colorScheme.onPrimary,
+                    ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 28),
+
                   Text(
                     'Create Account',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: theme.colorScheme.onSurface,
-                      letterSpacing: -0.5,
-                    ),
+                    style: theme.textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 6),
                   Text(
                     'Start your travel journey today',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 36),
+
                   TextFormField(
                     controller: _displayNameController,
                     textInputAction: TextInputAction.next,
                     textCapitalization: TextCapitalization.words,
                     decoration: const InputDecoration(
-                      labelText: 'Display Name',
-                      prefixIcon: Icon(Icons.person_outlined),
+                      hintText: 'Your name',
+                      prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
                     ),
                     validator: (value) {
                       if (value == null || value.trim().isEmpty) {
@@ -108,14 +101,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: 'Email',
-                      prefixIcon: Icon(Icons.email_outlined),
+                      hintText: 'Email',
+                      prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
                     ),
                     validator: (value) {
                       if (value == null || value.trim().isEmpty) {
@@ -127,19 +120,21 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outlined),
+                      hintText: 'Password',
+                      prefixIcon:
+                          const Icon(Icons.lock_outline_rounded, size: 20),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscurePassword
                               ? Icons.visibility_outlined
                               : Icons.visibility_off_outlined,
+                          size: 20,
                         ),
                         onPressed: () =>
                             setState(() => _obscurePassword = !_obscurePassword),
@@ -155,20 +150,22 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _confirmPasswordController,
                     obscureText: _obscureConfirm,
                     textInputAction: TextInputAction.done,
                     onFieldSubmitted: (_) => _handleSignUp(),
                     decoration: InputDecoration(
-                      labelText: 'Confirm Password',
-                      prefixIcon: const Icon(Icons.lock_outlined),
+                      hintText: 'Confirm password',
+                      prefixIcon:
+                          const Icon(Icons.lock_outline_rounded, size: 20),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscureConfirm
                               ? Icons.visibility_outlined
                               : Icons.visibility_off_outlined,
+                          size: 20,
                         ),
                         onPressed: () =>
                             setState(() => _obscureConfirm = !_obscureConfirm),
@@ -184,17 +181,27 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       return null;
                     },
                   ),
+
                   if (authState.hasError) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      authState.error ?? 'Something went wrong',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.error,
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: colorScheme.errorContainer.withAlpha(80),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      textAlign: TextAlign.center,
+                      child: Text(
+                        authState.error ?? 'Something went wrong',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.error,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 32),
+
+                  const SizedBox(height: 28),
                   SizedBox(
                     width: double.infinity,
                     height: 52,
@@ -202,17 +209,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       onPressed: isLoading ? null : _handleSignUp,
                       child: isLoading
                           ? const SizedBox(
-                              height: 22,
-                              width: 22,
+                              height: 20,
+                              width: 20,
                               child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
+                                strokeWidth: 2,
                                 color: Colors.white,
                               ),
                             )
-                          : const Text(
-                              'Create Account',
-                              style: TextStyle(fontSize: 16),
-                            ),
+                          : const Text('Create Account'),
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -221,7 +225,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                     children: [
                       Text(
                         'Already have an account?',
-                        style: theme.textTheme.bodyMedium,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                       TextButton(
                         onPressed: () => context.go('/login'),

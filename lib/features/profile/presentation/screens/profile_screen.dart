@@ -20,16 +20,15 @@ class ProfileScreen extends ConsumerWidget {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Profile'),
-      ),
+      appBar: AppBar(title: const Text('Profile')),
       body: profileAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.error_outline, size: 48, color: colorScheme.error),
+              Icon(Icons.cloud_off_rounded,
+                  size: 48, color: colorScheme.onSurfaceVariant),
               const SizedBox(height: 12),
               Text('Failed to load profile',
                   style: theme.textTheme.bodyLarge),
@@ -39,210 +38,127 @@ class ProfileScreen extends ConsumerWidget {
         data: (profile) {
           final displayName = profile?.displayName ?? 'Traveler';
           final email = user?.email ?? '';
-          final initial = displayName.isNotEmpty
-              ? displayName[0].toUpperCase()
-              : '?';
+          final initial =
+              displayName.isNotEmpty ? displayName[0].toUpperCase() : '?';
 
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    children: [
-                      CircleAvatar(
-                        radius: 44,
-                        backgroundColor: colorScheme.primaryContainer,
-                        backgroundImage: profile?.avatarUrl != null
-                            ? NetworkImage(profile!.avatarUrl!)
-                            : null,
-                        child: profile?.avatarUrl == null
-                            ? Text(
-                                initial,
-                                style: theme.textTheme.headlineMedium?.copyWith(
-                                  color: colorScheme.onPrimaryContainer,
-                                ),
-                              )
-                            : null,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        displayName,
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        email,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+              // User info
+              const SizedBox(height: 16),
+              Center(
+                child: CircleAvatar(
+                  radius: 40,
+                  backgroundColor: colorScheme.primaryContainer,
+                  backgroundImage: profile?.avatarUrl != null
+                      ? NetworkImage(profile!.avatarUrl!)
+                      : null,
+                  child: profile?.avatarUrl == null
+                      ? Text(
+                          initial,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            color: colorScheme.onPrimaryContainer,
                           ),
-                        ),
-                        onPressed: () => _showEditNameDialog(
-                          context,
-                          ref,
-                          displayName,
-                        ),
-                        icon: const Icon(Icons.edit, size: 18),
-                        label: const Text('Edit Profile'),
-                      ),
-                    ],
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: Text(
+                  displayName,
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Center(
+                child: Text(
+                  email,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'My Vehicles',
-                    style: theme.textTheme.titleMedium,
+              const SizedBox(height: 14),
+              Center(
+                child: TextButton(
+                  onPressed: () => _showEditNameDialog(
+                    context, ref, displayName,
                   ),
-                  TextButton.icon(
-                    onPressed: () => context.push('/vehicles'),
-                    icon: const Icon(Icons.arrow_forward, size: 18),
-                    label: const Text('View All'),
-                  ),
-                ],
+                  child: const Text('Edit name'),
+                ),
+              ),
+              const SizedBox(height: 28),
+
+              // Vehicles section
+              _SectionHeader(
+                title: 'Vehicles',
+                action: 'Manage',
+                onAction: () => context.push('/vehicles'),
               ),
               const SizedBox(height: 8),
               vehiclesAsync.when(
-                loading: () => const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: CircularProgressIndicator(),
-                  ),
+                loading: () => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (error, _) => Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Could not load vehicles',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.error,
-                      ),
+                error: (_, _) => Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'Could not load vehicles',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.error,
                     ),
                   ),
                 ),
                 data: (vehicles) {
                   if (vehicles.isEmpty) {
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.directions_car_outlined,
-                              size: 48,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No vehicles yet',
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: () => context.push('/vehicles/add'),
-                              icon: const Icon(Icons.add),
-                              label: const Text('Add Vehicle'),
-                            ),
-                          ],
-                        ),
-                      ),
+                    return _EmptySection(
+                      icon: Icons.directions_car_outlined,
+                      message: 'No vehicles added',
+                      actionLabel: 'Add Vehicle',
+                      onAction: () => context.push('/vehicles/add'),
                     );
                   }
 
-                  final preview = vehicles.take(3).toList();
                   return Column(
-                    children: [
-                      for (final v in preview)
-                        VehicleCard(
-                          vehicle: v,
-                          isPreferred:
-                              v.id == profile?.preferredVehicleId,
-                          onTap: () =>
-                              context.push('/vehicles/${v.id}/edit'),
-                        ),
-                      if (vehicles.length > 3)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            '+${vehicles.length - 3} more',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                    ],
+                    children: vehicles
+                        .take(3)
+                        .map((v) => VehicleCard(
+                              vehicle: v,
+                              isPreferred:
+                                  v.id == profile?.preferredVehicleId,
+                              onTap: () =>
+                                  context.push('/vehicles/${v.id}/edit'),
+                            ))
+                        .toList(),
                   );
                 },
               ),
-              const SizedBox(height: 24),
-              Text(
-                'Appearance',
-                style: theme.textTheme.titleMedium,
-              ),
+              const SizedBox(height: 28),
+
+              // Appearance
+              _SectionHeader(title: 'Appearance'),
               const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Column(
-                    children: [
-                      _ThemeTile(
-                        icon: Icons.brightness_auto,
-                        label: 'System',
-                        selected: themeMode == ThemeMode.system,
-                        onTap: () =>
-                            ref.read(themeProvider.notifier).state =
-                                ThemeMode.system,
-                      ),
-                      _ThemeTile(
-                        icon: Icons.light_mode,
-                        label: 'Light',
-                        selected: themeMode == ThemeMode.light,
-                        onTap: () =>
-                            ref.read(themeProvider.notifier).state =
-                                ThemeMode.light,
-                      ),
-                      _ThemeTile(
-                        icon: Icons.dark_mode,
-                        label: 'Dark',
-                        selected: themeMode == ThemeMode.dark,
-                        onTap: () =>
-                            ref.read(themeProvider.notifier).state =
-                                ThemeMode.dark,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              OutlinedButton.icon(
-                onPressed: () {
-                  ref.read(authNotifierProvider.notifier).signOut();
-                },
-                icon: const Icon(Icons.logout),
-                label: const Text('Sign Out'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: colorScheme.error,
-                  side: BorderSide(color: colorScheme.error),
-                ),
+              _AppearanceSelector(
+                themeMode: themeMode,
+                onChanged: (mode) =>
+                    ref.read(themeProvider.notifier).state = mode,
               ),
               const SizedBox(height: 32),
+
+              // Sign out
+              Center(
+                child: TextButton(
+                  onPressed: () {
+                    ref.read(authNotifierProvider.notifier).signOut();
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: colorScheme.error,
+                  ),
+                  child: const Text('Sign Out'),
+                ),
+              ),
             ],
           );
         },
@@ -264,9 +180,7 @@ class ProfileScreen extends ConsumerWidget {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Display name',
-          ),
+          decoration: const InputDecoration(hintText: 'Your name'),
           textCapitalization: TextCapitalization.words,
         ),
         actions: [
@@ -294,32 +208,169 @@ class ProfileScreen extends ConsumerWidget {
   }
 }
 
-class _ThemeTile extends StatelessWidget {
-  const _ThemeTile({
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    required this.title,
+    this.action,
+    this.onAction,
+  });
+
+  final String title;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        if (action != null)
+          TextButton(
+            onPressed: onAction,
+            child: Text(action!),
+          ),
+      ],
+    );
+  }
+}
+
+class _EmptySection extends StatelessWidget {
+  const _EmptySection({
+    required this.icon,
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  final IconData icon;
+  final String message;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withAlpha(40),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 36, color: colorScheme.onSurfaceVariant),
+          const SizedBox(height: 10),
+          Text(message,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  )),
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: onAction,
+            child: Text(actionLabel),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppearanceSelector extends StatelessWidget {
+  const _AppearanceSelector({
+    required this.themeMode,
+    required this.onChanged,
+  });
+
+  final ThemeMode themeMode;
+  final void Function(ThemeMode) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        _ThemePill(
+          icon: Icons.brightness_auto_rounded,
+          label: 'System',
+          isSelected: themeMode == ThemeMode.system,
+          onTap: () => onChanged(ThemeMode.system),
+        ),
+        const SizedBox(width: 8),
+        _ThemePill(
+          icon: Icons.light_mode_rounded,
+          label: 'Light',
+          isSelected: themeMode == ThemeMode.light,
+          onTap: () => onChanged(ThemeMode.light),
+        ),
+        const SizedBox(width: 8),
+        _ThemePill(
+          icon: Icons.dark_mode_rounded,
+          label: 'Dark',
+          isSelected: themeMode == ThemeMode.dark,
+          onTap: () => onChanged(ThemeMode.dark),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemePill extends StatelessWidget {
+  const _ThemePill({
     required this.icon,
     required this.label,
-    required this.selected,
+    required this.isSelected,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
-  final bool selected;
+  final bool isSelected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return ListTile(
-      leading: Icon(icon),
-      title: Text(label),
-      trailing: selected
-          ? Icon(Icons.check_circle, color: colorScheme.primary)
-          : null,
-      onTap: onTap,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? colorScheme.primary.withAlpha(20)
+                : colorScheme.surfaceContainerHighest.withAlpha(40),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isSelected
+                  ? colorScheme.primary.withAlpha(80)
+                  : colorScheme.outlineVariant,
+            ),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: isSelected
+                    ? colorScheme.primary
+                    : colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                      color: isSelected
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

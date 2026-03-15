@@ -17,13 +17,6 @@ class TripDetailScreen extends ConsumerWidget {
 
   final String tripId;
 
-  static const _statusColors = {
-    'draft': Colors.grey,
-    'planned': Colors.blue,
-    'active': Colors.green,
-    'completed': Colors.amber,
-  };
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tripAsync = ref.watch(tripDetailProvider(tripId));
@@ -40,13 +33,15 @@ class TripDetailScreen extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.error_outline, size: 48),
+              Icon(Icons.cloud_off_rounded,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
               const SizedBox(height: 12),
-              Text('Failed to load trip\n$err', textAlign: TextAlign.center),
-              const SizedBox(height: 12),
+              const Text('Couldn\'t load trip'),
+              const SizedBox(height: 8),
               TextButton(
                 onPressed: () => ref.invalidate(tripDetailProvider(tripId)),
-                child: const Text('Retry'),
+                child: const Text('Try again'),
               ),
             ],
           ),
@@ -146,16 +141,28 @@ class _TripDetailView extends StatelessWidget {
   final void Function(int, int) onReorder;
   final void Function(String) onStatusChange;
 
+  Color _statusColor() {
+    switch (trip.status) {
+      case 'active':
+        return const Color(0xFF138A7D);
+      case 'planned':
+        return const Color(0xFF3B82F6);
+      case 'completed':
+        return const Color(0xFFD9705B);
+      default:
+        return const Color(0xFF9CA3AF);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final statusColor =
-        TripDetailScreen._statusColors[trip.status] ?? Colors.grey;
+    final statusColor = _statusColor();
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
-
     final selectedStops = stops.where((s) => s.isSelected).toList();
+
     final fuelStopIds = <String>{};
     if (vehicle != null) {
       final sorted = selectedStops.toList()
@@ -170,41 +177,132 @@ class _TripDetailView extends StatelessWidget {
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (trip.status != 'completed')
-            PopupMenuButton<String>(
-              onSelected: (val) {
-                if (val == 'share') {
-                  context.push('/trip/${trip.id}/collaborate');
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(
-                  value: 'share',
-                  child: ListTile(
-                    leading: Icon(Icons.share),
-                    title: Text('Share Trip'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ],
+            IconButton(
+              onPressed: () => context.push('/trip/${trip.id}/collaborate'),
+              icon: const Icon(Icons.share_outlined, size: 22),
+              tooltip: 'Share',
             ),
         ],
       ),
       body: CustomScrollView(
         slivers: [
+          // Route + Status header
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _HeaderCard(
-                trip: trip,
-                statusColor: statusColor,
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Route visualization
+                  Row(
+                    children: [
+                      Column(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 20,
+                            color: colorScheme.outlineVariant,
+                          ),
+                          Icon(Icons.location_on_rounded,
+                              size: 14, color: colorScheme.tertiary),
+                        ],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              trip.startLocationName,
+                              style: theme.textTheme.bodyMedium,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              trip.endLocationName,
+                              style: theme.textTheme.bodyMedium,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: statusColor.withAlpha(20),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          trip.status[0].toUpperCase() +
+                              trip.status.substring(1),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: statusColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // Metadata row
+                  if (trip.startedAt != null || trip.budget != null) ...[
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        if (trip.startedAt != null) ...[
+                          Icon(Icons.calendar_today_rounded,
+                              size: 14, color: colorScheme.onSurfaceVariant),
+                          const SizedBox(width: 6),
+                          Text(
+                            DateFormat('MMM d, y').format(trip.startedAt!),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (trip.startedAt != null && trip.budget != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Container(
+                              width: 3,
+                              height: 3,
+                              decoration: BoxDecoration(
+                                color: colorScheme.onSurfaceVariant,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                        if (trip.budget != null) ...[
+                          Text(
+                            '₹${trip.budget!.toStringAsFixed(0)} budget',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
+
           if (trip.budget != null)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
                 child: BudgetTracker(
                   budget: trip.budget!,
                   spent: trip.budgetSpent,
@@ -212,10 +310,11 @@ class _TripDetailView extends StatelessWidget {
                 ),
               ),
             ),
+
           if (vehicle != null)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                 child: FuelEstimator(
                   vehicle: vehicle!,
                   trip: trip,
@@ -223,55 +322,57 @@ class _TripDetailView extends StatelessWidget {
                 ),
               ),
             ),
+
+          // Stops header
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
               child: Row(
                 children: [
                   Text('Stops', style: theme.textTheme.titleSmall),
                   const SizedBox(width: 8),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '${selectedStops.length}/${stops.length}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onPrimaryContainer,
-                      ),
+                  Text(
+                    '${selectedStops.length} of ${stops.length}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
               ),
             ),
           ),
+
           if (stops.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
                 child: Column(
                   children: [
-                    Icon(Icons.add_location_alt_outlined,
-                        size: 48,
-                        color: colorScheme.onSurfaceVariant.withAlpha(100)),
-                    const SizedBox(height: 8),
+                    Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        color: colorScheme.primaryContainer.withAlpha(60),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.add_location_alt_outlined,
+                        size: 28,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     Text(
                       'No stops yet',
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: theme.textTheme.titleSmall,
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Generate an AI plan or view on map to add stops',
+                      'Use the map or AI to discover stops',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant.withAlpha(160),
+                        color: colorScheme.onSurfaceVariant,
                       ),
-                      textAlign: TextAlign.center,
                     ),
                   ],
                 ),
@@ -293,176 +394,14 @@ class _TripDetailView extends StatelessWidget {
                 );
               },
             ),
-          SliverToBoxAdapter(child: const SizedBox(height: 120)),
+
+          const SliverToBoxAdapter(child: SizedBox(height: 120)),
         ],
       ),
       bottomNavigationBar: _ActionBar(
         trip: trip,
         onStatusChange: onStatusChange,
       ),
-    );
-  }
-}
-
-class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({
-    required this.trip,
-    required this.statusColor,
-  });
-
-  final Trip trip;
-  final Color statusColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Hero(
-      tag: 'trip_${trip.id}',
-      child: Card(
-        elevation: 0,
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      trip.title ??
-                          '${trip.startLocationName} → ${trip.endLocationName}',
-                      style: theme.textTheme.titleMedium,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: statusColor.withAlpha(25),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: statusColor.withAlpha(60)),
-                    ),
-                    child: Text(
-                      trip.status[0].toUpperCase() + trip.status.substring(1),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: statusColor.shade700,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _RouteRow(
-                icon: Icons.trip_origin,
-                iconColor: colorScheme.primary,
-                text: trip.startLocationName,
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 9),
-                child: Container(
-                  width: 2,
-                  height: 16,
-                  color: colorScheme.outlineVariant,
-                ),
-              ),
-              _RouteRow(
-                icon: Icons.location_on,
-                iconColor: Colors.redAccent,
-                text: trip.endLocationName,
-              ),
-              if (trip.startedAt != null) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(Icons.calendar_today_outlined,
-                        size: 14, color: colorScheme.onSurfaceVariant),
-                    const SizedBox(width: 6),
-                    Text(
-                      trip.startedAt != null
-                          ? 'Started ${DateFormat.yMMMd().format(trip.startedAt!)}'
-                          : 'Created ${DateFormat.yMMMd().format(trip.createdAt)}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (trip.stayPreference.isNotEmpty) ...[
-                      const Spacer(),
-                      Icon(
-                        trip.stayPreference == 'with'
-                            ? Icons.hotel_outlined
-                            : Icons.directions_car_outlined,
-                        size: 14,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        trip.stayPreference == 'with'
-                            ? 'With Stay'
-                            : 'Without Stay',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-              if (trip.vibeTags.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: trip.vibeTags
-                      .map((tag) => Chip(
-                            label: Text(tag),
-                            labelStyle: theme.textTheme.labelSmall,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            padding: EdgeInsets.zero,
-                          ))
-                      .toList(),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RouteRow extends StatelessWidget {
-  const _RouteRow({
-    required this.icon,
-    required this.iconColor,
-    required this.text,
-  });
-
-  final IconData icon;
-  final Color iconColor;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 20, color: iconColor),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            text,
-            style: Theme.of(context).textTheme.bodyMedium,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -478,21 +417,16 @@ class _ActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
       padding: EdgeInsets.fromLTRB(
-          16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
+          20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
       decoration: BoxDecoration(
         color: colorScheme.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(15),
-            blurRadius: 8,
-            offset: const Offset(0, -2),
-          ),
-        ],
+        border: Border(
+          top: BorderSide(color: colorScheme.outlineVariant.withAlpha(60)),
+        ),
       ),
       child: Row(
         children: [
@@ -501,9 +435,6 @@ class _ActionBar extends StatelessWidget {
               onPressed: () => context.push('/trip/${trip.id}/map'),
               icon: const Icon(Icons.map_outlined, size: 18),
               label: const Text('Map'),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -513,9 +444,6 @@ class _ActionBar extends StatelessWidget {
                 onPressed: () => context.push('/trip/${trip.id}/plan'),
                 icon: const Icon(Icons.auto_awesome, size: 18),
                 label: const Text('AI Plan'),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -527,7 +455,7 @@ class _ActionBar extends StatelessWidget {
                   onStatusChange('active');
                   context.push('/trip/${trip.id}/drive');
                 },
-                icon: const Icon(Icons.play_arrow_rounded),
+                icon: const Icon(Icons.play_arrow_rounded, size: 20),
                 label: const Text('Start'),
               ),
             ),
@@ -535,7 +463,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: FilledButton.icon(
                 onPressed: () => onStatusChange('completed'),
-                icon: const Icon(Icons.check_circle_outline),
+                icon: const Icon(Icons.check_circle_outline, size: 20),
                 label: const Text('Complete'),
               ),
             ),
@@ -543,7 +471,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => context.push('/trip/${trip.id}/journal'),
-                icon: const Icon(Icons.book_outlined),
+                icon: const Icon(Icons.book_outlined, size: 18),
                 label: const Text('Journal'),
               ),
             ),
@@ -554,7 +482,7 @@ class _ActionBar extends StatelessWidget {
                   '/trip/${trip.id}/reel',
                   extra: {'trip': trip},
                 ),
-                icon: const Icon(Icons.auto_stories),
+                icon: const Icon(Icons.auto_stories, size: 18),
                 label: const Text('Story'),
               ),
             ),
@@ -562,12 +490,5 @@ class _ActionBar extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-extension on Color {
-  Color get shade700 {
-    if (this is MaterialColor) return (this as MaterialColor).shade700;
-    return this;
   }
 }

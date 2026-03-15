@@ -41,7 +41,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   static const _routeColors = [
     Color(0xFF138A7D),
     Color(0xFFE27D60),
-    Color(0xFFFFCF36),
+    Color(0xFFE8B730),
   ];
 
   @override

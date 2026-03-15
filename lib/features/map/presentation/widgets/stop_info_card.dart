@@ -33,8 +33,8 @@ class StopInfoCard extends ConsumerWidget {
       onDismissed: (_) => onDismiss(),
       child: Card(
         margin: const EdgeInsets.all(12),
-        elevation: 4,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -178,8 +178,8 @@ class StopInfoCard extends ConsumerWidget {
                             decoration: BoxDecoration(
                               color: isInRoute
                                   ? colorScheme.error
-                                  : colorScheme.secondary,
-                              borderRadius: BorderRadius.circular(16),
+                                  : colorScheme.primary,
+                              borderRadius: BorderRadius.circular(14),
                             ),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -240,7 +240,7 @@ class StopInfoCard extends ConsumerWidget {
       'restaurant' => const Color(0xFFE27D60),
       'hotel' => const Color(0xFF138A7D),
       'petrol_station' => const Color(0xFF7A7768),
-      'viewpoint' => const Color(0xFFFFCF36),
+      'viewpoint' => const Color(0xFFE8B730),
       'park' => const Color(0xFF8BC34A),
       'cafe' => const Color(0xFF795548),
       'ev_station' => const Color(0xFF4CAF50),

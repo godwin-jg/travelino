@@ -39,9 +39,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           _emailController.text.trim(),
           _passwordController.text,
         );
-
-    // On success the auth stream fires, router redirects to /home.
-    // Error / email-not-confirmed is shown inline via the watched state.
   }
 
   Future<void> _handleResendConfirmation() async {
@@ -80,73 +77,56 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final authState = ref.watch(authNotifierProvider);
     final isLoading = authState.isLoading;
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 28),
             child: Form(
               key: _formKey,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const SizedBox(height: 48),
+                  const SizedBox(height: 60),
+
+                  // Logo
                   Container(
-                    width: 88,
-                    height: 88,
+                    width: 64,
+                    height: 64,
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.secondary,
-                      borderRadius: BorderRadius.circular(28),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.colorScheme.secondary.withAlpha(50),
-                          blurRadius: 24,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
+                      color: colorScheme.primary,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Icon(Icons.explore_rounded, size: 44, color: Colors.white),
+                    child: Icon(
+                      Icons.explore_rounded,
+                      size: 32,
+                      color: colorScheme.onPrimary,
+                    ),
                   ),
-                  const SizedBox(height: 24),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Travelino',
-                        style: theme.textTheme.headlineLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: theme.colorScheme.onSurface,
-                          letterSpacing: -1,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primary,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 28),
+
+                  Text(
+                    'Welcome back',
+                    style: theme.textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Discover the journey, not just the destination',
+                    'Sign in to continue your journeys',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                    textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 40),
+
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: 'Email',
-                      prefixIcon: Icon(Icons.email_outlined),
+                      hintText: 'Email',
+                      prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
                     ),
                     validator: (value) {
                       if (value == null || value.trim().isEmpty) {
@@ -158,20 +138,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.done,
                     onFieldSubmitted: (_) => _handleSignIn(),
                     decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outlined),
+                      hintText: 'Password',
+                      prefixIcon:
+                          const Icon(Icons.lock_outline_rounded, size: 20),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscurePassword
                               ? Icons.visibility_outlined
                               : Icons.visibility_off_outlined,
+                          size: 20,
                         ),
                         onPressed: () =>
                             setState(() => _obscurePassword = !_obscurePassword),
@@ -184,7 +166,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 8),
+
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
@@ -192,10 +174,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       child: const Text('Forgot password?'),
                     ),
                   ),
+
                   if (authState.hasError || authState.needsEmailConfirmation) ...[
                     _buildErrorBanner(theme, authState, isLoading),
+                    const SizedBox(height: 8),
                   ],
-                  const SizedBox(height: 16),
+
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     height: 52,
@@ -203,26 +188,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       onPressed: isLoading ? null : _handleSignIn,
                       child: isLoading
                           ? const SizedBox(
-                              height: 22,
-                              width: 22,
+                              height: 20,
+                              width: 20,
                               child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
+                                strokeWidth: 2,
                                 color: Colors.white,
                               ),
                             )
-                          : const Text(
-                              'Sign In',
-                              style: TextStyle(fontSize: 16),
-                            ),
+                          : const Text('Sign In'),
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 28),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
                         "Don't have an account?",
-                        style: theme.textTheme.bodyMedium,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
                       ),
                       TextButton(
                         onPressed: () => context.go('/signup'),
@@ -242,47 +226,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Widget _buildErrorBanner(
       ThemeData theme, AuthState authState, bool isLoading) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 8),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: authState.needsEmailConfirmation
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
-              : theme.colorScheme.errorContainer.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          children: [
-            Icon(
-              authState.needsEmailConfirmation
-                  ? Icons.mark_email_unread_outlined
-                  : Icons.error_outline,
-              color: authState.needsEmailConfirmation
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.error,
+    final colorScheme = theme.colorScheme;
+    final isConfirm = authState.needsEmailConfirmation;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isConfirm
+            ? colorScheme.primaryContainer.withAlpha(80)
+            : colorScheme.errorContainer.withAlpha(80),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Text(
+            authState.error ?? 'Something went wrong',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: isConfirm ? colorScheme.primary : colorScheme.error,
             ),
+            textAlign: TextAlign.center,
+          ),
+          if (isConfirm) ...[
             const SizedBox(height: 8),
-            Text(
-              authState.error ?? 'Something went wrong',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: authState.needsEmailConfirmation
-                    ? theme.colorScheme.onPrimaryContainer
-                    : theme.colorScheme.error,
-              ),
-              textAlign: TextAlign.center,
+            TextButton(
+              onPressed: isLoading ? null : _handleResendConfirmation,
+              child: const Text('Resend confirmation email'),
             ),
-            if (authState.needsEmailConfirmation) ...[
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: isLoading ? null : _handleResendConfirmation,
-                icon: const Icon(Icons.email_outlined, size: 18),
-                label: const Text('Resend confirmation email'),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }

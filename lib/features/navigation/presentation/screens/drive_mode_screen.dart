@@ -89,7 +89,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
           Polyline(
             polylineId: const PolylineId('nav_route'),
             points: eta.polylinePoints,
-            color: const Color(0xFFFFCF36),
+            color: const Color(0xFFE8B730),
             width: 5,
             patterns: [],
           ),
@@ -103,7 +103,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     if (_checkingPermission) {
       return _buildDarkScaffold(
         child: const Center(
-          child: CircularProgressIndicator(color: Color(0xFFFFCF36)),
+          child: CircularProgressIndicator(color: Color(0xFFE8B730)),
         ),
       );
     }
@@ -161,7 +161,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
               },
             ),
             loading: () => const Center(
-              child: CircularProgressIndicator(color: Color(0xFFFFCF36)),
+              child: CircularProgressIndicator(color: Color(0xFFE8B730)),
             ),
             error: (e, _) => Center(
               child: Text(
@@ -434,7 +434,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
             FilledButton(
               onPressed: () => Geolocator.openLocationSettings(),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFFCF36),
+                backgroundColor: const Color(0xFFE8B730),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 32,
                   vertical: 16,
