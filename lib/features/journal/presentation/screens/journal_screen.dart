@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/features/journal/presentation/widgets/journal_entry_tile.dart';
+import 'package:travelino/features/journal/presentation/widgets/photo_capture_button.dart';
+import 'package:travelino/features/map/data/stop_repository.dart';
+
+class JournalScreen extends ConsumerStatefulWidget {
+  const JournalScreen({super.key, required this.tripId});
+
+  final String tripId;
+
+  @override
+  ConsumerState<JournalScreen> createState() => _JournalScreenState();
+}
+
+class _JournalScreenState extends ConsumerState<JournalScreen> {
+  Timer? _proximityTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _startProximityChecks();
+  }
+
+  @override
+  void dispose() {
+    _proximityTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startProximityChecks() {
+    _proximityTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) {
+        ref
+            .read(journalNotifierProvider.notifier)
+            .checkProximityAndLog(tripId: widget.tripId);
+      },
+    );
+  }
+
+  Future<void> _addNote() async {
+    final controller = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Add a Note',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'What\'s happening on your trip?',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(ctx, controller.text.trim());
+                }
+              },
+              child: const Text('Save Note'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && result.isNotEmpty) {
+      final nearbyStopId = await _findNearbyStopId();
+      await ref.read(journalNotifierProvider.notifier).addNote(
+            tripId: widget.tripId,
+            content: result,
+            stopId: nearbyStopId,
+          );
+    }
+  }
+
+  Future<String?> _findNearbyStopId() async {
+    try {
+      final location = ref.read(locationServiceProvider);
+      final position = await location.getCurrentLocation();
+      final stops = await ref
+          .read(stopRepositoryProvider)
+          .getStopsForTrip(widget.tripId);
+
+      for (final stop in stops) {
+        final distance = location.calculateDistance(
+          position.latitude,
+          position.longitude,
+          stop.lat,
+          stop.lng,
+        );
+        if (distance <= 0.2) return stop.id;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entriesAsync = ref.watch(journalEntriesProvider(widget.tripId));
+    final journalState = ref.watch(journalNotifierProvider);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Trip Journal'),
+        actions: [
+          PhotoCaptureButton(tripId: widget.tripId),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: entriesAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline,
+                  size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 12),
+              Text('Failed to load journal',
+                  style: theme.textTheme.bodyLarge),
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                onPressed: () =>
+                    ref.invalidate(journalEntriesProvider(widget.tripId)),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+        data: (entries) {
+          if (entries.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.auto_stories_outlined,
+                    size: 64,
+                    color: theme.colorScheme.primary.withValues(alpha: 0.4),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Your journey awaits',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Journal entries will appear here as you travel.\n'
+                    'Add a note or take a photo to get started!',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(journalEntriesProvider(widget.tripId));
+            },
+            child: Stack(
+              children: [
+                ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+                  itemCount: entries.length,
+                  itemBuilder: (ctx, index) {
+                    final entry = entries[index];
+                    return JournalEntryTile(
+                      entry: entry,
+                      isLast: index == entries.length - 1,
+                      onGenerateSummary: entry.aiSummary == null
+                          ? () => ref
+                              .read(journalNotifierProvider.notifier)
+                              .generateSummaryForEntry(
+                                tripId: widget.tripId,
+                                entry: entry,
+                              )
+                          : null,
+                    );
+                  },
+                ),
+                if (journalState is AsyncLoading)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: LinearProgressIndicator(
+                      backgroundColor: Colors.transparent,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addNote,
+        icon: const Icon(Icons.edit_note),
+        label: const Text('Add Note'),
+      ),
+    );
+  }
+}

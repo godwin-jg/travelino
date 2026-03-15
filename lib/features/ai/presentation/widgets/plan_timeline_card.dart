@@ -1,0 +1,441 @@
+import 'package:flutter/material.dart';
+
+class PlanTimelineCard extends StatelessWidget {
+  const PlanTimelineCard({
+    super.key,
+    required this.time,
+    this.endTime,
+    required this.title,
+    this.subtitle,
+    required this.type,
+    this.durationMinutes,
+    this.distanceKm,
+    this.costEstimate,
+    this.roadInfo,
+    this.tip,
+    this.isHiddenGem = false,
+    required this.isFirst,
+    required this.isLast,
+  });
+
+  final String time;
+  final String? endTime;
+  final String title;
+  final String? subtitle;
+  final String type;
+  final num? durationMinutes;
+  final num? distanceKm;
+  final num? costEstimate;
+  final String? roadInfo;
+  final String? tip;
+  final bool isHiddenGem;
+  final bool isFirst;
+  final bool isLast;
+
+  // Old constructor for backward compat with existing plan_generator_screen
+  factory PlanTimelineCard.fromLeg({
+    required String from,
+    required String to,
+    required num distanceKm,
+    required num durationMinutes,
+    String? roadType,
+    List<String> highlights = const [],
+    required bool isFirst,
+    required bool isLast,
+  }) {
+    return PlanTimelineCard(
+      time: '',
+      title: '$from → $to',
+      subtitle: highlights.isNotEmpty ? highlights.join(' · ') : null,
+      type: 'drive',
+      durationMinutes: durationMinutes,
+      distanceKm: distanceKm,
+      roadInfo: roadType?.replaceAll('_', ' '),
+      isFirst: isFirst,
+      isLast: isLast,
+    );
+  }
+
+  ({IconData icon, Color Function(ColorScheme) color}) get _typeVisuals {
+    switch (type) {
+      case 'depart':
+        return (icon: Icons.play_circle_filled_rounded, color: (cs) => const Color(0xFF4CAF50));
+      case 'arrive':
+        return (icon: Icons.flag_circle_rounded, color: (cs) => const Color(0xFFE53935));
+      case 'drive':
+        return (icon: Icons.directions_car_rounded, color: (cs) => cs.secondary);
+      case 'breakfast':
+        return (icon: Icons.egg_alt_rounded, color: (cs) => const Color(0xFFFF9800));
+      case 'lunch':
+        return (icon: Icons.restaurant_rounded, color: (cs) => const Color(0xFFFF9800));
+      case 'dinner':
+        return (icon: Icons.dinner_dining_rounded, color: (cs) => const Color(0xFFFF9800));
+      case 'snack':
+        return (icon: Icons.local_cafe_rounded, color: (cs) => const Color(0xFF795548));
+      case 'fuel':
+        return (icon: Icons.local_gas_station_rounded, color: (cs) => const Color(0xFF607D8B));
+      case 'rest_break':
+        return (icon: Icons.self_improvement_rounded, color: (cs) => cs.tertiary);
+      case 'attraction':
+        return (icon: Icons.temple_hindu_rounded, color: (cs) => cs.primary);
+      case 'viewpoint':
+        return (icon: Icons.landscape_rounded, color: (cs) => const Color(0xFF4CAF50));
+      case 'hidden_gem':
+        return (icon: Icons.auto_awesome_rounded, color: (cs) => const Color(0xFFAB47BC));
+      case 'photo_op':
+        return (icon: Icons.camera_alt_rounded, color: (cs) => const Color(0xFFE91E63));
+      case 'hotel':
+        return (icon: Icons.hotel_rounded, color: (cs) => const Color(0xFF3F51B5));
+      default:
+        return (icon: Icons.circle, color: (cs) => cs.onSurfaceVariant);
+    }
+  }
+
+  bool get _isDriveEvent => type == 'drive';
+
+  String get _formattedDuration {
+    if (durationMinutes == null) return '';
+    final hours = durationMinutes! ~/ 60;
+    final mins = (durationMinutes! % 60).toInt();
+    if (hours > 0 && mins > 0) return '${hours}h ${mins}m';
+    if (hours > 0) return '${hours}h';
+    return '${mins}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final visuals = _typeVisuals;
+    final eventColor = visuals.color(colorScheme);
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Time column
+          SizedBox(
+            width: 52,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (time.isNotEmpty)
+                    Text(
+                      time,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: colorScheme.onSurface,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  if (endTime != null && endTime!.isNotEmpty)
+                    Text(
+                      endTime!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant.withAlpha(160),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+
+          // Timeline rail
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                if (!isFirst)
+                  Container(
+                    width: 2,
+                    height: 4,
+                    color: eventColor.withAlpha(60),
+                  ),
+                Container(
+                  width: _isDriveEvent ? 10 : 28,
+                  height: _isDriveEvent ? 10 : 28,
+                  decoration: _isDriveEvent
+                      ? BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: eventColor.withAlpha(40),
+                          border: Border.all(color: eventColor.withAlpha(120), width: 2),
+                        )
+                      : BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          color: eventColor.withAlpha(30),
+                          border: Border.all(color: eventColor.withAlpha(100)),
+                        ),
+                  child: _isDriveEvent
+                      ? null
+                      : Icon(visuals.icon, size: 14, color: eventColor),
+                ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            eventColor.withAlpha(60),
+                            eventColor.withAlpha(20),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+
+          // Content
+          Expanded(
+            child: Container(
+              margin: EdgeInsets.only(bottom: isLast ? 0 : 6),
+              padding: _isDriveEvent
+                  ? const EdgeInsets.symmetric(vertical: 2)
+                  : const EdgeInsets.all(14),
+              decoration: _isDriveEvent
+                  ? null
+                  : BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: isHiddenGem
+                          ? const Color(0xFFAB47BC).withAlpha(12)
+                          : colorScheme.surfaceContainerLow,
+                      border: Border.all(
+                        color: isHiddenGem
+                            ? const Color(0xFFAB47BC).withAlpha(50)
+                            : colorScheme.outlineVariant.withAlpha(80),
+                      ),
+                    ),
+              child: _isDriveEvent ? _buildDriveContent(theme, colorScheme, eventColor) : _buildEventContent(theme, colorScheme, eventColor),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDriveContent(ThemeData theme, ColorScheme colorScheme, Color eventColor) {
+    final chips = <Widget>[];
+    if (distanceKm != null) {
+      chips.add(_MiniChip(
+        label: '${distanceKm!.toStringAsFixed(0)} km',
+        color: colorScheme.onSurfaceVariant.withAlpha(180),
+      ));
+    }
+    if (durationMinutes != null) {
+      chips.add(_MiniChip(
+        label: _formattedDuration,
+        color: colorScheme.onSurfaceVariant.withAlpha(180),
+      ));
+    }
+    if (roadInfo != null) {
+      chips.add(_MiniChip(
+        label: roadInfo!,
+        color: colorScheme.secondary.withAlpha(180),
+      ));
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.more_vert_rounded, size: 14, color: eventColor.withAlpha(120)),
+              const SizedBox(width: 4),
+              Text(
+                title,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant.withAlpha(180),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          if (chips.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 18, top: 2),
+              child: Wrap(spacing: 8, children: chips),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEventContent(ThemeData theme, ColorScheme colorScheme, Color eventColor) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (isHiddenGem)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFAB47BC).withAlpha(25),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded, size: 10, color: Color(0xFFAB47BC)),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Hidden Gem',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: const Color(0xFFAB47BC),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 9,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        if (subtitle != null && subtitle!.isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(
+            subtitle!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            if (durationMinutes != null && _formattedDuration.isNotEmpty)
+              _InfoChip(
+                icon: Icons.schedule_rounded,
+                label: _formattedDuration,
+                color: colorScheme.secondary,
+                backgroundColor: colorScheme.secondaryContainer.withAlpha(80),
+              ),
+            if (costEstimate != null && costEstimate! > 0)
+              _InfoChip(
+                icon: Icons.currency_rupee_rounded,
+                label: costEstimate!.toStringAsFixed(0),
+                color: const Color(0xFFFF9800),
+                backgroundColor: const Color(0xFFFF9800).withAlpha(20),
+              ),
+            if (distanceKm != null && distanceKm! > 0)
+              _InfoChip(
+                icon: Icons.straighten_rounded,
+                label: '${distanceKm!.toStringAsFixed(0)} km',
+                color: colorScheme.tertiary,
+                backgroundColor: colorScheme.tertiaryContainer.withAlpha(80),
+              ),
+          ],
+        ),
+        if (tip != null && tip!.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              color: colorScheme.primary.withAlpha(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.lightbulb_outline_rounded, size: 14, color: colorScheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    tip!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontStyle: FontStyle.italic,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MiniChip extends StatelessWidget {
+  const _MiniChip({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w500,
+            fontSize: 11,
+          ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.backgroundColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final Color backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}

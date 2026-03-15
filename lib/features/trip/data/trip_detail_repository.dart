@@ -1,0 +1,52 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:travelino/core/services/supabase_service.dart';
+import 'package:travelino/shared/models/trip.dart';
+
+class TripDetailRepository {
+  TripDetailRepository(this._client);
+
+  final SupabaseClient _client;
+  static const _table = 'trips';
+
+  Future<Trip?> getTrip(String id) async {
+    final response =
+        await _client.from(_table).select().eq('id', id).maybeSingle();
+    if (response == null) return null;
+    return Trip.fromJson(response);
+  }
+
+  Future<Trip> updateTrip(Trip trip) async {
+    final data = trip.toJson()
+      ..remove('created_at')
+      ..['updated_at'] = DateTime.now().toIso8601String();
+
+    final response =
+        await _client.from(_table).update(data).eq('id', trip.id).select().single();
+    return Trip.fromJson(response);
+  }
+
+  Future<void> updateTripStatus(String id, String status) async {
+    final updates = <String, dynamic>{
+      'status': status,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    if (status == 'active') {
+      updates['started_at'] = DateTime.now().toIso8601String();
+    } else if (status == 'completed') {
+      updates['completed_at'] = DateTime.now().toIso8601String();
+    }
+    await _client.from(_table).update(updates).eq('id', id);
+  }
+
+  Future<void> updateBudgetSpent(String id, double amount) async {
+    await _client.from(_table).update({
+      'budget_spent': amount,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', id);
+  }
+}
+
+final tripDetailRepositoryProvider = Provider<TripDetailRepository>((ref) {
+  return TripDetailRepository(ref.watch(supabaseClientProvider));
+});

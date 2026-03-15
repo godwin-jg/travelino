@@ -1,0 +1,478 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
+import 'package:travelino/features/home/presentation/widgets/trip_card.dart';
+
+class HomeScreen extends ConsumerStatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  String? _startName;
+  String? _startPlaceId;
+  double? _startLat;
+  double? _startLng;
+
+  String? _endName;
+  String? _endPlaceId;
+  double? _endLat;
+  double? _endLng;
+
+  bool _pickingEnd = false;
+
+  bool get _hasBothLocations => _startName != null && _endName != null;
+
+  void _resetLocations() {
+    setState(() {
+      _startName = null;
+      _startPlaceId = null;
+      _startLat = null;
+      _startLng = null;
+      _endName = null;
+      _endPlaceId = null;
+      _endLat = null;
+      _endLng = null;
+      _pickingEnd = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final recentTrips = ref.watch(recentTripsProvider);
+    final placesService = ref.watch(placesServiceProvider);
+    final mq = MediaQuery.of(context);
+
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          // Minimal App Bar
+          SliverAppBar(
+            floating: true,
+            snap: true,
+            backgroundColor: colorScheme.surface,
+            surfaceTintColor: Colors.transparent,
+            title: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: colorScheme.secondary,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.explore_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Travelino',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              GestureDetector(
+                onTap: () => context.push('/profile'),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.person_rounded,
+                    size: 20,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
+          ),
+
+          // Hero Search Section
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _hasBothLocations
+                        ? 'Ready to go!'
+                        : _pickingEnd
+                            ? 'And where to?'
+                            : 'Where to next?',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  _SearchCard(
+                    startName: _startName,
+                    endName: _endName,
+                    pickingEnd: _pickingEnd,
+                    hasBothLocations: _hasBothLocations,
+                    placesService: placesService,
+                    onPlaceSelected: (name, placeId, lat, lng) {
+                      if (!_pickingEnd) {
+                        setState(() {
+                          _startName = name;
+                          _startPlaceId = placeId;
+                          _startLat = lat;
+                          _startLng = lng;
+                          _pickingEnd = true;
+                        });
+                      } else {
+                        setState(() {
+                          _endName = name;
+                          _endPlaceId = placeId;
+                          _endLat = lat;
+                          _endLng = lng;
+                        });
+                      }
+                    },
+                    onClearStart: _resetLocations,
+                    onClearEnd: () {
+                      setState(() {
+                        _endName = null;
+                        _endPlaceId = null;
+                        _endLat = null;
+                        _endLng = null;
+                        _pickingEnd = true;
+                      });
+                    },
+                    onPlanTrip: () {
+                      context.push(
+                        '/trip/create',
+                        extra: {
+                          'startName': _startName,
+                          'startPlaceId': _startPlaceId,
+                          'startLat': _startLat,
+                          'startLng': _startLng,
+                          'endName': _endName,
+                          'endPlaceId': _endPlaceId,
+                          'endLat': _endLat,
+                          'endLng': _endLng,
+                        },
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 32),
+                ],
+              ),
+            ),
+          ),
+
+          // Section Header
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(
+                'Your Trips',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 12)),
+
+          // Trip List
+          recentTrips.when(
+            data: (trips) {
+              if (trips.isEmpty) {
+                return SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(40),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 80,
+                            height: 80,
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary.withAlpha(30),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.luggage_outlined,
+                              size: 36,
+                              color: colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Text(
+                            'No trips yet',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Search above to start\nplanning your adventure',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              return SliverPadding(
+                padding: const EdgeInsets.only(bottom: 100),
+                sliver: SliverList.builder(
+                  itemCount: trips.length,
+                  itemBuilder: (context, index) {
+                    final trip = trips[index];
+                    return TripCard(
+                      trip: trip,
+                      onTap: () => context.push('/trip/${trip.id}'),
+                    );
+                  },
+                ),
+              );
+            },
+            loading: () => const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (err, _) => SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud_off_rounded,
+                        size: 48, color: colorScheme.onSurfaceVariant),
+                    const SizedBox(height: 12),
+                    Text('Couldn\'t load trips',
+                        style: theme.textTheme.bodyLarge),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => ref.invalidate(recentTripsProvider),
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchCard extends StatelessWidget {
+  const _SearchCard({
+    required this.startName,
+    required this.endName,
+    required this.pickingEnd,
+    required this.hasBothLocations,
+    required this.placesService,
+    required this.onPlaceSelected,
+    required this.onClearStart,
+    required this.onClearEnd,
+    required this.onPlanTrip,
+  });
+
+  final String? startName;
+  final String? endName;
+  final bool pickingEnd;
+  final bool hasBothLocations;
+  final PlacesService placesService;
+  final void Function(String, String, double?, double?) onPlaceSelected;
+  final VoidCallback onClearStart;
+  final VoidCallback onClearEnd;
+  final VoidCallback onPlanTrip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colorScheme.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withAlpha(8),
+            blurRadius: 20,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // From field
+          if (startName != null)
+            _LocationRow(
+              icon: Icons.circle_outlined,
+              iconColor: colorScheme.secondary,
+              label: startName!,
+              onClear: onClearStart,
+            )
+          else if (!pickingEnd)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: PlaceSearchBar(
+                  placesService: placesService,
+                  hintText: 'From where?',
+                  onPlaceSelected: onPlaceSelected,
+                ),
+              ),
+            ),
+
+          if (startName != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Column(
+                      children: List.generate(
+                        3,
+                        (_) => Container(
+                          width: 2,
+                          height: 4,
+                          margin: const EdgeInsets.symmetric(vertical: 1),
+                          decoration: BoxDecoration(
+                            color: colorScheme.outlineVariant,
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // To field
+            if (endName != null)
+              _LocationRow(
+                icon: Icons.location_on_rounded,
+                iconColor: colorScheme.tertiary,
+                label: endName!,
+                onClear: onClearEnd,
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: PlaceSearchBar(
+                    placesService: placesService,
+                    hintText: 'Where to?',
+                    onPlaceSelected: onPlaceSelected,
+                  ),
+                ),
+              ),
+          ],
+
+          // Plan Trip button
+          if (hasBothLocations) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton.icon(
+                  onPressed: onPlanTrip,
+                  icon: const Icon(Icons.route_rounded, size: 20),
+                  label: const Text('Plan This Trip'),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LocationRow extends StatelessWidget {
+  const _LocationRow({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.onClear,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: iconColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          GestureDetector(
+            onTap: onClear,
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHighest,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

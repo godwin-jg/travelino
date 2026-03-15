@@ -1,0 +1,257 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+import 'package:travelino/core/services/places_service.dart';
+
+class PlaceSearchBar extends StatefulWidget {
+  const PlaceSearchBar({
+    super.key,
+    required this.placesService,
+    required this.onPlaceSelected,
+    this.hintText = 'Search places...',
+  });
+
+  final PlacesService placesService;
+  final void Function(String name, String placeId, double? lat, double? lng)
+      onPlaceSelected;
+  final String hintText;
+
+  @override
+  State<PlaceSearchBar> createState() => _PlaceSearchBarState();
+}
+
+class _PlaceSearchBarState extends State<PlaceSearchBar> {
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+  final _layerLink = LayerLink();
+
+  OverlayEntry? _overlayEntry;
+  List<Map<String, dynamic>> _suggestions = [];
+  Timer? _debounce;
+  String _sessionToken = const Uuid().v4();
+  bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
+    _removeOverlay();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus) {
+      _removeOverlay();
+    }
+  }
+
+  void _onSearchChanged(String query) {
+    _debounce?.cancel();
+
+    if (query.length < 2) {
+      _removeOverlay();
+      setState(() => _suggestions = []);
+      return;
+    }
+
+    _debounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+
+      setState(() => _isLoading = true);
+
+      try {
+        final results = await widget.placesService.autocomplete(
+          query: query,
+          sessionToken: _sessionToken,
+        );
+
+        if (!mounted) return;
+
+        setState(() {
+          _suggestions = results;
+          _isLoading = false;
+        });
+
+        _showOverlay();
+      } catch (_) {
+        if (mounted) setState(() => _isLoading = false);
+      }
+    });
+  }
+
+  void _showOverlay() {
+    _removeOverlay();
+
+    if (_suggestions.isEmpty) return;
+
+    final renderBox = context.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
+    final size = renderBox.size;
+
+    _overlayEntry = OverlayEntry(
+      builder: (context) => Positioned(
+        width: size.width,
+        child: CompositedTransformFollower(
+          link: _layerLink,
+          showWhenUnlinked: false,
+          offset: Offset(0, size.height + 4),
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                itemCount: _suggestions.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final place = _suggestions[index];
+                  final mainText = place['structured_formatting']
+                          ?['main_text'] as String? ??
+                      place['description'] as String? ??
+                      '';
+                  final secondaryText = place['structured_formatting']
+                          ?['secondary_text'] as String? ??
+                      '';
+
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.location_on_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 20,
+                    ),
+                    title: Text(
+                      mainText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    subtitle: secondaryText.isNotEmpty
+                        ? Text(
+                            secondaryText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          )
+                        : null,
+                    onTap: () => _onSuggestionTapped(place),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Overlay.of(context).insert(_overlayEntry!);
+  }
+
+  Future<void> _onSuggestionTapped(Map<String, dynamic> place) async {
+    _removeOverlay();
+
+    final placeId = place['place_id'] as String? ?? '';
+    final description = place['description'] as String? ?? '';
+
+    _controller.text = description;
+    _focusNode.unfocus();
+
+    double? lat;
+    double? lng;
+
+    try {
+      final details =
+          await widget.placesService.getPlaceDetails(placeId: placeId);
+      final geometry = details['geometry'] as Map<String, dynamic>?;
+      final location = geometry?['location'] as Map<String, dynamic>?;
+      lat = (location?['lat'] as num?)?.toDouble();
+      lng = (location?['lng'] as num?)?.toDouble();
+    } catch (_) {}
+
+    _sessionToken = const Uuid().v4();
+
+    widget.onPlaceSelected(description, placeId, lat, lng);
+  }
+
+  void _removeOverlay() {
+    _overlayEntry?.remove();
+    _overlayEntry = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest.withAlpha(80),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: colorScheme.outline.withAlpha(50),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: colorScheme.shadow.withAlpha(12),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: TextField(
+          controller: _controller,
+          focusNode: _focusNode,
+          onChanged: _onSearchChanged,
+          style: Theme.of(context).textTheme.bodyLarge,
+          decoration: InputDecoration(
+            hintText: widget.hintText,
+            prefixIcon: Icon(
+              Icons.search_rounded,
+              color: colorScheme.primary,
+            ),
+            suffixIcon: _isLoading
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : _controller.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 20),
+                        onPressed: () {
+                          _controller.clear();
+                          _removeOverlay();
+                          setState(() => _suggestions = []);
+                        },
+                      )
+                    : null,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            filled: false,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 16,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

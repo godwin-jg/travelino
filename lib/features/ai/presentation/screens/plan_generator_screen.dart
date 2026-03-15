@@ -1,0 +1,916 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
+import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
+import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
+import 'package:travelino/shared/models/stop.dart';
+import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/models/vehicle.dart';
+
+class PlanGeneratorScreen extends ConsumerStatefulWidget {
+  const PlanGeneratorScreen({
+    super.key,
+    required this.trip,
+    required this.stops,
+    this.vehicle,
+  });
+
+  final Trip trip;
+  final List<Stop> stops;
+  final Vehicle? vehicle;
+
+  @override
+  ConsumerState<PlanGeneratorScreen> createState() => _PlanGeneratorScreenState();
+}
+
+class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerController;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _shimmerController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _generate() async {
+    await ref.read(planGeneratorProvider.notifier).generatePlan(
+          widget.trip,
+          widget.stops,
+          widget.vehicle,
+        );
+  }
+
+  Future<void> _applyToTrip(Map<String, dynamic> plan) async {
+    final tripRepo = ref.read(tripDetailRepositoryProvider);
+    final stopRepo = ref.read(stopRepositoryProvider);
+
+    final updated = widget.trip.copyWith(aiItinerary: plan);
+    await tripRepo.updateTrip(updated);
+
+    final timeline = plan['timeline'] as List<dynamic>? ?? [];
+    final stoppableTypes = {'attraction', 'viewpoint', 'hidden_gem', 'photo_op', 'hotel'};
+    final stoppableEvents = timeline
+        .cast<Map<String, dynamic>>()
+        .where((e) => stoppableTypes.contains(e['type']))
+        .toList();
+
+    for (var i = 0; i < stoppableEvents.length; i++) {
+      final event = stoppableEvents[i];
+      final lat = (event['lat'] as num?)?.toDouble() ?? 0;
+      final lng = (event['lng'] as num?)?.toDouble() ?? 0;
+      if (lat == 0 && lng == 0) continue;
+
+      final stop = Stop(
+        id: '',
+        tripId: widget.trip.id,
+        name: event['title'] as String? ?? 'Stop ${i + 1}',
+        lat: lat,
+        lng: lng,
+        category: event['type'] as String?,
+        entryFee: (event['cost_estimate'] as num?)?.toDouble() ?? 0,
+        estimatedDurationMinutes: (event['duration_minutes'] as num?)?.toInt(),
+        vibeTags: const [],
+        isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+        isSelected: true,
+        orderIndex: widget.stops.length + i,
+        photoUrls: const [],
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      await stopRepo.addStop(stop);
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Plan applied — ${stoppableEvents.length} stops added!')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final planState = ref.watch(planGeneratorProvider);
+
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar.large(
+            title: const Text('AI Plan Generator'),
+            actions: [
+              Container(
+                margin: const EdgeInsets.only(right: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer.withAlpha(120),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 14, color: colorScheme.primary),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Powered by AI',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _TripSummaryCard(
+                    trip: widget.trip,
+                    stopsCount: widget.stops.length,
+                    vehicle: widget.vehicle,
+                  ),
+                  const SizedBox(height: 24),
+                  planState.when(
+                    data: (plan) {
+                      if (plan == null) {
+                        return _GenerateButton(
+                          shimmerController: _shimmerController,
+                          onGenerate: _generate,
+                        );
+                      }
+                      return _PlanResult(
+                        plan: plan,
+                        onRegenerate: _generate,
+                        onApply: () => _applyToTrip(plan),
+                      );
+                    },
+                    loading: () => const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 60),
+                      child: Center(
+                        child: AILoadingIndicator(
+                          messages: [
+                            'Analyzing routes...',
+                            'Optimizing budget...',
+                            'Finding best times...',
+                            'Checking road conditions...',
+                            'Preparing your plan...',
+                          ],
+                        ),
+                      ),
+                    ),
+                    error: (e, _) => _ErrorState(
+                      error: e.toString(),
+                      onRetry: _generate,
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TripSummaryCard extends StatelessWidget {
+  const _TripSummaryCard({
+    required this.trip,
+    required this.stopsCount,
+    this.vehicle,
+  });
+
+  final Trip trip;
+  final int stopsCount;
+  final Vehicle? vehicle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            colorScheme.primaryContainer.withAlpha(100),
+            colorScheme.tertiaryContainer.withAlpha(60),
+          ],
+        ),
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(60)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Trip Summary',
+            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 14),
+          _SummaryRow(
+            icon: Icons.trip_origin_rounded,
+            label: 'From',
+            value: trip.startLocationName,
+            color: const Color(0xFF4CAF50),
+          ),
+          const SizedBox(height: 8),
+          _SummaryRow(
+            icon: Icons.flag_rounded,
+            label: 'To',
+            value: trip.endLocationName,
+            color: const Color(0xFFE53935),
+          ),
+          const SizedBox(height: 8),
+          _SummaryRow(
+            icon: Icons.place_rounded,
+            label: 'Stops',
+            value: '$stopsCount planned',
+            color: colorScheme.primary,
+          ),
+          if (trip.budget != null) ...[
+            const SizedBox(height: 8),
+            _SummaryRow(
+              icon: Icons.account_balance_wallet_rounded,
+              label: 'Budget',
+              value: '₹${trip.budget!.toStringAsFixed(0)}',
+              color: const Color(0xFFFF9800),
+            ),
+          ],
+          if (vehicle != null) ...[
+            const SizedBox(height: 8),
+            _SummaryRow(
+              icon: Icons.directions_car_rounded,
+              label: 'Vehicle',
+              value: '${vehicle!.name} (${vehicle!.mileageKmPerLiter} km/l)',
+              color: colorScheme.secondary,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withAlpha(25),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, size: 16, color: color),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 50,
+          child: Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GenerateButton extends StatelessWidget {
+  const _GenerateButton({
+    required this.shimmerController,
+    required this.onGenerate,
+  });
+
+  final AnimationController shimmerController;
+  final VoidCallback onGenerate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Center(
+      child: Column(
+        children: [
+          const SizedBox(height: 32),
+          Icon(
+            Icons.auto_awesome_rounded,
+            size: 56,
+            color: colorScheme.primary.withAlpha(150),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Ready to generate your AI-optimized plan?',
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Our expert model will analyze routes, budget, and timing',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant.withAlpha(160),
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 28),
+          AnimatedBuilder(
+            animation: shimmerController,
+            builder: (context, child) {
+              return Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  gradient: LinearGradient(
+                    begin: Alignment(-1.0 + 2.0 * shimmerController.value, 0),
+                    end: Alignment(1.0 + 2.0 * shimmerController.value, 0),
+                    colors: [
+                      colorScheme.primary,
+                      colorScheme.tertiary,
+                      colorScheme.primary,
+                    ],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: colorScheme.primary.withAlpha(60),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: onGenerate,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, color: colorScheme.onPrimary, size: 20),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Generate Plan',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: colorScheme.onPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanResult extends StatelessWidget {
+  const _PlanResult({
+    required this.plan,
+    required this.onRegenerate,
+    required this.onApply,
+  });
+
+  final Map<String, dynamic> plan;
+  final VoidCallback onRegenerate;
+  final VoidCallback onApply;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    final summary = plan['route_summary'] as String? ?? '';
+    final totalDist = plan['total_distance_km'] as num? ?? 0;
+    final totalDrivingHrs = plan['total_driving_hours'] as num? ?? 0;
+    final totalTripHrs = plan['total_trip_hours'] as num? ?? 0;
+    final fuelCost = plan['fuel_cost_estimate'] as num? ?? 0;
+    final totalCost = plan['total_cost_estimate'] as num? ?? 0;
+    final timeline = (plan['timeline'] as List<dynamic>?) ?? [];
+    final warnings = (plan['warnings'] as List<dynamic>?) ?? [];
+    final proTips = (plan['pro_tips'] as List<dynamic>?) ?? [];
+    final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (summary.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: colorScheme.primaryContainer.withAlpha(60),
+              border: Border.all(color: colorScheme.primary.withAlpha(40)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 18, color: colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Route Summary',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(summary, style: theme.textTheme.bodyMedium),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+
+        // Stat cards row
+        Row(
+          children: [
+            Expanded(
+              child: _StatCard(
+                icon: Icons.straighten_rounded,
+                value: '${totalDist.toStringAsFixed(0)} km',
+                label: 'Distance',
+                color: colorScheme.tertiary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _StatCard(
+                icon: Icons.directions_car_rounded,
+                value: '${totalDrivingHrs.toStringAsFixed(1)}h',
+                label: 'Driving',
+                color: colorScheme.secondary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _StatCard(
+                icon: Icons.schedule_rounded,
+                value: '${totalTripHrs.toStringAsFixed(1)}h',
+                label: 'Total Trip',
+                color: colorScheme.primary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _StatCard(
+                icon: Icons.local_gas_station_rounded,
+                value: '₹${fuelCost.toStringAsFixed(0)}',
+                label: 'Fuel',
+                color: const Color(0xFF607D8B),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: _StatCard(
+                icon: Icons.account_balance_wallet_rounded,
+                value: '₹${totalCost.toStringAsFixed(0)}',
+                label: 'Est. Total Cost',
+                color: const Color(0xFFFF9800),
+              ),
+            ),
+          ],
+        ),
+
+        // Timeline
+        if (timeline.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          Row(
+            children: [
+              Text(
+                'Your Itinerary',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: colorScheme.secondaryContainer.withAlpha(100),
+                ),
+                child: Text(
+                  '${timeline.length} events',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.secondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...List.generate(timeline.length, (i) {
+            final event = timeline[i] as Map<String, dynamic>;
+            return PlanTimelineCard(
+              time: event['time'] as String? ?? '',
+              endTime: event['end_time'] as String?,
+              title: event['title'] as String? ?? '',
+              subtitle: event['subtitle'] as String?,
+              type: event['type'] as String? ?? '',
+              durationMinutes: event['duration_minutes'] as num?,
+              distanceKm: event['distance_km'] as num?,
+              costEstimate: event['cost_estimate'] as num?,
+              roadInfo: event['road_info'] as String?,
+              tip: event['tip'] as String?,
+              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+              isFirst: i == 0,
+              isLast: i == timeline.length - 1,
+            );
+          }),
+        ],
+
+        // Budget breakdown
+        if (budgetBreakdown != null) ...[
+          const SizedBox(height: 24),
+          _BudgetBreakdownCard(breakdown: budgetBreakdown),
+        ],
+
+        // Pro tips
+        if (proTips.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: colorScheme.primary.withAlpha(12),
+              border: Border.all(color: colorScheme.primary.withAlpha(40)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.lightbulb_rounded, size: 18, color: colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Pro Tips',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ...proTips.map((t) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('• ', style: TextStyle(color: colorScheme.primary, fontWeight: FontWeight.w700)),
+                          Expanded(
+                            child: Text(
+                              t.toString(),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )),
+              ],
+            ),
+          ),
+        ],
+
+        // Warnings
+        if (warnings.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: colorScheme.errorContainer.withAlpha(60),
+              border: Border.all(color: colorScheme.error.withAlpha(40)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, size: 18, color: colorScheme.error),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Warnings',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colorScheme.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ...warnings.map((w) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('• ', style: TextStyle(color: colorScheme.error)),
+                          Expanded(
+                            child: Text(
+                              w.toString(),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )),
+              ],
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 28),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onRegenerate,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Regenerate'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: FilledButton.icon(
+                onPressed: onApply,
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: const Text('Apply to Trip'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _BudgetBreakdownCard extends StatelessWidget {
+  const _BudgetBreakdownCard({required this.breakdown});
+  final Map<String, dynamic> breakdown;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    final fuel = (breakdown['fuel'] as num?)?.toDouble() ?? 0;
+    final food = (breakdown['food'] as num?)?.toDouble() ?? 0;
+    final entryFees = (breakdown['entry_fees'] as num?)?.toDouble() ?? 0;
+    final tolls = (breakdown['tolls'] as num?)?.toDouble() ?? 0;
+    final total = (breakdown['total'] as num?)?.toDouble() ?? 0;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        color: colorScheme.surfaceContainerLow,
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(80)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.receipt_long_rounded, size: 18, color: colorScheme.onSurface),
+              const SizedBox(width: 8),
+              Text(
+                'Budget Breakdown',
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _BudgetRow(label: 'Fuel', amount: fuel, color: const Color(0xFF607D8B)),
+          _BudgetRow(label: 'Food & Drinks', amount: food, color: const Color(0xFFFF9800)),
+          _BudgetRow(label: 'Entry Fees', amount: entryFees, color: colorScheme.tertiary),
+          _BudgetRow(label: 'Tolls', amount: tolls, color: colorScheme.secondary),
+          const SizedBox(height: 8),
+          Divider(color: colorScheme.outlineVariant.withAlpha(100)),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Estimated Total',
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                '₹${total.toStringAsFixed(0)}',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: colorScheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BudgetRow extends StatelessWidget {
+  const _BudgetRow({required this.label, required this.amount, required this.color});
+  final String label;
+  final double amount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    if (amount <= 0) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Text(
+            '₹${amount.toStringAsFixed(0)}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String value;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: color.withAlpha(15),
+        border: Border.all(color: color.withAlpha(40)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorState extends StatelessWidget {
+  const _ErrorState({required this.error, required this.onRetry});
+
+  final String error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Column(
+          children: [
+            Icon(Icons.error_outline_rounded, size: 56, color: colorScheme.error),
+            const SizedBox(height: 16),
+            Text(
+              'Failed to generate plan',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              error,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Try Again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

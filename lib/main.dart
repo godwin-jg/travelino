@@ -1,0 +1,90 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import 'core/router/app_router.dart';
+import 'core/services/supabase_service.dart';
+import 'core/theme/app_theme.dart';
+import 'shared/widgets/offline_banner.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  try {
+    await dotenv.load(fileName: '.env');
+    await SupabaseService.init();
+    await Hive.initFlutter();
+    await Hive.openBox<Map>('offline_trips');
+    await Hive.openBox<Map>('offline_stops');
+    await Hive.openBox<Map>('offline_places');
+
+    runApp(const ProviderScope(child: TravelinoApp()));
+  } catch (e, st) {
+    debugPrint('Initialization failed: $e\n$st');
+    runApp(_InitErrorApp(error: e.toString()));
+  }
+}
+
+class _InitErrorApp extends StatelessWidget {
+  const _InitErrorApp({required this.error});
+  final String error;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, size: 64, color: Colors.red),
+                const SizedBox(height: 24),
+                const Text(
+                  'Failed to start Travelino',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  error,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class TravelinoApp extends ConsumerWidget {
+  const TravelinoApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeProvider);
+    final router = ref.watch(routerProvider);
+
+    return MaterialApp.router(
+      title: 'Travelino',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: themeMode,
+      routerConfig: router,
+      builder: (context, child) {
+        return Column(
+          children: [
+            const OfflineBanner(),
+            Expanded(child: child ?? const SizedBox.shrink()),
+          ],
+        );
+      },
+    );
+  }
+}
