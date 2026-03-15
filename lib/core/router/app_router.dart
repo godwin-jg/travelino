@@ -17,7 +17,9 @@ import 'package:travelino/features/trip/presentation/screens/new_trip_screen.dar
 import 'package:travelino/features/trip/presentation/screens/trip_detail_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/plan_view_screen.dart';
 import 'package:travelino/features/map/presentation/screens/map_view_screen.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/screens/plan_generator_screen.dart';
+import 'package:travelino/features/ai/presentation/screens/route_discovery_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/vibe_match_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/landmark_qa_screen.dart';
 import 'package:travelino/features/navigation/presentation/screens/drive_mode_screen.dart';
@@ -186,6 +188,17 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
           GoRoute(
+            path: 'discover',
+            builder: (context, state) {
+              final extra = state.extra as Map<String, dynamic>? ?? {};
+              return RouteDiscoveryScreen(
+                trip: extra['trip'] as Trip,
+                stops: extra['stops'] as List<Stop>,
+                vehicle: extra['vehicle'] as Vehicle?,
+              );
+            },
+          ),
+          GoRoute(
             path: 'generate',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
@@ -193,6 +206,9 @@ final routerProvider = Provider<GoRouter>((ref) {
                 trip: extra['trip'] as Trip,
                 stops: extra['stops'] as List<Stop>,
                 vehicle: extra['vehicle'] as Vehicle?,
+                discoveryResult: extra['discoveryResult'] as RouteDiscoveryResult?,
+                selectedPlaces: extra['selectedPlaces'] as List<DiscoveredPlace>?,
+                selectedRouteIndex: extra['selectedRouteIndex'] as int?,
               );
             },
           ),

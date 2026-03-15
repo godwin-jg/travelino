@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
@@ -17,11 +18,17 @@ class PlanGeneratorScreen extends ConsumerStatefulWidget {
     required this.trip,
     required this.stops,
     this.vehicle,
+    this.discoveryResult,
+    this.selectedPlaces,
+    this.selectedRouteIndex,
   });
 
   final Trip trip;
   final List<Stop> stops;
   final Vehicle? vehicle;
+  final RouteDiscoveryResult? discoveryResult;
+  final List<DiscoveredPlace>? selectedPlaces;
+  final int? selectedRouteIndex;
 
   @override
   ConsumerState<PlanGeneratorScreen> createState() => _PlanGeneratorScreenState();
@@ -30,6 +37,7 @@ class PlanGeneratorScreen extends ConsumerStatefulWidget {
 class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shimmerController;
+  int _activeVariant = 0;
 
   @override
   void initState() {
@@ -50,11 +58,36 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   }
 
   Future<void> _generate() async {
-    await ref.read(planGeneratorProvider.notifier).generatePlan(
-          widget.trip,
-          widget.stops,
-          widget.vehicle,
-        );
+    final discovery = widget.discoveryResult;
+    final places = widget.selectedPlaces;
+
+    if (discovery != null && places != null) {
+      await ref.read(planGeneratorProvider.notifier).generatePlan(
+            trip: widget.trip,
+            stops: widget.stops,
+            vehicle: widget.vehicle,
+            routeOptions: discovery.routes,
+            selectedPlaces: places,
+          );
+    } else {
+      // Fallback: create a single synthetic route option from trip data
+      final fallbackRoute = RouteOption(
+        index: 0,
+        polylinePoints: [],
+        distance: 'unknown',
+        duration: 'unknown',
+        summary: 'Direct route',
+        distanceKm: 0,
+        durationMinutes: 0,
+      );
+      await ref.read(planGeneratorProvider.notifier).generatePlan(
+            trip: widget.trip,
+            stops: widget.stops,
+            vehicle: widget.vehicle,
+            routeOptions: [fallbackRoute],
+            selectedPlaces: [],
+          );
+    }
   }
 
   Future<void> _applyToTrip(Map<String, dynamic> plan) async {
@@ -103,6 +136,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
         SnackBar(content: Text('Plan applied — ${stoppableEvents.length} stops added!')),
       );
       context.pop();
+      context.pop();
     }
   }
 
@@ -150,22 +184,45 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                 children: [
                   _TripSummaryCard(
                     trip: widget.trip,
-                    stopsCount: widget.stops.length,
+                    stopsCount: (widget.selectedPlaces?.length ?? widget.stops.length),
                     vehicle: widget.vehicle,
                   ),
                   const SizedBox(height: 24),
                   planState.when(
-                    data: (plan) {
-                      if (plan == null) {
+                    data: (plans) {
+                      if (plans == null) {
                         return _GenerateButton(
                           shimmerController: _shimmerController,
                           onGenerate: _generate,
                         );
                       }
-                      return _PlanResult(
-                        plan: plan,
-                        onRegenerate: _generate,
-                        onApply: () => _applyToTrip(plan),
+                      if (plans.isEmpty) {
+                        return _ErrorState(
+                          error: 'AI returned no plans. Try again.',
+                          onRetry: _generate,
+                        );
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Variant tabs
+                          if (plans.length > 1) ...[
+                            _PlanVariantTabs(
+                              plans: plans,
+                              activeIndex: _activeVariant,
+                              onChanged: (i) => setState(() => _activeVariant = i),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          _PlanResult(
+                            plan: plans[_activeVariant.clamp(0, plans.length - 1)],
+                            onRegenerate: _generate,
+                            onApply: () => _applyToTrip(
+                              plans[_activeVariant.clamp(0, plans.length - 1)],
+                            ),
+                          ),
+                        ],
                       );
                     },
                     loading: () => const Padding(
@@ -177,7 +234,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                             'Optimizing budget...',
                             'Finding best times...',
                             'Checking road conditions...',
-                            'Preparing your plan...',
+                            'Building multi-route plans...',
                           ],
                         ),
                       ),
@@ -193,6 +250,54 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PlanVariantTabs extends StatelessWidget {
+  const _PlanVariantTabs({
+    required this.plans,
+    required this.activeIndex,
+    required this.onChanged,
+  });
+
+  final List<Map<String, dynamic>> plans;
+  final int activeIndex;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: plans.length,
+        separatorBuilder: (context, index) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final plan = plans[i];
+          final label = plan['route_label'] as String? ?? 'Route ${i + 1}';
+          final isActive = i == activeIndex;
+
+          return ChoiceChip(
+            selected: isActive,
+            selectedColor: colorScheme.primaryContainer,
+            side: BorderSide(
+              color: isActive ? colorScheme.primary : colorScheme.outlineVariant,
+            ),
+            label: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: isActive ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            onSelected: (_) => onChanged(i),
+          );
+        },
       ),
     );
   }
@@ -253,7 +358,7 @@ class _TripSummaryCard extends StatelessWidget {
           _SummaryRow(
             icon: Icons.place_rounded,
             label: 'Stops',
-            value: '$stopsCount planned',
+            value: '$stopsCount selected',
             color: colorScheme.primary,
           ),
           if (trip.budget != null) ...[
@@ -488,7 +593,6 @@ class _PlanResult extends StatelessWidget {
           const SizedBox(height: 16),
         ],
 
-        // Stat cards row
         Row(
           children: [
             Expanded(
@@ -543,7 +647,6 @@ class _PlanResult extends StatelessWidget {
           ],
         ),
 
-        // Timeline
         if (timeline.isNotEmpty) ...[
           const SizedBox(height: 28),
           Row(
@@ -590,13 +693,11 @@ class _PlanResult extends StatelessWidget {
           }),
         ],
 
-        // Budget breakdown
         if (budgetBreakdown != null) ...[
           const SizedBox(height: 24),
           _BudgetBreakdownCard(breakdown: budgetBreakdown),
         ],
 
-        // Pro tips
         if (proTips.isNotEmpty) ...[
           const SizedBox(height: 20),
           Container(
@@ -646,7 +747,6 @@ class _PlanResult extends StatelessWidget {
           ),
         ],
 
-        // Warnings
         if (warnings.isNotEmpty) ...[
           const SizedBox(height: 16),
           Container(

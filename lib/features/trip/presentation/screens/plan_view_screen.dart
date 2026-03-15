@@ -292,7 +292,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                     );
                   }
                   context.push(
-                    '/trip/${widget.tripId}/generate',
+                    '/trip/${widget.tripId}/discover',
                     extra: {
                       'trip': trip,
                       'stops': stops,
@@ -592,7 +592,7 @@ class _EmptyState extends ConsumerWidget {
     }
 
     context.push(
-      '/trip/$tripId/generate',
+      '/trip/$tripId/discover',
       extra: {
         'trip': trip,
         'stops': stops,

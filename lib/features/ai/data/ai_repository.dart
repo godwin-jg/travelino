@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:travelino/core/services/gemini_service.dart';
 import 'package:travelino/core/services/supabase_service.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -12,23 +13,13 @@ class AIRepository {
   final GeminiService _gemini;
   final SupabaseClient _client;
 
-  Future<Map<String, dynamic>> generateTripPlan(
-    Trip trip,
-    List<Stop> stops,
+  Future<List<Map<String, dynamic>>> generateMultiRoutePlan({
+    required Trip trip,
+    required List<Stop> stops,
     Vehicle? vehicle,
-  ) async {
-    final stopMaps = stops
-        .map((s) => {
-              'name': s.name,
-              'lat': s.lat,
-              'lng': s.lng,
-              'category': s.category,
-              'entry_fee': s.entryFee,
-              'estimated_duration_minutes': s.estimatedDurationMinutes,
-              'vibe_tags': s.vibeTags,
-            })
-        .toList();
-
+    required List<RouteOption> routeOptions,
+    required List<DiscoveredPlace> selectedPlaces,
+  }) async {
     Map<String, dynamic>? vehicleMap;
     if (vehicle != null) {
       vehicleMap = {
@@ -39,22 +30,26 @@ class AIRepository {
       };
     }
 
-    final plan = await _gemini.generatePlan(
+    final plans = await _gemini.generateMultiRoutePlan(
       startLocation: '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})',
       endLocation: '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})',
-      stops: stopMaps,
+      selectedPlaces: selectedPlaces.map((p) => p.toPromptJson()).toList(),
+      routeOptions: routeOptions.map((r) => r.toPromptJson()).toList(),
       budget_: trip.budget,
       vehicle: vehicleMap,
       vibeTags: trip.vibeTags,
       stayPreference: trip.stayPreference,
     );
 
-    await _client.from('trips').update({
-      'ai_itinerary': plan,
-      'updated_at': DateTime.now().toIso8601String(),
-    }).eq('id', trip.id);
+    // Persist the first (primary) plan as ai_itinerary for backward compat
+    if (plans.isNotEmpty) {
+      await _client.from('trips').update({
+        'ai_itinerary': plans.first,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', trip.id);
+    }
 
-    return plan;
+    return plans;
   }
 
   Future<List<Map<String, dynamic>>> matchVibeForPlaces(

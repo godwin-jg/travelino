@@ -41,10 +41,11 @@ class GeminiService {
   final GenerativeModel workhorse;
   final GenerativeModel budget;
 
-  Future<Map<String, dynamic>> generatePlan({
+  Future<List<Map<String, dynamic>>> generateMultiRoutePlan({
     required String startLocation,
     required String endLocation,
-    required List<Map<String, dynamic>> stops,
+    required List<Map<String, dynamic>> selectedPlaces,
+    required List<Map<String, dynamic>> routeOptions,
     double? budget_,
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
@@ -60,60 +61,70 @@ class GeminiService {
       ..writeln('   - Mandatory 15-20 min break every 2-3 hours of driving')
       ..writeln('   - Meal stops: breakfast (07:30-09:00), lunch (12:30-14:00), dinner (19:30-21:00)')
       ..writeln('   - Never plan driving after 22:00 on Indian highways (safety)')
-      ..writeln('2. FUEL: Calculate fuel stops based on vehicle tank capacity and mileage. Place them BEFORE the tank runs dry.')
-      ..writeln('3. BUDGET: If a budget is given, track cumulative spend (fuel + entry fees + estimated meals) and warn if it exceeds budget.')
-      ..writeln('4. HIDDEN GEMS: For every 200 km of driving, suggest at least one off-the-beaten-path stop (local temple, viewpoint, chai stall, etc.) that most planners would miss.')
-      ..writeln('5. SAFETY: Add warnings for known accident-prone stretches, night driving, ghat sections, and toll plazas.');
+      ..writeln('2. DISTANCES: Use the EXACT distances and durations from Google Directions data below. Do NOT guess distances.')
+      ..writeln('3. FUEL: Calculate fuel stops based on vehicle tank capacity and mileage. Place them BEFORE the tank runs dry.')
+      ..writeln('4. BUDGET: If a budget is given, track cumulative spend (fuel + entry fees + estimated meals) and warn if it exceeds budget.')
+      ..writeln('5. HIDDEN GEMS: For every 200 km of driving, suggest at least one off-the-beaten-path stop that most planners would miss.')
+      ..writeln('6. SAFETY: Add warnings for known accident-prone stretches, night driving, ghat sections, and toll plazas.')
+      ..writeln('7. SELECTED PLACES: The user has specifically chosen tourist places to visit — integrate ALL of them into the timeline at their correct geographic position along the route.');
 
     if (vibeTags.isNotEmpty) {
-      prompt.writeln('6. VIBE: The traveler wants a "${vibeTags.join(", ")}" vibe — tailor stop choices and pacing accordingly.');
+      prompt.writeln('8. VIBE: The traveler wants a "${vibeTags.join(", ")}" vibe — tailor pacing accordingly.');
     }
 
     prompt
       ..writeln()
-      ..writeln('Respond ONLY with valid JSON matching this EXACT schema:')
+      ..writeln('ROUTE DATA FROM GOOGLE DIRECTIONS (use these exact distances):')
+      ..writeln(jsonEncode(routeOptions))
+      ..writeln()
+      ..writeln('USER-SELECTED TOURIST PLACES (must appear in timeline):')
+      ..writeln(jsonEncode(selectedPlaces))
+      ..writeln()
+      ..writeln('Generate a plan for EACH route option. Respond ONLY with valid JSON matching this EXACT schema:')
       ..writeln('{')
-      ..writeln('  "route_summary": "2-3 sentence overview of the route and what makes it special",')
-      ..writeln('  "total_distance_km": number,')
-      ..writeln('  "total_driving_hours": number,')
-      ..writeln('  "total_trip_hours": number,')
-      ..writeln('  "fuel_cost_estimate": number,')
-      ..writeln('  "total_cost_estimate": number,')
-      ..writeln('  "timeline": [')
+      ..writeln('  "plans": [')
       ..writeln('    {')
-      ..writeln('      "time": "HH:MM",')
-      ..writeln('      "end_time": "HH:MM",')
-      ..writeln('      "title": "short title",')
-      ..writeln('      "subtitle": "1-line description or address",')
-      ..writeln('      "type": "depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive",')
-      ..writeln('      "duration_minutes": number,')
-      ..writeln('      "distance_km": number or null,')
-      ..writeln('      "cost_estimate": number or null,')
-      ..writeln('      "lat": number or null,')
-      ..writeln('      "lng": number or null,')
-      ..writeln('      "road_info": "e.g. NH44, smooth highway" or null,')
-      ..writeln('      "tip": "practical insider tip" or null,')
-      ..writeln('      "is_hidden_gem": boolean')
+      ..writeln('      "route_label": "descriptive label e.g. Fastest via NH44",')
+      ..writeln('      "route_index": number,')
+      ..writeln('      "route_summary": "2-3 sentence overview",')
+      ..writeln('      "total_distance_km": number,')
+      ..writeln('      "total_driving_hours": number,')
+      ..writeln('      "total_trip_hours": number,')
+      ..writeln('      "fuel_cost_estimate": number,')
+      ..writeln('      "total_cost_estimate": number,')
+      ..writeln('      "timeline": [')
+      ..writeln('        {')
+      ..writeln('          "time": "HH:MM",')
+      ..writeln('          "end_time": "HH:MM",')
+      ..writeln('          "title": "short title",')
+      ..writeln('          "subtitle": "1-line description or address",')
+      ..writeln('          "type": "depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive",')
+      ..writeln('          "duration_minutes": number,')
+      ..writeln('          "distance_km": number or null,')
+      ..writeln('          "cost_estimate": number or null,')
+      ..writeln('          "lat": number or null,')
+      ..writeln('          "lng": number or null,')
+      ..writeln('          "road_info": "e.g. NH44, smooth highway" or null,')
+      ..writeln('          "tip": "practical insider tip" or null,')
+      ..writeln('          "is_hidden_gem": boolean')
+      ..writeln('        }')
+      ..writeln('      ],')
+      ..writeln('      "budget_breakdown": {')
+      ..writeln('        "fuel": number,')
+      ..writeln('        "food": number,')
+      ..writeln('        "entry_fees": number,')
+      ..writeln('        "tolls": number,')
+      ..writeln('        "total": number')
+      ..writeln('      },')
+      ..writeln('      "warnings": ["actionable safety/timing warnings"],')
+      ..writeln('      "pro_tips": ["3-5 insider tips for this specific route"]')
       ..writeln('    }')
-      ..writeln('  ],')
-      ..writeln('  "budget_breakdown": {')
-      ..writeln('    "fuel": number,')
-      ..writeln('    "food": number,')
-      ..writeln('    "entry_fees": number,')
-      ..writeln('    "tolls": number,')
-      ..writeln('    "total": number')
-      ..writeln('  },')
-      ..writeln('  "warnings": ["actionable safety/timing warnings"],')
-      ..writeln('  "pro_tips": ["3-5 insider tips for this specific route"]')
+      ..writeln('  ]')
       ..writeln('}')
       ..writeln()
       ..writeln('Trip details:')
       ..writeln('- Start: $startLocation')
       ..writeln('- End: $endLocation');
-
-    if (stops.isNotEmpty) {
-      prompt.writeln('- Must-visit stops (include these in timeline): ${jsonEncode(stops)}');
-    }
 
     if (budget_ != null) {
       prompt.writeln('- Budget: ₹${budget_.toStringAsFixed(0)} (track spending and warn if exceeding)');
@@ -127,7 +138,7 @@ class GeminiService {
 
     prompt
       ..writeln()
-      ..writeln('IMPORTANT: The timeline must be a minute-by-minute realistic schedule that someone can actually follow while driving.')
+      ..writeln('IMPORTANT: Each plan timeline must be a minute-by-minute realistic schedule.')
       ..writeln('Include ALL events — departures, every drive segment, every break, every stop, meals, fuel, arrival.')
       ..writeln('A good plan for a 500km trip typically has 12-20 timeline events.')
       ..writeln()
@@ -140,7 +151,9 @@ class GeminiService {
 
       final text = _extractResponseText(response);
       final cleaned = _extractJson(text);
-      return jsonDecode(cleaned) as Map<String, dynamic>;
+      final decoded = jsonDecode(cleaned) as Map<String, dynamic>;
+      final plans = (decoded['plans'] as List<dynamic>?) ?? [decoded];
+      return plans.cast<Map<String, dynamic>>();
     } on GenerativeAIException catch (e) {
       throw GeminiException('AI generation failed: ${e.message}');
     } on FormatException {

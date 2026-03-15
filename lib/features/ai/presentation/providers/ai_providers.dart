@@ -1,19 +1,32 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/features/ai/data/ai_repository.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
-class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic>?>> {
+class PlanGeneratorNotifier extends StateNotifier<AsyncValue<List<Map<String, dynamic>>?>> {
   PlanGeneratorNotifier(this._repository) : super(const AsyncData(null));
 
   final AIRepository _repository;
 
-  Future<void> generatePlan(Trip trip, List<Stop> stops, Vehicle? vehicle) async {
+  Future<void> generatePlan({
+    required Trip trip,
+    required List<Stop> stops,
+    Vehicle? vehicle,
+    required List<RouteOption> routeOptions,
+    required List<DiscoveredPlace> selectedPlaces,
+  }) async {
     state = const AsyncLoading();
     try {
-      final plan = await _repository.generateTripPlan(trip, stops, vehicle);
-      state = AsyncData(plan);
+      final plans = await _repository.generateMultiRoutePlan(
+        trip: trip,
+        stops: stops,
+        vehicle: vehicle,
+        routeOptions: routeOptions,
+        selectedPlaces: selectedPlaces,
+      );
+      state = AsyncData(plans);
     } catch (e, st) {
       state = AsyncError(e, st);
     }
@@ -24,8 +37,8 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
   }
 }
 
-final planGeneratorProvider =
-    StateNotifierProvider<PlanGeneratorNotifier, AsyncValue<Map<String, dynamic>?>>((ref) {
+final planGeneratorProvider = StateNotifierProvider<PlanGeneratorNotifier,
+    AsyncValue<List<Map<String, dynamic>>?>>((ref) {
   return PlanGeneratorNotifier(ref.watch(aiRepositoryProvider));
 });
 
