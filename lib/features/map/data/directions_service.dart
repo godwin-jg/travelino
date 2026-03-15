@@ -29,7 +29,7 @@ class DirectionsResult {
 class DirectionsService {
   DirectionsService({Dio? dio})
       : _dio = dio ?? Dio(),
-        _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY']!;
+        _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
 
   final Dio _dio;
   final String _apiKey;

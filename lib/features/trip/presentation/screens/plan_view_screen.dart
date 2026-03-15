@@ -93,7 +93,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           lng: (s['lng'] as num?)?.toDouble() ?? 0,
           category: s['category'] as String?,
           entryFee: (s['entry_fee'] as num?)?.toDouble() ?? 0,
-          estimatedDurationMinutes: s['duration_minutes'] as int?,
+          estimatedDurationMinutes: (s['duration_minutes'] as num?)?.toInt(),
           vibeTags: (s['vibe_tags'] as List<dynamic>?)
                   ?.map((e) => e as String)
                   .toList() ??

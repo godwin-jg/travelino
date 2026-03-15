@@ -8,7 +8,11 @@ class TripRepository {
 
   final SupabaseClient _client;
 
-  String get _userId => _client.auth.currentUser!.id;
+  String get _userId {
+    final user = _client.auth.currentUser;
+    if (user == null) throw StateError('Not authenticated');
+    return user.id;
+  }
 
   Future<List<Trip>> getRecentTrips({int limit = 5}) async {
     final data = await _client

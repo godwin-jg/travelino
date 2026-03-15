@@ -7,6 +7,7 @@ class StopListTile extends StatelessWidget {
   const StopListTile({
     super.key,
     required this.stop,
+    required this.listIndex,
     this.estimatedArrival,
     this.needsFuelStop = false,
     required this.onToggleSelection,
@@ -14,6 +15,7 @@ class StopListTile extends StatelessWidget {
   });
 
   final Stop stop;
+  final int listIndex;
   final DateTime? estimatedArrival;
   final bool needsFuelStop;
   final VoidCallback onToggleSelection;
@@ -139,7 +141,7 @@ class StopListTile extends StatelessWidget {
             ],
           ),
           trailing: ReorderableDragStartListener(
-            index: stop.orderIndex,
+            index: listIndex,
             child: Icon(
               Icons.drag_handle,
               color: colorScheme.onSurfaceVariant,

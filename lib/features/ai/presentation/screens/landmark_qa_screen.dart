@@ -29,6 +29,9 @@ class _LandmarkQAScreenState extends ConsumerState<LandmarkQAScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(landmarkQAProvider.notifier).clearChat();
+    });
     if (widget.stop.placeId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

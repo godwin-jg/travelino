@@ -10,7 +10,8 @@ class VehicleRepository {
   final SupabaseClient _client;
 
   Future<List<Vehicle>> getVehicles() async {
-    final userId = _client.auth.currentUser!.id;
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) throw StateError('Not authenticated');
     final data = await _client
         .from('vehicles')
         .select()

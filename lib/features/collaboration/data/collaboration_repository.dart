@@ -65,7 +65,8 @@ class CollaborationRepository {
   }
 
   Future<TripCollaborator> joinTrip(String tripId) async {
-    final userId = _client.auth.currentUser!.id;
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) throw StateError('Not authenticated');
     return addCollaborator(tripId, userId, 'viewer');
   }
 

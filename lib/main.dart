@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 
 import 'core/router/app_router.dart';
 import 'core/services/supabase_service.dart';
@@ -14,10 +13,6 @@ Future<void> main() async {
   try {
     await dotenv.load(fileName: '.env');
     await SupabaseService.init();
-    await Hive.initFlutter();
-    await Hive.openBox<Map>('offline_trips');
-    await Hive.openBox<Map>('offline_stops');
-    await Hive.openBox<Map>('offline_places');
 
     runApp(const ProviderScope(child: TravelinoApp()));
   } catch (e, st) {

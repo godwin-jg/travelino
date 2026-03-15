@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -36,6 +38,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(planGeneratorProvider.notifier).clearPlan();
+    });
   }
 
   @override
@@ -93,9 +98,11 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     }
 
     if (mounted) {
+      ref.invalidate(tripStopsProvider(widget.trip.id));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Plan applied — ${stoppableEvents.length} stops added!')),
       );
+      context.pop();
     }
   }
 

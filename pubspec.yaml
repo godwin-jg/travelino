@@ -14,7 +14,6 @@ dependencies:
 
   # State Management
   flutter_riverpod: ^2.6.1
-  riverpod_annotation: ^2.6.1
 
   # Routing
   go_router: ^14.8.1
@@ -26,7 +25,6 @@ dependencies:
   google_maps_flutter: ^2.15.0
   geolocator: ^13.0.2
   flutter_polyline_points: ^2.1.0
-  geocoding: ^3.0.0
 
   # AI
   google_generative_ai: ^0.4.7
@@ -39,13 +37,7 @@ dependencies:
 
   # UI
   cached_network_image: ^3.4.1
-  shimmer: ^3.0.0
   flutter_slidable: ^3.1.1
-
-  # Storage / Offline
-  hive: ^2.2.3
-  hive_flutter: ^1.1.0
-  path_provider: ^2.1.5
 
   # Sharing & Media
   share_plus: ^10.1.4
@@ -54,21 +46,12 @@ dependencies:
   # Utilities
   uuid: ^4.5.1
   intl: ^0.19.0
-  url_launcher: ^6.3.1
-  json_annotation: ^4.9.0
   equatable: ^2.0.7
-  freezed_annotation: ^2.4.4
-  collection: ^1.19.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  riverpod_generator: ^2.6.3
-  build_runner: ^2.4.14
-  json_serializable: ^6.9.4
-  freezed: ^2.5.8
-  # hive adapters written manually — hive_generator conflicts with freezed/source_gen
 
 flutter:
   uses-material-design: true

@@ -174,8 +174,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'reel',
             builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>;
-              return PostTripReelScreen(trip: extra['trip'] as Trip);
+              final extra = state.extra as Map<String, dynamic>?;
+              return PostTripReelScreen(trip: extra?['trip'] as Trip);
             },
           ),
           GoRoute(
@@ -188,7 +188,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'generate',
             builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>;
+              final extra = state.extra as Map<String, dynamic>? ?? {};
               return PlanGeneratorScreen(
                 trip: extra['trip'] as Trip,
                 stops: extra['stops'] as List<Stop>,
@@ -199,7 +199,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'vibe',
             builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>;
+              final extra = state.extra as Map<String, dynamic>? ?? {};
               return VibeMatchScreen(
                 places: extra['places'] as List<Map<String, dynamic>>,
                 onAddPlace:
@@ -210,7 +210,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'landmark-qa',
             builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>;
+              final extra = state.extra as Map<String, dynamic>? ?? {};
               return LandmarkQAScreen(
                 stop: extra['stop'] as Stop,
               );

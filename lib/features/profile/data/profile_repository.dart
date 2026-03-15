@@ -30,7 +30,8 @@ class ProfileRepository {
   }
 
   Future<void> updatePreferredVehicle(String vehicleId) async {
-    final userId = _client.auth.currentUser!.id;
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) throw StateError('Not authenticated');
     await _client.from('profiles').update({
       'preferred_vehicle_id': vehicleId,
       'updated_at': DateTime.now().toIso8601String(),

@@ -38,8 +38,10 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
   Future<void> _checkPermissionAndInit() async {
     final locationService = ref.read(locationServiceProvider);
     final granted = await locationService.checkLocationPermission();
+    if (!mounted) return;
     if (!granted) {
       final requested = await locationService.requestLocationPermission();
+      if (!mounted) return;
       setState(() {
         _locationPermissionGranted = requested;
         _checkingPermission = false;
@@ -53,6 +55,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
 
     if (_locationPermissionGranted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         ref.read(activeTripIdProvider.notifier).state = widget.tripId;
       });
     }
@@ -123,7 +126,9 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     ref.listen(currentPositionProvider, (prev, next) {
       next.whenData((pos) {
         _updateCamera(pos);
-        _buildRoute(pos);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _buildRoute(pos);
+        });
       });
     });
 

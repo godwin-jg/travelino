@@ -375,6 +375,7 @@ class _TripDetailView extends StatelessWidget {
                 return StopListTile(
                   key: ValueKey(stop.id),
                   stop: stop,
+                  listIndex: index,
                   estimatedArrival: arrivalMap[stop.id],
                   needsFuelStop: fuelStopIds.contains(stop.id),
                   onToggleSelection: () => onToggleSelection(stop.id),

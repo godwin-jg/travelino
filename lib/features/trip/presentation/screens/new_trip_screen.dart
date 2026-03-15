@@ -262,7 +262,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                           data: (vehicles) {
                             if (vehicles.isEmpty) {
                               return GestureDetector(
-                                onTap: () => context.push('/profile/vehicles'),
+                                onTap: () => context.push('/vehicles'),
                                 child: Container(
                                   padding: const EdgeInsets.all(16),
                                   decoration: BoxDecoration(

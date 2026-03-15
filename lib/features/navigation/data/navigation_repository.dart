@@ -52,10 +52,13 @@ class NavigationRepository {
   }
 
   Future<void> markStopVisited(String stopId) async {
-    await _client.from('stop_visits').upsert({
-      'stop_id': stopId,
-      'visited_at': DateTime.now().toIso8601String(),
-    });
+    await _client.from('stop_visits').upsert(
+      {
+        'stop_id': stopId,
+        'visited_at': DateTime.now().toIso8601String(),
+      },
+      onConflict: 'stop_id',
+    );
   }
 
   Future<Stop> addQuickStop(

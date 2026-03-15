@@ -221,11 +221,17 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (!_showNearbySheet)
-                      FilledButton.tonalIcon(
+                      FilledButton.tonal(
                         onPressed: () =>
                             setState(() => _showNearbySheet = true),
-                        icon: const Icon(Icons.explore),
-                        label: const Text('Discover Nearby'),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.explore, size: 18),
+                            SizedBox(width: 8),
+                            Text('Discover Nearby'),
+                          ],
+                        ),
                       ),
                     if (selectedStops.length >= 2 && !_loadingDirections) ...[
                       const SizedBox(width: 8),
