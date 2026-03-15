@@ -6,7 +6,10 @@ import 'package:uuid/uuid.dart';
 
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
+import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 
 class NewTripScreen extends ConsumerStatefulWidget {
@@ -18,6 +21,7 @@ class NewTripScreen extends ConsumerStatefulWidget {
     this.endName,
     this.endLat,
     this.endLng,
+    this.waypoints,
   });
 
   final String? startName;
@@ -26,6 +30,7 @@ class NewTripScreen extends ConsumerStatefulWidget {
   final String? endName;
   final double? endLat;
   final double? endLng;
+  final List<dynamic>? waypoints;
 
   @override
   ConsumerState<NewTripScreen> createState() => _NewTripScreenState();
@@ -37,7 +42,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
   String? _selectedVehicleId;
   String _stayPreference = 'without';
-  int? _durationDays;
+  int _durationDays = 1;
   bool _isCreating = false;
   bool _showOptional = false;
 
@@ -90,6 +95,32 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       );
 
       final created = await ref.read(tripRepositoryProvider).createTrip(trip);
+      
+      // Save any waypoints as selected stops
+      if (widget.waypoints != null && widget.waypoints!.isNotEmpty) {
+        final stopRepo = ref.read(stopRepositoryProvider);
+        for (var i = 0; i < widget.waypoints!.length; i++) {
+          final wp = widget.waypoints![i] as Map<String, dynamic>;
+          final stop = Stop(
+            id: '',
+            tripId: created.id,
+            name: wp['name'] as String,
+            lat: wp['lat'] as double,
+            lng: wp['lng'] as double,
+            entryFee: 0.0,
+            vibeTags: const [],
+            isHiddenGem: false,
+            isSelected: true,
+            orderIndex: i,
+            photoUrls: const [],
+            createdAt: now,
+            updatedAt: now,
+          );
+          await stopRepo.addStop(stop);
+        }
+      }
+
+      ref.invalidate(recentTripsProvider);
       if (mounted) {
         context.go('/trip/${created.id}');
       }
@@ -175,15 +206,13 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
-                    children: [null, 1, 2, 3, 5, 7].map((days) {
+                    children: [1, 2, 3, 5, 7].map((days) {
                       final isSelected = _durationDays == days;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
                           label: Text(
-                            days == null
-                                ? 'Auto (AI)'
-                                : '$days day${days > 1 ? 's' : ''}',
+                            '$days day${days > 1 ? 's' : ''}',
                           ),
                           selected: isSelected,
                           onSelected: (_) =>
@@ -309,7 +338,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                               items: vehicles
                                   .map((v) => DropdownMenuItem(
                                         value: v.id,
-                                        child: Text('${v.name} (${v.type})'),
+                                        child: Text('${v.name} · ${v.mileageKmPerLiter} km/l'),
                                       ))
                                   .toList(),
                               onChanged: (val) =>

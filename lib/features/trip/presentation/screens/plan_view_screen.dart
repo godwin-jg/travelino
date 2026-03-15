@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -54,7 +55,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             name: s['title'] as String? ?? 'Stop ${i + 1}',
             lat: lat,
             lng: lng,
-            category: s['type'] as String?,
+            category: AppConstants.mapCategoryForDb(s['type'] as String?),
             entryFee: (s['cost_estimate'] as num?)?.toDouble() ?? 0,
             estimatedDurationMinutes: (s['duration_minutes'] as num?)?.toInt(),
             vibeTags: const [],
@@ -91,7 +92,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           name: s['name'] as String? ?? 'Stop ${i + 1}',
           lat: (s['lat'] as num?)?.toDouble() ?? 0,
           lng: (s['lng'] as num?)?.toDouble() ?? 0,
-          category: s['category'] as String?,
+          category: AppConstants.mapCategoryForDb(s['category'] as String?),
           entryFee: (s['entry_fee'] as num?)?.toDouble() ?? 0,
           estimatedDurationMinutes: (s['duration_minutes'] as num?)?.toInt(),
           vibeTags: (s['vibe_tags'] as List<dynamic>?)

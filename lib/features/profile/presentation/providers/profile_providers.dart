@@ -6,6 +6,7 @@ import 'package:travelino/features/profile/data/vehicle_repository.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
 final vehiclesProvider = FutureProvider<List<Vehicle>>((ref) {
+  ref.keepAlive();
   return ref.watch(vehicleRepositoryProvider).getVehicles();
 });
 

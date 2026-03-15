@@ -1,8 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:travelino/core/services/gemini_service.dart';
+import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/services/supabase_service.dart';
+import 'package:travelino/core/services/trip_cache_service.dart';
 import 'package:travelino/features/auth/data/auth_repository.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/map/data/directions_service.dart';
+import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/shared/models/profile.dart';
 
 final currentUserProvider = Provider<User?>((ref) {
@@ -14,6 +20,7 @@ final currentUserProvider = Provider<User?>((ref) {
 });
 
 final currentProfileProvider = FutureProvider<Profile?>((ref) {
+  ref.keepAlive();
   final user = ref.watch(currentUserProvider);
   if (user == null) return Future.value(null);
   return ref.watch(authRepositoryProvider).getProfile();
@@ -45,13 +52,14 @@ class AuthState {
 
 final authNotifierProvider =
     StateNotifierProvider<AuthNotifier, AuthState>((ref) {
-  return AuthNotifier(ref.watch(authRepositoryProvider));
+  return AuthNotifier(ref.watch(authRepositoryProvider), ref);
 });
 
 class AuthNotifier extends StateNotifier<AuthState> {
-  AuthNotifier(this._repository) : super(const AuthState());
+  AuthNotifier(this._repository, this._ref) : super(const AuthState());
 
   final AuthRepository _repository;
+  final Ref _ref;
 
   Future<void> signIn(String email, String password) async {
     state = const AuthState(status: AuthStatus.loading);
@@ -102,6 +110,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = const AuthState(status: AuthStatus.loading);
     try {
       await _repository.signOut();
+
+      // Clear all keepAlive providers so next user starts fresh
+      _ref.invalidate(recentTripsProvider);
+      _ref.invalidate(vehiclesProvider);
+      _ref.invalidate(currentProfileProvider);
+
+      // Clear static API caches
+      PlacesService.clearAllCaches();
+      DirectionsService.clearCache();
+      GeminiService.clearCache();
+
+      // Clear in-memory trip cache
+      _ref.read(tripCacheServiceProvider).clear();
+
       state = const AuthState(status: AuthStatus.success);
     } catch (e) {
       state = AuthState(status: AuthStatus.error, error: e.toString());

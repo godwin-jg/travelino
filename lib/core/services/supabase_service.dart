@@ -20,5 +20,6 @@ final supabaseClientProvider = Provider<SupabaseClient>((ref) {
 });
 
 final authStateProvider = StreamProvider<AuthState>((ref) {
+  ref.keepAlive();
   return SupabaseService.client.auth.onAuthStateChange;
 });

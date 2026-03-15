@@ -31,6 +31,35 @@ class DiscoveredPlace {
       (rating != null && rating! >= 4.0) &&
       (userRatingsTotal != null && userRatingsTotal! >= 500);
 
+  /// "Local" = hidden gems: high-rated but few reviews, or unrated
+  bool get isLocal =>
+      (rating == null) ||
+      (userRatingsTotal == null) ||
+      (userRatingsTotal! < 500);
+
+  /// Popularity score for sorting within categories
+  double get popularityScore =>
+      (rating ?? 0) * (userRatingsTotal ?? 0).toDouble();
+
+  String get displayCategory {
+    switch (category) {
+      case 'museum':
+        return 'Museums';
+      case 'park':
+        return 'Parks & Gardens';
+      case 'temple':
+        return 'Temples & Worship';
+      case 'nature':
+        return 'Nature & Waterfalls';
+      case 'attraction':
+        return 'Attractions';
+      case 'poi':
+        return 'Points of Interest';
+      default:
+        return 'Other Places';
+    }
+  }
+
   DiscoveredPlace copyWith({
     bool? isSelected,
     List<int>? onRouteIndices,

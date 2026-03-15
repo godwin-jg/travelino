@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 class VibeResultCard extends StatelessWidget {
@@ -40,10 +41,10 @@ class VibeResultCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (photoUrl != null && photoUrl!.isNotEmpty)
-                  Image.network(
-                    photoUrl!,
+                  CachedNetworkImage(
+                    imageUrl: photoUrl!,
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => _PhotoPlaceholder(name: name),
+                    errorWidget: (_, __, ___) => _PhotoPlaceholder(name: name),
                   )
                 else
                   _PhotoPlaceholder(name: name),

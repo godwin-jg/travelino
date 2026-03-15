@@ -57,9 +57,11 @@ class StopListTile extends StatelessWidget {
         onDelete();
         return false;
       },
-      child: Opacity(
-        opacity: opacity,
-        child: ListTile(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Opacity(
+          opacity: opacity,
+          child: ListTile(
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           leading: Row(
@@ -147,6 +149,7 @@ class StopListTile extends StatelessWidget {
               color: colorScheme.onSurfaceVariant,
             ),
           ),
+        ),
         ),
       ),
     );

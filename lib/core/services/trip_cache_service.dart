@@ -25,5 +25,6 @@ class TripCacheService {
 }
 
 final tripCacheServiceProvider = Provider<TripCacheService>((ref) {
+  ref.keepAlive();
   return TripCacheService();
 });

@@ -26,6 +26,13 @@ class DirectionsResult {
   bool get hasRoutes => routes.isNotEmpty;
 }
 
+class _DirCacheEntry {
+  _DirCacheEntry(this.data, this.expiresAt);
+  final DirectionsResult data;
+  final DateTime expiresAt;
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
 class DirectionsService {
   DirectionsService({Dio? dio})
       : _dio = dio ?? Dio(),
@@ -37,12 +44,25 @@ class DirectionsService {
 
   static const _baseUrl = 'https://maps.googleapis.com/maps/api/directions/json';
 
+  // Cache directions results for 1 hour
+  static final _cache = <String, _DirCacheEntry>{};
+  static const _ttl = Duration(hours: 1);
+
   Future<DirectionsResult> getDirections({
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? waypoints,
     bool alternatives = true,
   }) async {
+    // Build cache key from rounded coords + waypoints
+    final oKey = '${(origin.latitude * 100).round()},${(origin.longitude * 100).round()}';
+    final dKey = '${(destination.latitude * 100).round()},${(destination.longitude * 100).round()}';
+    final wKey = waypoints?.map((w) => '${(w.latitude * 100).round()},${(w.longitude * 100).round()}').join('|') ?? '';
+    final cacheKey = 'dir_${oKey}_${dKey}_${wKey}_$alternatives';
+
+    final cached = _cache[cacheKey];
+    if (cached != null && !cached.isExpired) return cached.data;
+
     final params = <String, dynamic>{
       'origin': '${origin.latitude},${origin.longitude}',
       'destination': '${destination.latitude},${destination.longitude}',
@@ -101,7 +121,13 @@ class DirectionsService {
       ));
     }
 
-    return DirectionsResult(routes: routes);
+    final result = DirectionsResult(routes: routes);
+    // Evict old entries
+    if (_cache.length > 50) {
+      _cache.removeWhere((_, v) => v.isExpired);
+    }
+    _cache[cacheKey] = _DirCacheEntry(result, DateTime.now().add(_ttl));
+    return result;
   }
 
   String _formatDuration(int seconds) {
@@ -118,6 +144,8 @@ class DirectionsService {
     }
     return '$meters m';
   }
+
+  static void clearCache() => _cache.clear();
 }
 
 final directionsServiceProvider = Provider<DirectionsService>((ref) {

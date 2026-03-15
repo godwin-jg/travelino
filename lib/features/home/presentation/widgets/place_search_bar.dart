@@ -10,12 +10,19 @@ class PlaceSearchBar extends StatefulWidget {
     required this.placesService,
     required this.onPlaceSelected,
     this.hintText = 'Search places...',
+    this.showLocationButton = false,
+    this.onUseMyLocation,
+    this.flat = false,
   });
 
   final PlacesService placesService;
   final void Function(String name, String placeId, double? lat, double? lng)
       onPlaceSelected;
   final String hintText;
+  final bool showLocationButton;
+  final VoidCallback? onUseMyLocation;
+  /// When true, renders without its own background/border/shadow (embedded in a parent card).
+  final bool flat;
 
   @override
   State<PlaceSearchBar> createState() => _PlaceSearchBarState();
@@ -197,20 +204,22 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
     return CompositedTransformTarget(
       link: _layerLink,
       child: Container(
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerHighest.withAlpha(80),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: colorScheme.outline.withAlpha(50),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: colorScheme.shadow.withAlpha(12),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
+        decoration: widget.flat
+            ? null
+            : BoxDecoration(
+                color: colorScheme.surfaceContainerHighest.withAlpha(80),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: colorScheme.outline.withAlpha(50),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: colorScheme.shadow.withAlpha(12),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
         child: TextField(
           controller: _controller,
           focusNode: _focusNode,
@@ -221,6 +230,10 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
             prefixIcon: Icon(
               Icons.search_rounded,
               color: colorScheme.primary,
+            ),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 44,
+              minHeight: 44,
             ),
             suffixIcon: _isLoading
                 ? const Padding(
@@ -239,14 +252,38 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
                           _removeOverlay();
                           setState(() => _suggestions = []);
                         },
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(40, 40),
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                       )
-                    : null,
+                    : widget.showLocationButton
+                        ? IconButton(
+                            icon: Icon(
+                              Icons.my_location_rounded,
+                              color: colorScheme.primary,
+                              size: 28,
+                            ),
+                            onPressed: () =>
+                                widget.onUseMyLocation?.call(),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(56, 56),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          )
+                        : null,
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 56,
+              minHeight: 56,
+            ),
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
             focusedBorder: InputBorder.none,
             filled: false,
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 20,
+              horizontal: 16,
               vertical: 16,
             ),
           ),

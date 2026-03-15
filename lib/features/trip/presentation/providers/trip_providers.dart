@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/trip_cache_service.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
@@ -158,6 +159,7 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
           .read(tripDetailRepositoryProvider)
           .updateBudgetSpent(_tripId, totalEntryFees);
       _ref.invalidate(tripDetailProvider(_tripId));
+      _ref.invalidate(recentTripsProvider);
     } catch (_) {}
   }
 
@@ -220,6 +222,7 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
           .read(tripDetailRepositoryProvider)
           .updateTripStatus(_tripId, status);
       _ref.invalidate(tripDetailProvider(_tripId));
+      _ref.invalidate(recentTripsProvider);
     } catch (_) {}
   }
 }

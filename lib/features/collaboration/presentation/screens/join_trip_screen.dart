@@ -81,7 +81,14 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
 
     if (currentUser == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(
+          leading: Navigator.of(context).canPop()
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => context.go('/home'),
+                ),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
@@ -120,7 +127,14 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(
+        leading: Navigator.of(context).canPop()
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => context.go('/home'),
+              ),
+      ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => _ErrorBody(message: 'Something went wrong: $e'),
@@ -381,7 +395,13 @@ class _ErrorBody extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             OutlinedButton(
-              onPressed: () => context.pop(),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/home');
+                }
+              },
               child: const Text('Go Back'),
             ),
           ],

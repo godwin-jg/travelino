@@ -5,7 +5,7 @@ import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
-class PlanGeneratorNotifier extends StateNotifier<AsyncValue<List<Map<String, dynamic>>?>> {
+class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic>?>> {
   PlanGeneratorNotifier(this._repository) : super(const AsyncData(null));
 
   final AIRepository _repository;
@@ -14,19 +14,21 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<List<Map<String, dy
     required Trip trip,
     required List<Stop> stops,
     Vehicle? vehicle,
-    required List<RouteOption> routeOptions,
+    required RouteOption route,
     required List<DiscoveredPlace> selectedPlaces,
+    List<String> vibeTags = const [],
   }) async {
     state = const AsyncLoading();
     try {
-      final plans = await _repository.generateMultiRoutePlan(
+      final plan = await _repository.generatePlan(
         trip: trip,
         stops: stops,
         vehicle: vehicle,
-        routeOptions: routeOptions,
+        route: route,
         selectedPlaces: selectedPlaces,
+        vibeTags: vibeTags,
       );
-      state = AsyncData(plans);
+      state = AsyncData(plan);
     } catch (e, st) {
       state = AsyncError(e, st);
     }
@@ -38,7 +40,7 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<List<Map<String, dy
 }
 
 final planGeneratorProvider = StateNotifierProvider<PlanGeneratorNotifier,
-    AsyncValue<List<Map<String, dynamic>>?>>((ref) {
+    AsyncValue<Map<String, dynamic>?>>((ref) {
   return PlanGeneratorNotifier(ref.watch(aiRepositoryProvider));
 });
 

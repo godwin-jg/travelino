@@ -44,19 +44,44 @@ class StopInfoCard extends ConsumerWidget {
               SizedBox(
                 height: 160,
                 width: double.infinity,
-                child: CachedNetworkImage(
-                  imageUrl: stop.photoUrls.first,
-                  fit: BoxFit.cover,
-                  placeholder: (context, url) => Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    child: const Center(child: CircularProgressIndicator()),
-                  ),
-                  errorWidget: (context, url, error) => Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    child: Icon(Icons.image_not_supported,
-                        color: colorScheme.onSurfaceVariant),
-                  ),
-                ),
+                child: stop.photoUrls.length == 1
+                    ? CachedNetworkImage(
+                        imageUrl: stop.photoUrls.first,
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => Container(
+                          color: colorScheme.surfaceContainerHighest,
+                          child: const Center(child: CircularProgressIndicator()),
+                        ),
+                        errorWidget: (context, url, error) => Container(
+                          color: colorScheme.surfaceContainerHighest,
+                          child: Icon(Icons.image_not_supported,
+                              color: colorScheme.onSurfaceVariant),
+                        ),
+                      )
+                    : ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.zero,
+                        itemCount: stop.photoUrls.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 4),
+                        itemBuilder: (context, index) {
+                          return SizedBox(
+                            width: 220,
+                            child: CachedNetworkImage(
+                              imageUrl: stop.photoUrls[index],
+                              fit: BoxFit.cover,
+                              placeholder: (_, __) => Container(
+                                color: colorScheme.surfaceContainerHighest,
+                                child: const Center(child: CircularProgressIndicator()),
+                              ),
+                              errorWidget: (_, __, ___) => Container(
+                                color: colorScheme.surfaceContainerHighest,
+                                child: Icon(Icons.image_not_supported,
+                                    color: colorScheme.onSurfaceVariant),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
               ),
             Padding(
               padding: const EdgeInsets.all(16),

@@ -13,12 +13,13 @@ class AIRepository {
   final GeminiService _gemini;
   final SupabaseClient _client;
 
-  Future<List<Map<String, dynamic>>> generateMultiRoutePlan({
+  Future<Map<String, dynamic>> generatePlan({
     required Trip trip,
     required List<Stop> stops,
     Vehicle? vehicle,
-    required List<RouteOption> routeOptions,
+    required RouteOption route,
     required List<DiscoveredPlace> selectedPlaces,
+    List<String> vibeTags = const [],
   }) async {
     Map<String, dynamic>? vehicleMap;
     if (vehicle != null) {
@@ -30,26 +31,24 @@ class AIRepository {
       };
     }
 
-    final plans = await _gemini.generateMultiRoutePlan(
+    final plan = await _gemini.generatePlan(
       startLocation: '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})',
       endLocation: '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})',
       selectedPlaces: selectedPlaces.map((p) => p.toPromptJson()).toList(),
-      routeOptions: routeOptions.map((r) => r.toPromptJson()).toList(),
-      budget_: trip.budget,
+      route: route.toPromptJson(),
+      durationDays: trip.durationDays,
+      budgetAmount: trip.budget,
       vehicle: vehicleMap,
-      vibeTags: trip.vibeTags,
+      vibeTags: vibeTags.isNotEmpty ? vibeTags : trip.vibeTags,
       stayPreference: trip.stayPreference,
     );
 
-    // Persist the first (primary) plan as ai_itinerary for backward compat
-    if (plans.isNotEmpty) {
-      await _client.from('trips').update({
-        'ai_itinerary': plans.first,
-        'updated_at': DateTime.now().toIso8601String(),
-      }).eq('id', trip.id);
-    }
+    await _client.from('trips').update({
+      'ai_itinerary': plan,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', trip.id);
 
-    return plans;
+    return plan;
   }
 
   Future<List<Map<String, dynamic>>> matchVibeForPlaces(

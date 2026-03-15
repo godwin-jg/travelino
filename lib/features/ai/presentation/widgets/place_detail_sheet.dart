@@ -1,0 +1,411 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class PlaceDetailSheet extends ConsumerStatefulWidget {
+  const PlaceDetailSheet({super.key, required this.place});
+
+  final DiscoveredPlace place;
+
+  @override
+  ConsumerState<PlaceDetailSheet> createState() => _PlaceDetailSheetState();
+}
+
+class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
+  Map<String, dynamic>? _details;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDetails();
+  }
+
+  Future<void> _loadDetails() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final service = ref.read(placesServiceProvider);
+      final result = await service.getPlaceDetails(placeId: widget.place.placeId);
+      if (mounted) {
+        setState(() {
+          _details = result;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final height = MediaQuery.of(context).size.height * 0.65;
+
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          _buildHandle(colorScheme),
+          Expanded(
+            child: _loading
+                ? _buildLoading(colorScheme)
+                : _error != null
+                    ? _buildError(theme, colorScheme)
+                    : _buildContent(theme, colorScheme),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHandle(ColorScheme colorScheme) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 4),
+      child: Container(
+        width: 40,
+        height: 4,
+        decoration: BoxDecoration(
+          color: colorScheme.outlineVariant.withAlpha(180),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoading(ColorScheme colorScheme) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 32,
+            height: 32,
+            child: CircularProgressIndicator(strokeWidth: 2.5, color: colorScheme.primary),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Loading details…',
+            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 14),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildError(ThemeData theme, ColorScheme colorScheme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 40, color: colorScheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text(
+              'Couldn\'t load details',
+              style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            TextButton.icon(
+              onPressed: _loadDetails,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent(ThemeData theme, ColorScheme colorScheme) {
+    final place = widget.place;
+    final d = _details!;
+    final photos = (d['photos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final placesService = ref.watch(placesServiceProvider);
+    final photoUrls = photos
+        .take(6)
+        .map((p) {
+          final ref = p['photo_reference'] as String?;
+          return ref != null ? placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 800) : null;
+        })
+        .whereType<String>()
+        .toList();
+    if (photoUrls.isEmpty && place.photoReference != null) {
+      photoUrls.add(placesService.getPlacePhotoUrl(photoReference: place.photoReference!, maxWidth: 800));
+    }
+
+    final address = d['formatted_address'] as String?;
+    final openingHours = d['opening_hours'] as Map<String, dynamic>?;
+    final website = d['website'] as String?;
+    final phone = d['formatted_phone_number'] as String?;
+    final mapsUrl = d['url'] as String?;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildHeader(theme, colorScheme, place),
+          const SizedBox(height: 16),
+          if (photoUrls.isNotEmpty) ...[
+            _buildPhotoGallery(theme, colorScheme, photoUrls),
+            const SizedBox(height: 20),
+          ],
+          if (address != null && address.isNotEmpty)
+            _infoRow(theme, colorScheme, Icons.location_on_outlined, address, maxLines: 2),
+          if (openingHours != null) ...[
+            const SizedBox(height: 10),
+            _buildOpeningHours(theme, colorScheme, openingHours),
+          ],
+          if (website != null && website.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _linkRow(theme, colorScheme, Icons.language_rounded, 'Website', website),
+          ],
+          if (phone != null && phone.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _linkRow(theme, colorScheme, Icons.phone_outlined, 'Call', 'tel:$phone'),
+          ],
+          const SizedBox(height: 16),
+          _buildActionRow(theme, colorScheme, place.name, mapsUrl),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme, ColorScheme colorScheme, DiscoveredPlace place) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                place.name,
+                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (place.isMustVisit)
+              Container(
+                margin: const EdgeInsets.only(left: 8, top: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colorScheme.tertiaryContainer.withAlpha(200),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'MUST VISIT',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: colorScheme.onTertiaryContainer,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          children: [
+            if (place.category != null)
+              Chip(
+                label: Text(place.displayCategory),
+                avatar: Icon(Icons.category_rounded, size: 14, color: colorScheme.primary),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            if (place.rating != null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.star_rounded, size: 16, color: colorScheme.tertiary),
+                  const SizedBox(width: 2),
+                  Text(
+                    place.rating!.toStringAsFixed(1),
+                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  if (place.userRatingsTotal != null) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '(${place.userRatingsTotal} reviews)',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant.withAlpha(180),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '${place.distanceFromRouteKm.toStringAsFixed(1)} km from route',
+          style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhotoGallery(ThemeData theme, ColorScheme colorScheme, List<String> urls) {
+    return SizedBox(
+      height: 200,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        itemCount: urls.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (context, index) {
+          return SizedBox(
+            width: 280,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: CachedNetworkImage(
+                imageUrl: urls[index],
+                fit: BoxFit.cover,
+                placeholder: (_, __) => Container(
+                  color: colorScheme.surfaceContainerHighest,
+                  child: Center(
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: colorScheme.primary),
+                    ),
+                  ),
+                ),
+                errorWidget: (_, __, ___) => Container(
+                  color: colorScheme.surfaceContainerHighest,
+                  child: Icon(Icons.image_not_supported_rounded, size: 36, color: colorScheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildOpeningHours(ThemeData theme, ColorScheme colorScheme, Map<String, dynamic> hours) {
+    final openNow = hours['open_now'] as bool?;
+    final weekdayText = hours['weekday_text'] as List?;
+    String line1 = openNow != null ? (openNow ? 'Open now' : 'Closed') : '';
+    String? line2;
+    if (weekdayText != null && weekdayText.isNotEmpty) {
+      final first = weekdayText.first.toString().trim();
+      if (first.isNotEmpty) line2 = first;
+    }
+    final text = line2 != null ? (line1.isEmpty ? line2 : '$line1 · $line2') : (line1.isEmpty ? 'Hours not listed' : line1);
+    return _infoRow(theme, colorScheme, Icons.schedule_rounded, text, maxLines: 2);
+  }
+
+  Widget _infoRow(ThemeData theme, ColorScheme colorScheme, IconData icon, String text, {int maxLines = 1}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _linkRow(ThemeData theme, ColorScheme colorScheme, IconData icon, String label, String url) {
+    return InkWell(
+      onTap: () => _openUrl(url),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: colorScheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Icon(Icons.open_in_new_rounded, size: 16, color: colorScheme.primary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionRow(ThemeData theme, ColorScheme colorScheme, String placeName, String? mapsUrl) {
+    return Row(
+      children: [
+        if (mapsUrl != null && mapsUrl.isNotEmpty)
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _openUrl(mapsUrl),
+              icon: const Icon(Icons.map_outlined, size: 18),
+              label: const Text('Google Maps'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        if (mapsUrl != null && mapsUrl.isNotEmpty) const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () => _openWikipedia(placeName),
+            icon: const Icon(Icons.menu_book_outlined, size: 18),
+            label: const Text('Wikipedia'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri != null && await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Future<void> _openWikipedia(String placeName) async {
+    final query = Uri.encodeComponent(placeName);
+    final uri = Uri.parse('https://en.wikipedia.org/w/index.php?search=$query');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+}

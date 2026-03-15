@@ -25,8 +25,9 @@ class TripDetailScreen extends ConsumerWidget {
     final vehiclesAsync = ref.watch(vehiclesProvider);
 
     return tripAsync.when(
-      loading: () => const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      loading: () => Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: CircularProgressIndicator()),
       ),
       error: (err, _) => Scaffold(
         appBar: AppBar(),
@@ -224,6 +225,23 @@ class _TripDetailView extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (trip.durationDays != null) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: colorScheme.primaryContainer.withAlpha(80),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${trip.durationDays} day${trip.durationDays! > 1 ? 's' : ''}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 4),
@@ -441,6 +459,8 @@ class _TripDetailView extends StatelessWidget {
       ),
       bottomNavigationBar: _ActionBar(
         trip: trip,
+        stops: stops,
+        vehicle: vehicle,
         onStatusChange: onStatusChange,
       ),
     );
@@ -450,10 +470,14 @@ class _TripDetailView extends StatelessWidget {
 class _ActionBar extends StatelessWidget {
   const _ActionBar({
     required this.trip,
+    required this.stops,
+    required this.vehicle,
     required this.onStatusChange,
   });
 
   final Trip trip;
+  final List<Stop> stops;
+  final Vehicle? vehicle;
   final void Function(String) onStatusChange;
 
   @override
@@ -471,41 +495,48 @@ class _ActionBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => context.push('/trip/${trip.id}/map'),
-              icon: const Icon(Icons.map_outlined, size: 18),
-              label: const Text('Map'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (trip.status == 'draft') ...[
+          if (trip.aiItinerary != null) ...[
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => context.push('/trip/${trip.id}/plan'),
-                icon: const Icon(Icons.auto_awesome, size: 18),
-                label: const Text('AI Plan'),
+                onPressed: () => context.push('/trip/${trip.id}/map'),
+                icon: const Icon(Icons.map_outlined, size: 18),
+                label: const Text('Map'),
               ),
             ),
             const SizedBox(width: 8),
           ],
-          if (trip.status == 'draft' || trip.status == 'planned')
+          if (trip.status == 'draft')
             Expanded(
               child: FilledButton.icon(
                 onPressed: () {
-                  onStatusChange('active');
-                  context.push('/trip/${trip.id}/drive');
+                  context.push('/trip/${trip.id}/discover', extra: {
+                    'trip': trip,
+                    'stops': stops,
+                    'vehicle': vehicle,
+                  });
                 },
-                icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                label: const Text('Start'),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                label: const Text('Next'),
               ),
             ),
-          if (trip.status == 'active')
+          if (trip.status == 'planned' || trip.status == 'active')
             Expanded(
               child: FilledButton.icon(
-                onPressed: () => onStatusChange('completed'),
-                icon: const Icon(Icons.check_circle_outline, size: 20),
-                label: const Text('Complete'),
+                onPressed: () {
+                  if (trip.status == 'planned') {
+                    onStatusChange('active');
+                    context.push('/trip/${trip.id}/drive');
+                  } else {
+                    onStatusChange('completed');
+                  }
+                },
+                icon: Icon(
+                  trip.status == 'active'
+                      ? Icons.check_circle_outline
+                      : Icons.play_arrow_rounded,
+                  size: 20,
+                ),
+                label: Text(trip.status == 'active' ? 'Complete' : 'Start'),
               ),
             ),
           if (trip.status == 'completed') ...[

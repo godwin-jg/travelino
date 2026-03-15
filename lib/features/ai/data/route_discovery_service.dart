@@ -12,11 +12,41 @@ class RouteDiscoveryService {
   final DirectionsService _directions;
   final PlacesService _places;
 
-  static const _touristTypes = [
+  static const _nonTouristTypes = {
+    'pharmacy',
+    'hospital',
+    'doctor',
+    'dentist',
+    'gas_station',
+    'atm',
+    'bank',
+    'car_repair',
+    'car_wash',
+    'laundry',
+    'store',
+    'supermarket',
+    'convenience_store',
+    'electronics_store',
+    'hardware_store',
+    'home_goods_store',
+    'insurance_agency',
+    'lawyer',
+    'real_estate_agency',
+    'accounting',
+    'post_office',
+    'local_government_office',
+  };
+
+  static const _defaultProbeIntervalKm = 50.0;
+  static const _denseProbeIntervalKm = 30.0;
+  static const _skipOriginRadiusKm = 10.0;
+
+  static const _searchTypes = [
     'tourist_attraction',
-    'museum',
-    'park',
+    'hindu_temple',
+    'church',
     'place_of_worship',
+    'natural_feature',
     'point_of_interest',
   ];
 
@@ -24,7 +54,6 @@ class RouteDiscoveryService {
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? existingWaypoints,
-    double probeIntervalKm = 50.0,
     double searchRadiusMeters = 50000,
   }) async {
     final directionsResult = await _directions.getDirections(
@@ -52,81 +81,36 @@ class RouteDiscoveryService {
       ));
     }
 
-    // Sample probe points along each route and search for places
     final placeMap = <String, DiscoveredPlace>{};
+    final probedPoints = <String>{};
 
     for (final route in routes) {
-      final probes = _samplePolyline(route.polylinePoints, probeIntervalKm);
+      final probes = _samplePolylineDensityAware(
+        route.polylinePoints,
+        origin,
+        route.summary,
+      );
 
-      // Deduplicate probes that are too close across routes
-      final uniqueProbes = _deduplicateProbes(probes, probeIntervalKm * 0.4);
+      for (final probe in probes) {
+        final probeKey = '${(probe.latitude * 100).round()}_${(probe.longitude * 100).round()}';
+        if (probedPoints.contains(probeKey)) continue;
+        probedPoints.add(probeKey);
 
-      for (final probe in uniqueProbes) {
-        for (final type in _touristTypes) {
+        for (final searchType in _searchTypes) {
           try {
             final results = await _places.searchNearby(
               lat: probe.latitude,
               lng: probe.longitude,
               radius: searchRadiusMeters,
-              category: type,
+              category: searchType,
+              maxPages: 2,
             );
 
             for (final place in results) {
-              final placeId = place['place_id'] as String?;
-              if (placeId == null) continue;
-
-              final geometry = place['geometry'] as Map<String, dynamic>?;
-              final location = geometry?['location'] as Map<String, dynamic>?;
-              if (location == null) continue;
-
-              final placeLat = (location['lat'] as num).toDouble();
-              final placeLng = (location['lng'] as num).toDouble();
-
-              final distFromRoute = _minDistanceToPolyline(
-                LatLng(placeLat, placeLng),
-                route.polylinePoints,
-              );
-
-              if (placeMap.containsKey(placeId)) {
-                final existing = placeMap[placeId]!;
-                if (!existing.onRouteIndices.contains(route.index)) {
-                  placeMap[placeId] = existing.copyWith(
-                    onRouteIndices: [...existing.onRouteIndices, route.index],
-                    distanceFromRouteKm: min(
-                      existing.distanceFromRouteKm,
-                      distFromRoute,
-                    ),
-                  );
-                }
-              } else {
-                final types = (place['types'] as List<dynamic>?)
-                        ?.map((e) => e.toString())
-                        .toList() ??
-                    [];
-                final category = _inferCategory(types);
-
-                final photos = place['photos'] as List<dynamic>?;
-                String? photoRef;
-                if (photos != null && photos.isNotEmpty) {
-                  photoRef = (photos[0] as Map<String, dynamic>)['photo_reference'] as String?;
-                }
-
-                placeMap[placeId] = DiscoveredPlace(
-                  placeId: placeId,
-                  name: place['name'] as String? ?? 'Unknown',
-                  lat: placeLat,
-                  lng: placeLng,
-                  category: category,
-                  rating: (place['rating'] as num?)?.toDouble(),
-                  userRatingsTotal: place['user_ratings_total'] as int?,
-                  photoReference: photoRef,
-                  onRouteIndices: [route.index],
-                  distanceFromRouteKm: distFromRoute,
-                );
-              }
+              _processPlace(place, route, placeMap);
             }
           } catch (_) {
-            // Non-fatal: skip failed probe
+            // Non-fatal: skip failed probe/type
           }
         }
       }
@@ -134,13 +118,11 @@ class RouteDiscoveryService {
 
     final places = placeMap.values.toList()
       ..sort((a, b) {
-        // Must-visit first, then by rating descending
         if (a.isMustVisit && !b.isMustVisit) return -1;
         if (!a.isMustVisit && b.isMustVisit) return 1;
         return (b.rating ?? 0).compareTo(a.rating ?? 0);
       });
 
-    // Auto-select must-visit places
     for (var i = 0; i < places.length; i++) {
       if (places[i].isMustVisit) {
         places[i] = places[i].copyWith(isSelected: true);
@@ -150,43 +132,141 @@ class RouteDiscoveryService {
     return RouteDiscoveryResult(routes: routes, places: places);
   }
 
-  /// Walk the polyline accumulating haversine distance, emitting a probe
-  /// every [intervalKm] kilometers.
-  List<LatLng> _samplePolyline(List<LatLng> points, double intervalKm) {
+  void _processPlace(
+    Map<String, dynamic> place,
+    RouteOption route,
+    Map<String, DiscoveredPlace> placeMap,
+  ) {
+    final placeId = place['place_id'] as String?;
+    if (placeId == null) return;
+
+    final types = (place['types'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        [];
+
+    if (_isNonTouristPlace(types)) return;
+
+    final geometry = place['geometry'] as Map<String, dynamic>?;
+    final location = geometry?['location'] as Map<String, dynamic>?;
+    if (location == null) return;
+
+    final placeLat = (location['lat'] as num).toDouble();
+    final placeLng = (location['lng'] as num).toDouble();
+
+    final distFromRoute = _minDistanceToPolyline(
+      LatLng(placeLat, placeLng),
+      route.polylinePoints,
+    );
+
+    if (placeMap.containsKey(placeId)) {
+      final existing = placeMap[placeId]!;
+      if (!existing.onRouteIndices.contains(route.index)) {
+        placeMap[placeId] = existing.copyWith(
+          onRouteIndices: [...existing.onRouteIndices, route.index],
+          distanceFromRouteKm: min(
+            existing.distanceFromRouteKm,
+            distFromRoute,
+          ),
+        );
+      }
+    } else {
+      final category = _inferCategory(types);
+
+      final photos = place['photos'] as List<dynamic>?;
+      String? photoRef;
+      if (photos != null && photos.isNotEmpty) {
+        photoRef =
+            (photos[0] as Map<String, dynamic>)['photo_reference'] as String?;
+      }
+
+      placeMap[placeId] = DiscoveredPlace(
+        placeId: placeId,
+        name: place['name'] as String? ?? 'Unknown',
+        lat: placeLat,
+        lng: placeLng,
+        category: category,
+        rating: (place['rating'] as num?)?.toDouble(),
+        userRatingsTotal: place['user_ratings_total'] as int?,
+        photoReference: photoRef,
+        onRouteIndices: [route.index],
+        distanceFromRouteKm: distFromRoute,
+      );
+    }
+  }
+
+  /// Density-aware polyline sampling:
+  /// - Skips probes within [_skipOriginRadiusKm] of origin (user knows their area)
+  /// - Uses tighter interval for routes containing ghat/hill/mountain keywords
+  /// - Always includes a probe near the destination
+  List<LatLng> _samplePolylineDensityAware(
+    List<LatLng> points,
+    LatLng origin,
+    String routeSummary,
+  ) {
     if (points.isEmpty) return [];
 
-    final probes = <LatLng>[points.first];
+    final isDenseRoute = _isDenseArea(routeSummary);
+    final interval = isDenseRoute ? _denseProbeIntervalKm : _defaultProbeIntervalKm;
+
+    final probes = <LatLng>[];
     var accumulated = 0.0;
+    var totalFromOrigin = 0.0;
 
     for (var i = 1; i < points.length; i++) {
       final d = _haversineKm(points[i - 1], points[i]);
       accumulated += d;
+      totalFromOrigin += d;
 
-      if (accumulated >= intervalKm) {
-        probes.add(points[i]);
+      if (accumulated >= interval) {
+        // Skip probes near origin
+        if (totalFromOrigin > _skipOriginRadiusKm) {
+          probes.add(points[i]);
+        }
         accumulated = 0;
       }
     }
 
-    // Always include last point
-    if (probes.last != points.last) {
-      probes.add(points.last);
+    // For short routes (< 100km), force a mid-route probe
+    if (totalFromOrigin < 100 && points.length > 2) {
+      final midIdx = points.length ~/ 2;
+      final midPoint = points[midIdx];
+      final tooCloseToMid = probes.any(
+        (p) => _haversineKm(p, midPoint) < interval * 0.3,
+      );
+      if (!tooCloseToMid) {
+        probes.add(midPoint);
+      }
+    }
+
+    // Always include destination
+    if (points.length > 1) {
+      final lastPoint = points.last;
+      final tooCloseToExisting = probes.any(
+        (p) => _haversineKm(p, lastPoint) < 10,
+      );
+      if (!tooCloseToExisting) {
+        probes.add(lastPoint);
+      }
     }
 
     return probes;
   }
 
-  /// Remove probes that are within [minDistKm] of an already-kept probe.
-  List<LatLng> _deduplicateProbes(List<LatLng> probes, double minDistKm) {
-    final kept = <LatLng>[];
-    for (final p in probes) {
-      final tooClose = kept.any((k) => _haversineKm(k, p) < minDistKm);
-      if (!tooClose) kept.add(p);
-    }
-    return kept;
+  bool _isDenseArea(String summary) {
+    final lower = summary.toLowerCase();
+    return lower.contains('ghat') ||
+        lower.contains('hill') ||
+        lower.contains('mountain') ||
+        lower.contains('scenic') ||
+        lower.contains('coast');
   }
 
-  /// Minimum distance in km from a point to the nearest segment of a polyline.
+  bool _isNonTouristPlace(List<String> types) {
+    if (types.contains('tourist_attraction')) return false;
+    return types.any((t) => _nonTouristTypes.contains(t));
+  }
+
   double _minDistanceToPolyline(LatLng point, List<LatLng> polyline) {
     var minDist = double.infinity;
     for (var i = 0; i < polyline.length - 1; i++) {
@@ -203,7 +283,6 @@ class RouteDiscoveryService {
     final dAB = _haversineKm(a, b);
     if (dAB < 0.001) return _haversineKm(p, a);
 
-    // Project and clamp
     final t = ((p.latitude - a.latitude) * (b.latitude - a.latitude) +
             (p.longitude - a.longitude) * (b.longitude - a.longitude)) /
         (dAB * dAB * 111 * 111);
@@ -230,11 +309,15 @@ class RouteDiscoveryService {
 
   String? _inferCategory(List<String> types) {
     if (types.contains('museum')) return 'museum';
-    if (types.contains('park')) return 'park';
+    if (types.contains('park') || types.contains('national_park')) return 'park';
     if (types.contains('hindu_temple') || types.contains('place_of_worship')) {
       return 'temple';
     }
     if (types.contains('natural_feature')) return 'nature';
+    if (types.contains('campground')) return 'nature';
+    if (types.contains('amusement_park') || types.contains('zoo') || types.contains('aquarium')) {
+      return 'attraction';
+    }
     if (types.contains('tourist_attraction')) return 'attraction';
     if (types.contains('point_of_interest')) return 'poi';
     return null;

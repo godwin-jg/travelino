@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
@@ -41,124 +43,115 @@ class GeminiService {
   final GenerativeModel workhorse;
   final GenerativeModel budget;
 
-  Future<List<Map<String, dynamic>>> generateMultiRoutePlan({
+  // Cache for repeatable queries (landmark QA, journal summaries)
+  static final _responseCache = <String, _GeminiCacheEntry>{};
+  static const _cacheTtl = Duration(hours: 4);
+  static const _maxCacheEntries = 100;
+
+  Future<Map<String, dynamic>> generatePlan({
     required String startLocation,
     required String endLocation,
     required List<Map<String, dynamic>> selectedPlaces,
-    required List<Map<String, dynamic>> routeOptions,
-    double? budget_,
+    required Map<String, dynamic> route,
+    int? durationDays,
+    double? budgetAmount,
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
     String stayPreference = 'without',
   }) async {
+    final isDayTrip = stayPreference == 'without' || durationDays == 1;
+    final hasVehicle = vehicle != null && vehicle['mileage_km_per_liter'] != null;
+
+    // Only send essential place data to reduce prompt size
+    final trimmedPlaces = selectedPlaces.map((p) => {
+      'name': p['name'],
+      'lat': p['lat'],
+      'lng': p['lng'],
+    }).toList();
+
+    // Only send essential route data
+    final trimmedRoute = {
+      'summary': route['summary'],
+      'distance_km': route['distance_km'],
+      'duration_minutes': route['duration_minutes'],
+    };
+
     final prompt = StringBuffer()
-      ..writeln('You are an elite Indian road-trip planner who has personally driven every major route in India.')
+      ..writeln('You are an Indian road-trip planner. Create a timeline for this trip.')
       ..writeln()
-      ..writeln('CRITICAL RULES — violating any rule makes the plan useless:')
-      ..writeln('1. TIMELINE: Every event gets a realistic clock time (HH:MM, 24h). Account for:')
-      ..writeln('   - Actual Indian road speeds: NH ~60-80 km/h, state roads ~40-55 km/h, ghat/hill roads ~20-35 km/h')
-      ..writeln('   - Morning departures preferred (05:00-07:00) to avoid afternoon heat and traffic')
-      ..writeln('   - Mandatory 15-20 min break every 2-3 hours of driving')
-      ..writeln('   - Meal stops: breakfast (07:30-09:00), lunch (12:30-14:00), dinner (19:30-21:00)')
-      ..writeln('   - Never plan driving after 22:00 on Indian highways (safety)')
-      ..writeln('2. DISTANCES: Use the EXACT distances and durations from Google Directions data below. Do NOT guess distances.')
-      ..writeln('3. FUEL: Calculate fuel stops based on vehicle tank capacity and mileage. Place them BEFORE the tank runs dry.')
-      ..writeln('4. BUDGET: If a budget is given, track cumulative spend (fuel + entry fees + estimated meals) and warn if it exceeds budget.')
-      ..writeln('5. HIDDEN GEMS: For every 200 km of driving, suggest at least one off-the-beaten-path stop that most planners would miss.')
-      ..writeln('6. SAFETY: Add warnings for known accident-prone stretches, night driving, ghat sections, and toll plazas.')
-      ..writeln('7. SELECTED PLACES: The user has specifically chosen tourist places to visit — integrate ALL of them into the timeline at their correct geographic position along the route.');
+      ..writeln('CRITICAL RULES:')
+      ..writeln('1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.')
+      ..writeln('2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the ${trimmedPlaces.length} selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.')
+      ..writeln('3. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.')
+      ..writeln('4. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.')
+      ..writeln('5. Start early (05:00-07:00), no driving after 22:00.');
+
+    if (hasVehicle) {
+      prompt.writeln('6. FUEL: Vehicle does ${vehicle['mileage_km_per_liter']} km/l. Add fuel stops. Set fuel_cost_estimate.');
+    } else {
+      prompt.writeln('6. FUEL: No vehicle — set fuel_cost_estimate to null, no fuel events.');
+    }
+
+    if (isDayTrip) {
+      prompt.writeln('7. DAY TRIP: No hotel/stay events.');
+    } else {
+      prompt.writeln('7. MULTI-DAY: $durationDays days. Add hotel events at end of each day.');
+    }
 
     if (vibeTags.isNotEmpty) {
-      prompt.writeln('8. VIBE: The traveler wants a "${vibeTags.join(", ")}" vibe — tailor pacing accordingly.');
+      prompt.writeln('8. VIBE: ${vibeTags.join(", ")}');
+    }
+    if (budgetAmount != null) {
+      prompt.writeln('9. BUDGET: Stay under ₹${budgetAmount.toStringAsFixed(0)}.');
     }
 
     prompt
       ..writeln()
-      ..writeln('ROUTE DATA FROM GOOGLE DIRECTIONS (use these exact distances):')
-      ..writeln(jsonEncode(routeOptions))
-      ..writeln()
-      ..writeln('USER-SELECTED TOURIST PLACES (must appear in timeline):')
-      ..writeln(jsonEncode(selectedPlaces))
-      ..writeln()
-      ..writeln('Generate a plan for EACH route option. Respond ONLY with valid JSON matching this EXACT schema:')
-      ..writeln('{')
-      ..writeln('  "plans": [')
-      ..writeln('    {')
-      ..writeln('      "route_label": "descriptive label e.g. Fastest via NH44",')
-      ..writeln('      "route_index": number,')
-      ..writeln('      "route_summary": "2-3 sentence overview",')
-      ..writeln('      "total_distance_km": number,')
-      ..writeln('      "total_driving_hours": number,')
-      ..writeln('      "total_trip_hours": number,')
-      ..writeln('      "fuel_cost_estimate": number,')
-      ..writeln('      "total_cost_estimate": number,')
-      ..writeln('      "timeline": [')
-      ..writeln('        {')
-      ..writeln('          "time": "HH:MM",')
-      ..writeln('          "end_time": "HH:MM",')
-      ..writeln('          "title": "short title",')
-      ..writeln('          "subtitle": "1-line description or address",')
-      ..writeln('          "type": "depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive",')
-      ..writeln('          "duration_minutes": number,')
-      ..writeln('          "distance_km": number or null,')
-      ..writeln('          "cost_estimate": number or null,')
-      ..writeln('          "lat": number or null,')
-      ..writeln('          "lng": number or null,')
-      ..writeln('          "road_info": "e.g. NH44, smooth highway" or null,')
-      ..writeln('          "tip": "practical insider tip" or null,')
-      ..writeln('          "is_hidden_gem": boolean')
-      ..writeln('        }')
-      ..writeln('      ],')
-      ..writeln('      "budget_breakdown": {')
-      ..writeln('        "fuel": number,')
-      ..writeln('        "food": number,')
-      ..writeln('        "entry_fees": number,')
-      ..writeln('        "tolls": number,')
-      ..writeln('        "total": number')
-      ..writeln('      },')
-      ..writeln('      "warnings": ["actionable safety/timing warnings"],')
-      ..writeln('      "pro_tips": ["3-5 insider tips for this specific route"]')
-      ..writeln('    }')
-      ..writeln('  ]')
-      ..writeln('}')
-      ..writeln()
-      ..writeln('Trip details:')
-      ..writeln('- Start: $startLocation')
-      ..writeln('- End: $endLocation');
+      ..writeln('Route: ${jsonEncode(trimmedRoute)}')
+      ..writeln('Start: $startLocation')
+      ..writeln('End: $endLocation')
+      ..writeln('Selected places: ${jsonEncode(trimmedPlaces)}');
 
-    if (budget_ != null) {
-      prompt.writeln('- Budget: ₹${budget_.toStringAsFixed(0)} (track spending and warn if exceeding)');
-    }
     if (vehicle != null) {
-      prompt.writeln('- Vehicle: ${jsonEncode(vehicle)}');
-    }
-    if (stayPreference != 'without') {
-      prompt.writeln('- Stay preference: $stayPreference (include overnight stop if multi-day)');
+      prompt.writeln('Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)');
     }
 
-    prompt
-      ..writeln()
-      ..writeln('IMPORTANT: Each plan timeline must be a minute-by-minute realistic schedule.')
-      ..writeln('Include ALL events — departures, every drive segment, every break, every stop, meals, fuel, arrival.')
-      ..writeln('A good plan for a 500km trip typically has 12-20 timeline events.')
-      ..writeln()
-      ..writeln('Respond ONLY with valid JSON. No markdown, no explanation, no code fences.');
+    prompt.writeln();
+    prompt.writeln('JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|fuel|rest_break|attraction|viewpoint|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"warnings":[],"pro_tips":[]}');
+
+    final promptStr = prompt.toString();
+    debugPrint('[Gemini] generatePlan: ${promptStr.length} chars, ${trimmedPlaces.length} places');
 
     try {
-      final response = await expert.generateContent([
-        Content.text(prompt.toString()),
-      ]);
+      final stopwatch = Stopwatch()..start();
+      final response = await workhorse
+          .generateContent(
+            [Content.text(promptStr)],
+            generationConfig: GenerationConfig(
+              responseMimeType: 'application/json',
+              maxOutputTokens: 8192,
+            ),
+          )
+          .timeout(const Duration(seconds: 60));
+      stopwatch.stop();
+      debugPrint('[Gemini] generatePlan: response in ${stopwatch.elapsedMilliseconds}ms');
 
       final text = _extractResponseText(response);
       final cleaned = _extractJson(text);
-      final decoded = jsonDecode(cleaned) as Map<String, dynamic>;
-      final plans = (decoded['plans'] as List<dynamic>?) ?? [decoded];
-      return plans.cast<Map<String, dynamic>>();
+      final result = jsonDecode(cleaned) as Map<String, dynamic>;
+      debugPrint('[Gemini] generatePlan: OK, ${(result['timeline'] as List?)?.length ?? 0} events');
+      return result;
+    } on TimeoutException {
+      debugPrint('[Gemini] generatePlan: TIMED OUT after 60s');
+      throw GeminiException('Plan generation timed out. Please try again.');
     } on GenerativeAIException catch (e) {
+      debugPrint('[Gemini] generatePlan: AI error: ${e.message}');
       throw GeminiException('AI generation failed: ${e.message}');
-    } on FormatException {
+    } on FormatException catch (e) {
+      debugPrint('[Gemini] generatePlan: JSON parse error: $e');
       throw GeminiException('Failed to parse AI response as JSON');
     } catch (e) {
+      debugPrint('[Gemini] generatePlan: error: $e');
       throw GeminiException('Plan generation failed: $e');
     }
   }
@@ -233,6 +226,10 @@ class GeminiService {
   Future<String> summarizeJournalEntry({
     required String rawData,
   }) async {
+    final key = _cacheKey('journal', rawData);
+    final cached = _getCache(key);
+    if (cached != null) return cached;
+
     final prompt = StringBuffer()
       ..writeln('You are a travel journal editor. Clean up and summarize the following raw travel data into a concise, engaging journal entry.')
       ..writeln()
@@ -247,7 +244,9 @@ class GeminiService {
       final response = await budget.generateContent([
         Content.text(prompt.toString()),
       ]);
-      return _extractResponseText(response);
+      final text = _extractResponseText(response);
+      _putCache(key, text);
+      return text;
     } catch (e) {
       throw GeminiException('Journal summary failed: $e');
     }
@@ -257,6 +256,10 @@ class GeminiService {
     required String question,
     required Map<String, dynamic> placeContext,
   }) async {
+    final key = _cacheKey('qa', '${placeContext['name']}_$question');
+    final cached = _getCache(key);
+    if (cached != null) return cached;
+
     final prompt = StringBuffer()
       ..writeln('You are a knowledgeable travel guide AI. Answer the traveler\'s question about this place.')
       ..writeln()
@@ -270,7 +273,9 @@ class GeminiService {
       final response = await workhorse.generateContent([
         Content.text(prompt.toString()),
       ]);
-      return _extractResponseText(response);
+      final text = _extractResponseText(response);
+      _putCache(key, text);
+      return text;
     } catch (e) {
       throw GeminiException('Landmark Q&A failed: $e');
     }
@@ -297,6 +302,41 @@ class GeminiService {
     }
     return trimmed;
   }
+
+  String _cacheKey(String prefix, String input) {
+    return '${prefix}_${input.hashCode}';
+  }
+
+  void _putCache(String key, String value) {
+    if (_responseCache.length >= _maxCacheEntries) {
+      _responseCache.removeWhere((_, v) => v.isExpired);
+      if (_responseCache.length >= _maxCacheEntries) {
+        final keys = _responseCache.keys.toList();
+        for (var i = 0; i < keys.length ~/ 4; i++) {
+          _responseCache.remove(keys[i]);
+        }
+      }
+    }
+    _responseCache[key] = _GeminiCacheEntry(value, DateTime.now().add(_cacheTtl));
+  }
+
+  String? _getCache(String key) {
+    final entry = _responseCache[key];
+    if (entry == null || entry.isExpired) {
+      _responseCache.remove(key);
+      return null;
+    }
+    return entry.data;
+  }
+
+  static void clearCache() => _responseCache.clear();
+}
+
+class _GeminiCacheEntry {
+  _GeminiCacheEntry(this.data, this.expiresAt);
+  final String data;
+  final DateTime expiresAt;
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
 
 final geminiServiceProvider = Provider<GeminiService>((ref) {

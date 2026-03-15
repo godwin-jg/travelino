@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/places_service.dart';
@@ -230,7 +231,12 @@ class _StopHeader extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: stop.photoUrls.isNotEmpty
-                ? Image.network(stop.photoUrls.first, fit: BoxFit.cover)
+                ? CachedNetworkImage(
+                    imageUrl: stop.photoUrls.first,
+                    fit: BoxFit.cover,
+                    errorWidget: (_, __, ___) =>
+                        Icon(Icons.place_rounded, color: colorScheme.primary),
+                  )
                 : Icon(Icons.place_rounded, color: colorScheme.primary),
           ),
           const SizedBox(width: 12),

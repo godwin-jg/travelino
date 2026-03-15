@@ -20,6 +20,7 @@ import 'package:travelino/features/map/presentation/screens/map_view_screen.dart
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/screens/plan_generator_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/route_discovery_screen.dart';
+import 'package:travelino/features/ai/presentation/screens/plan_confirm_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/vibe_match_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/landmark_qa_screen.dart';
 import 'package:travelino/features/navigation/presentation/screens/drive_mode_screen.dart';
@@ -128,6 +129,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             endName: extra?['endName'] as String?,
             endLat: extra?['endLat'] as double?,
             endLng: extra?['endLng'] as double?,
+            waypoints: extra?['waypoints'] as List<dynamic>?,
           );
         },
       ),
@@ -209,6 +211,18 @@ final routerProvider = Provider<GoRouter>((ref) {
                 discoveryResult: extra['discoveryResult'] as RouteDiscoveryResult?,
                 selectedPlaces: extra['selectedPlaces'] as List<DiscoveredPlace>?,
                 selectedRouteIndex: extra['selectedRouteIndex'] as int?,
+                vibeTags: (extra['vibeTags'] as List<String>?) ?? const [],
+              );
+            },
+          ),
+          GoRoute(
+            path: 'confirm',
+            builder: (context, state) {
+              final extra = state.extra as Map<String, dynamic>? ?? {};
+              return PlanConfirmScreen(
+                trip: extra['trip'] as Trip,
+                plan: extra['plan'] as Map<String, dynamic>,
+                stopsAdded: extra['stopsAdded'] as int? ?? 0,
               );
             },
           ),
