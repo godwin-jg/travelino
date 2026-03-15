@@ -39,12 +39,6 @@ class TripDetailRepository {
     await _client.from(_table).update(updates).eq('id', id);
   }
 
-  Future<void> updateBudgetSpent(String id, double amount) async {
-    await _client.from(_table).update({
-      'budget_spent': amount,
-      'updated_at': DateTime.now().toIso8601String(),
-    }).eq('id', id);
-  }
 }
 
 final tripDetailRepositoryProvider = Provider<TripDetailRepository>((ref) {

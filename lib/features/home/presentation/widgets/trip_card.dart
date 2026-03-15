@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/shared/models/trip.dart';
 
 class TripCard extends StatelessWidget {
@@ -12,19 +13,6 @@ class TripCard extends StatelessWidget {
   final Trip trip;
   final VoidCallback onTap;
 
-  Color _statusColor() {
-    switch (trip.status) {
-      case 'active':
-        return const Color(0xFF138A7D);
-      case 'planned':
-        return const Color(0xFF3B82F6);
-      case 'completed':
-        return const Color(0xFFD9705B);
-      default:
-        return const Color(0xFF9CA3AF);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -32,7 +20,7 @@ class TripCard extends StatelessWidget {
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
     final date = DateFormat('MMM d').format(trip.createdAt);
-    final statusColor = _statusColor();
+    final statusColor = tripStatusColor(trip.status);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),

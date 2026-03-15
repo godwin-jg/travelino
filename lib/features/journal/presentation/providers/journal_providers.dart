@@ -13,12 +13,6 @@ final journalEntriesProvider =
   return ref.watch(journalRepositoryProvider).getEntriesForTrip(tripId);
 });
 
-final groupedEntriesProvider =
-    FutureProvider.family<Map<String?, List<JournalEntry>>, String>(
-        (ref, tripId) {
-  return ref.watch(journalRepositoryProvider).getEntriesGroupedByStop(tripId);
-});
-
 final tripSummaryProvider =
     FutureProvider.family<String, String>((ref, tripId) async {
   final entries =

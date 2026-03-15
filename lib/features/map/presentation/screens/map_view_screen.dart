@@ -14,6 +14,7 @@ import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart'
 import 'package:travelino/features/map/presentation/utils/custom_marker_painter.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/constants/map_styles.dart';
+import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/shared/models/stop.dart';
 
 class MapViewScreen extends ConsumerStatefulWidget {
@@ -39,9 +40,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   bool _markersBuilding = false;
 
   static const _routeColors = [
-    Color(0xFF138A7D),
-    Color(0xFFE27D60),
-    Color(0xFFE8B730),
+    AppTheme.teal,
+    AppTheme.terraCotta,
+    AppTheme.mustard,
   ];
 
   @override

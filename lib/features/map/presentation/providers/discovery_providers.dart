@@ -25,7 +25,3 @@ final filteredPlacesProvider =
       return service.sortByGemScore(filtered);
   }
 });
-
-final gemScoreProvider = Provider.family<double, Map<String, dynamic>>((ref, place) {
-  return ref.watch(hiddenGemServiceProvider).calculateGemScore(place);
-});

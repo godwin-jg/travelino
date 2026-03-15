@@ -64,26 +64,6 @@ class AIRepository {
     return _gemini.matchVibe(vibeQuery: vibeQuery, places: places);
   }
 
-  Future<String> getRouteReroute(
-    Map<String, dynamic> location,
-    List<Stop> remainingStops,
-    String reason,
-  ) async {
-    final stopMaps = remainingStops
-        .map((s) => {
-              'name': s.name,
-              'lat': s.lat,
-              'lng': s.lng,
-            })
-        .toList();
-
-    return _gemini.suggestReroute(
-      currentLocation: location,
-      remainingStops: stopMaps,
-      reason: reason,
-    );
-  }
-
   Future<String> askAboutLandmark(String question, Stop stop) async {
     final context = {
       'name': stop.name,

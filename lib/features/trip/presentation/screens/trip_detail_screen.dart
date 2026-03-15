@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/features/trip/presentation/widgets/budget_tracker.dart';
@@ -141,24 +142,11 @@ class _TripDetailView extends StatelessWidget {
   final void Function(int, int) onReorder;
   final void Function(String) onStatusChange;
 
-  Color _statusColor() {
-    switch (trip.status) {
-      case 'active':
-        return const Color(0xFF138A7D);
-      case 'planned':
-        return const Color(0xFF3B82F6);
-      case 'completed':
-        return const Color(0xFFD9705B);
-      default:
-        return const Color(0xFF9CA3AF);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final statusColor = _statusColor();
+    final statusColor = tripStatusColor(trip.status);
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
     final selectedStops = stops.where((s) => s.isSelected).toList();

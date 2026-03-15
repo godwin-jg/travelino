@@ -32,30 +32,6 @@ class PlanTimelineCard extends StatelessWidget {
   final bool isFirst;
   final bool isLast;
 
-  // Old constructor for backward compat with existing plan_generator_screen
-  factory PlanTimelineCard.fromLeg({
-    required String from,
-    required String to,
-    required num distanceKm,
-    required num durationMinutes,
-    String? roadType,
-    List<String> highlights = const [],
-    required bool isFirst,
-    required bool isLast,
-  }) {
-    return PlanTimelineCard(
-      time: '',
-      title: '$from → $to',
-      subtitle: highlights.isNotEmpty ? highlights.join(' · ') : null,
-      type: 'drive',
-      durationMinutes: durationMinutes,
-      distanceKm: distanceKm,
-      roadInfo: roadType?.replaceAll('_', ' '),
-      isFirst: isFirst,
-      isLast: isLast,
-    );
-  }
-
   ({IconData icon, Color Function(ColorScheme) color}) get _typeVisuals {
     switch (type) {
       case 'depart':

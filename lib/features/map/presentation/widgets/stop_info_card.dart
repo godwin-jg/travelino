@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/widgets/squishy_button.dart';
 
@@ -112,14 +113,14 @@ class StopInfoCard extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: _categoryColor(stop.category!)
+                            color: categoryColor(stop.category)
                                 .withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
                             stop.category!.replaceAll('_', ' '),
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: _categoryColor(stop.category!),
+                              color: categoryColor(stop.category),
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -230,23 +231,4 @@ class StopInfoCard extends ConsumerWidget {
     return 'Hours unavailable';
   }
 
-  static Color _categoryColor(String category) {
-    return switch (category) {
-      'temple' => const Color(0xFFE27D60),
-      'mountain' => const Color(0xFF4CAF50),
-      'beach' => const Color(0xFF138A7D),
-      'waterfall' => const Color(0xFF5BA4CF),
-      'museum' => const Color(0xFF9B7DB8),
-      'restaurant' => const Color(0xFFE27D60),
-      'hotel' => const Color(0xFF138A7D),
-      'petrol_station' => const Color(0xFF7A7768),
-      'viewpoint' => const Color(0xFFE8B730),
-      'park' => const Color(0xFF8BC34A),
-      'cafe' => const Color(0xFF795548),
-      'ev_station' => const Color(0xFF4CAF50),
-      'parking' => const Color(0xFF5BA4CF),
-      'market' => const Color(0xFFE27D60),
-      _ => const Color(0xFF7A7768),
-    };
-  }
 }

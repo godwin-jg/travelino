@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/features/navigation/presentation/providers/navigation_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 
@@ -68,12 +69,12 @@ class DriveNextStopCard extends ConsumerWidget {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: _categoryColor(stop.category).withValues(alpha: 0.2),
+                  color: categoryColor(stop.category).withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
                   _categoryIcon(stop.category),
-                  color: _categoryColor(stop.category),
+                  color: categoryColor(stop.category),
                   size: 24,
                 ),
               ),
@@ -203,18 +204,6 @@ class DriveNextStopCard extends ConsumerWidget {
     };
   }
 
-  Color _categoryColor(String? category) {
-    return switch (category) {
-      'restaurant' || 'food' || 'cafe' => const Color(0xFFFF7043),
-      'gas_station' || 'petrol_station' => const Color(0xFFFFCA28),
-      'hotel' || 'lodging' => const Color(0xFF7E57C2),
-      'temple' || 'place_of_worship' => const Color(0xFFFF8A65),
-      'museum' => const Color(0xFF42A5F5),
-      'park' => const Color(0xFF66BB6A),
-      'beach' => const Color(0xFF26C6DA),
-      _ => const Color(0xFF4FC3F7),
-    };
-  }
 }
 
 class _MetricTile extends StatelessWidget {

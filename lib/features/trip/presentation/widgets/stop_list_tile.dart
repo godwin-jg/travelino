@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/shared/models/stop.dart';
 
 class StopListTile extends StatelessWidget {
@@ -32,26 +33,13 @@ class StopListTile extends StatelessWidget {
     'market': Icons.storefront,
   };
 
-  static const _categoryColors = <String, Color>{
-    'temple': Colors.orange,
-    'mountain': Colors.brown,
-    'beach': Colors.cyan,
-    'waterfall': Colors.blue,
-    'museum': Colors.purple,
-    'restaurant': Colors.red,
-    'hotel': Colors.indigo,
-    'petrol_station': Colors.amber,
-    'viewpoint': Colors.teal,
-    'park': Colors.green,
-    'market': Colors.pink,
-  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final icon = _categoryIcons[stop.category] ?? Icons.place;
-    final iconColor = _categoryColors[stop.category] ?? colorScheme.primary;
+    final iconColor = categoryColor(stop.category);
     final opacity = stop.isSelected ? 1.0 : 0.45;
 
     return Dismissible(

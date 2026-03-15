@@ -2,7 +2,6 @@ class AppConstants {
   AppConstants._();
 
   static const double defaultSearchRadius = 50000;
-  static const int maxRoutesToShow = 3;
 
   static const List<String> categories = [
     'temple',
@@ -28,12 +27,5 @@ class AppConstants {
     'suv',
     'van',
     'bus',
-  ];
-
-  static const List<String> tripStatuses = [
-    'draft',
-    'planned',
-    'active',
-    'completed',
   ];
 }

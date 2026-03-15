@@ -18,14 +18,6 @@ final collaboratorProfilesProvider =
       .getCollaboratorProfiles(collaborators);
 });
 
-final shareCodeProvider =
-    FutureProvider.family<String?, String>((ref, tripId) async {
-  final repo = ref.watch(collaborationRepositoryProvider);
-  final trip = await repo.findTripByShareCode('');
-  if (trip != null) return trip.shareCode;
-  return null;
-});
-
 final tripByShareCodeProvider =
     FutureProvider.family<Trip?, String>((ref, code) {
   return ref.watch(collaborationRepositoryProvider).findTripByShareCode(code);

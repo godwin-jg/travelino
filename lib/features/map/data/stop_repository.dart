@@ -30,22 +30,6 @@ class StopRepository {
     return Stop.fromJson(response);
   }
 
-  Future<Stop> updateStop(Stop stop) async {
-    final data = stop.toJson()
-      ..remove('id')
-      ..remove('created_at')
-      ..['updated_at'] = DateTime.now().toIso8601String();
-
-    final response = await _client
-        .from(_table)
-        .update(data)
-        .eq('id', stop.id)
-        .select()
-        .single();
-
-    return Stop.fromJson(response);
-  }
-
   Future<void> deleteStop(String id) async {
     await _client.from(_table).delete().eq('id', id);
   }

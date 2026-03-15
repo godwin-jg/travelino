@@ -1,19 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
+export 'package:travelino/features/map/presentation/providers/map_providers.dart'
+    show tripStopsProvider;
+
 final tripDetailProvider =
     FutureProvider.family<Trip?, String>((ref, tripId) async {
   return ref.watch(tripDetailRepositoryProvider).getTrip(tripId);
-});
-
-final tripStopsProvider =
-    FutureProvider.family<List<Stop>, String>((ref, tripId) async {
-  return ref.watch(stopRepositoryProvider).getStopsForTrip(tripId);
 });
 
 final budgetBurnRateProvider =

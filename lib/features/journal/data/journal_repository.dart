@@ -50,10 +50,6 @@ class JournalRepository {
     return JournalEntry.fromJson(response);
   }
 
-  Future<void> deleteEntry(String id) async {
-    await _client.from(_table).delete().eq('id', id);
-  }
-
   Future<String> uploadPhoto(
     String tripId,
     Uint8List bytes,
@@ -70,18 +66,6 @@ class JournalRepository {
     return _client.storage.from(_bucket).getPublicUrl(path);
   }
 
-  Future<Map<String?, List<JournalEntry>>> getEntriesGroupedByStop(
-    String tripId,
-  ) async {
-    final entries = await getEntriesForTrip(tripId);
-    final grouped = <String?, List<JournalEntry>>{};
-
-    for (final entry in entries) {
-      grouped.putIfAbsent(entry.stopId, () => []).add(entry);
-    }
-
-    return grouped;
-  }
 }
 
 final journalRepositoryProvider = Provider<JournalRepository>((ref) {

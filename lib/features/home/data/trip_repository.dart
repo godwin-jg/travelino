@@ -10,17 +10,6 @@ class TripRepository {
 
   String get _userId => _client.auth.currentUser!.id;
 
-  Future<List<Trip>> getTrips({String? status}) async {
-    var query = _client.from('trips').select().eq('user_id', _userId);
-
-    if (status != null) {
-      query = query.eq('status', status);
-    }
-
-    final data = await query.order('updated_at', ascending: false);
-    return data.map((json) => Trip.fromJson(json)).toList();
-  }
-
   Future<List<Trip>> getRecentTrips({int limit = 5}) async {
     final data = await _client
         .from('trips')
@@ -46,9 +35,6 @@ class TripRepository {
     return Trip.fromJson(data);
   }
 
-  Future<void> deleteTrip(String id) async {
-    await _client.from('trips').delete().eq('id', id).eq('user_id', _userId);
-  }
 }
 
 final tripRepositoryProvider = Provider<TripRepository>((ref) {
