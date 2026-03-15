@@ -14,15 +14,20 @@ class GeminiException implements Exception {
   String toString() => 'GeminiException: $message';
 }
 
+/// Default model for plan generation: stable, fast, low latency (Google-recommended). Override with MODEL_PLAN in .env.
+const String kDefaultPlanModel = 'gemini-2.5-flash';
+
 class GeminiService {
   GeminiService({
     required this.expert,
     required this.workhorse,
     required this.budget,
-  });
+    GenerativeModel? plan,
+  }) : plan = plan ?? workhorse;
 
   factory GeminiService.fromEnv() {
     final apiKey = dotenv.env['GEMINI_API_KEY']!;
+    final planModelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
     return GeminiService(
       expert: GenerativeModel(
         model: dotenv.env['MODEL_EXPERT']!,
@@ -36,19 +41,26 @@ class GeminiService {
         model: dotenv.env['MODEL_BUDGET']!,
         apiKey: apiKey,
       ),
+      plan: GenerativeModel(
+        model: planModelId,
+        apiKey: apiKey,
+      ),
     );
   }
 
   final GenerativeModel expert;
   final GenerativeModel workhorse;
   final GenerativeModel budget;
+  /// Fast model used only for plan generation (stream + fallback). Default: gemini-1.5-flash.
+  final GenerativeModel plan;
 
   // Cache for repeatable queries (landmark QA, journal summaries)
   static final _responseCache = <String, _GeminiCacheEntry>{};
   static const _cacheTtl = Duration(hours: 4);
   static const _maxCacheEntries = 100;
 
-  Future<Map<String, dynamic>> generatePlan({
+  /// Build the optimized prompt string shared by both streaming and non-streaming paths.
+  String _buildPlanPrompt({
     required String startLocation,
     required String endLocation,
     required List<Map<String, dynamic>> selectedPlaces,
@@ -58,30 +70,17 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
     String stayPreference = 'without',
-  }) async {
+  }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
     final hasVehicle = vehicle != null && vehicle['mileage_km_per_liter'] != null;
-
-    // Only send essential place data to reduce prompt size
-    final trimmedPlaces = selectedPlaces.map((p) => {
-      'name': p['name'],
-      'lat': p['lat'],
-      'lng': p['lng'],
-    }).toList();
-
-    // Only send essential route data
-    final trimmedRoute = {
-      'summary': route['summary'],
-      'distance_km': route['distance_km'],
-      'duration_minutes': route['duration_minutes'],
-    };
+    final placeCount = selectedPlaces.length;
 
     final prompt = StringBuffer()
       ..writeln('You are an Indian road-trip planner. Create a timeline for this trip.')
       ..writeln()
       ..writeln('CRITICAL RULES:')
       ..writeln('1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.')
-      ..writeln('2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the ${trimmedPlaces.length} selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.')
+      ..writeln('2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the $placeCount selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.')
       ..writeln('3. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.')
       ..writeln('4. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.')
       ..writeln('5. Start early (05:00-07:00), no driving after 22:00.');
@@ -105,34 +104,128 @@ class GeminiService {
       prompt.writeln('9. BUDGET: Stay under ₹${budgetAmount.toStringAsFixed(0)}.');
     }
 
+    // Token-squeezed route data
     prompt
       ..writeln()
-      ..writeln('Route: ${jsonEncode(trimmedRoute)}')
+      ..writeln('Route: ${route['summary']} | ${route['distance_km']} km | ${route['duration_minutes']} min')
       ..writeln('Start: $startLocation')
-      ..writeln('End: $endLocation')
-      ..writeln('Selected places: ${jsonEncode(trimmedPlaces)}');
+      ..writeln('End: $endLocation');
+
+    // Token-squeezed places: all fields from toPromptJson (name|lat|lng|category|rating|review_count)
+    prompt.writeln('Selected places (name|lat|lng|category|rating|review_count):');
+    for (final p in selectedPlaces) {
+      final name = p['name'] ?? '';
+      final lat = p['lat'];
+      final lng = p['lng'];
+      final category = p['category'] ?? '';
+      final rating = p['rating'] != null ? p['rating'].toString() : '';
+      final reviews = p['review_count'] != null ? p['review_count'].toString() : '';
+      prompt.writeln('$name|$lat|$lng|$category|$rating|$reviews');
+    }
 
     if (vehicle != null) {
       prompt.writeln('Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)');
     }
 
     prompt.writeln();
+    if (placeCount > 12) {
+      prompt.writeln('IMPORTANT: Keep subtitles and tips very short (under 10 words each). Combine nearby drive segments. Minimize JSON size.');
+    }
+    prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
     prompt.writeln('JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|fuel|rest_break|attraction|viewpoint|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"warnings":[],"pro_tips":[]}');
 
-    final promptStr = prompt.toString();
-    debugPrint('[Gemini] generatePlan: ${promptStr.length} chars, ${trimmedPlaces.length} places');
+    return prompt.toString();
+  }
+
+  int _tokenLimitForPlaceCount(int count) {
+    if (count > 15) return 16384;
+    if (count > 8) return 12288;
+    return 8192;
+  }
+
+  /// Streaming plan generation — yields raw text chunks as they arrive.
+  Stream<String> generatePlanStream({
+    required String startLocation,
+    required String endLocation,
+    required List<Map<String, dynamic>> selectedPlaces,
+    required Map<String, dynamic> route,
+    int? durationDays,
+    double? budgetAmount,
+    Map<String, dynamic>? vehicle,
+    List<String> vibeTags = const [],
+    String stayPreference = 'without',
+  }) async* {
+    final promptStr = _buildPlanPrompt(
+      startLocation: startLocation,
+      endLocation: endLocation,
+      selectedPlaces: selectedPlaces,
+      route: route,
+      durationDays: durationDays,
+      budgetAmount: budgetAmount,
+      vehicle: vehicle,
+      vibeTags: vibeTags,
+      stayPreference: stayPreference,
+    );
+
+    final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
+    debugPrint('[Gemini] generatePlanStream: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit');
+
+    final stream = plan.generateContentStream(
+      [Content.text(promptStr)],
+      generationConfig: GenerationConfig(
+        maxOutputTokens: tokenLimit,
+        temperature: 0.2,
+      ),
+    );
+
+    await for (final chunk in stream) {
+      final text = chunk.text;
+      if (text != null && text.isNotEmpty) {
+        yield text;
+      }
+    }
+  }
+
+  /// Non-streaming fallback — used if streaming fails.
+  Future<Map<String, dynamic>> generatePlan({
+    required String startLocation,
+    required String endLocation,
+    required List<Map<String, dynamic>> selectedPlaces,
+    required Map<String, dynamic> route,
+    int? durationDays,
+    double? budgetAmount,
+    Map<String, dynamic>? vehicle,
+    List<String> vibeTags = const [],
+    String stayPreference = 'without',
+  }) async {
+    final promptStr = _buildPlanPrompt(
+      startLocation: startLocation,
+      endLocation: endLocation,
+      selectedPlaces: selectedPlaces,
+      route: route,
+      durationDays: durationDays,
+      budgetAmount: budgetAmount,
+      vehicle: vehicle,
+      vibeTags: vibeTags,
+      stayPreference: stayPreference,
+    );
+
+    final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
+    final timeoutSecs = 60 + (selectedPlaces.length * 3).clamp(0, 60);
+    debugPrint('[Gemini] generatePlan (fallback): ${promptStr.length} chars, ${selectedPlaces.length} places');
 
     try {
       final stopwatch = Stopwatch()..start();
-      final response = await workhorse
+      final response = await plan
           .generateContent(
             [Content.text(promptStr)],
             generationConfig: GenerationConfig(
               responseMimeType: 'application/json',
-              maxOutputTokens: 8192,
+              maxOutputTokens: tokenLimit,
+              temperature: 0.2,
             ),
           )
-          .timeout(const Duration(seconds: 60));
+          .timeout(Duration(seconds: timeoutSecs));
       stopwatch.stop();
       debugPrint('[Gemini] generatePlan: response in ${stopwatch.elapsedMilliseconds}ms');
 
@@ -142,16 +235,12 @@ class GeminiService {
       debugPrint('[Gemini] generatePlan: OK, ${(result['timeline'] as List?)?.length ?? 0} events');
       return result;
     } on TimeoutException {
-      debugPrint('[Gemini] generatePlan: TIMED OUT after 60s');
       throw GeminiException('Plan generation timed out. Please try again.');
     } on GenerativeAIException catch (e) {
-      debugPrint('[Gemini] generatePlan: AI error: ${e.message}');
       throw GeminiException('AI generation failed: ${e.message}');
-    } on FormatException catch (e) {
-      debugPrint('[Gemini] generatePlan: JSON parse error: $e');
-      throw GeminiException('Failed to parse AI response as JSON');
+    } on FormatException {
+      throw GeminiException('Failed to parse the AI plan. Please try again.');
     } catch (e) {
-      debugPrint('[Gemini] generatePlan: error: $e');
       throw GeminiException('Plan generation failed: $e');
     }
   }

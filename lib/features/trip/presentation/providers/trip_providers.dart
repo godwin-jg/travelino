@@ -105,21 +105,25 @@ class TripPlanningState {
   const TripPlanningState({
     this.stops = const [],
     this.isLoading = false,
+    this.hasLoaded = false,
     this.error,
   });
 
   final List<Stop> stops;
   final bool isLoading;
+  final bool hasLoaded;
   final String? error;
 
   TripPlanningState copyWith({
     List<Stop>? stops,
     bool? isLoading,
+    bool? hasLoaded,
     String? error,
   }) {
     return TripPlanningState(
       stops: stops ?? this.stops,
       isLoading: isLoading ?? this.isLoading,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
       error: error,
     );
   }
@@ -139,13 +143,13 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
       final stops =
           await _ref.read(stopRepositoryProvider).getStopsForTrip(_tripId);
       cache.cacheStops(_tripId, stops);
-      state = state.copyWith(stops: stops, isLoading: false);
+      state = state.copyWith(stops: stops, isLoading: false, hasLoaded: true);
     } catch (e) {
       final cached = cache.getCachedStops(_tripId);
       if (cached != null) {
-        state = state.copyWith(stops: cached, isLoading: false);
+        state = state.copyWith(stops: cached, isLoading: false, hasLoaded: true);
       } else {
-        state = state.copyWith(isLoading: false, error: e.toString());
+        state = state.copyWith(isLoading: false, hasLoaded: true, error: e.toString());
       }
     }
   }

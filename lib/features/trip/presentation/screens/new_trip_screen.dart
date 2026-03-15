@@ -122,7 +122,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
       ref.invalidate(recentTripsProvider);
       if (mounted) {
-        context.go('/trip/${created.id}');
+        context.push('/trip/${created.id}');
       }
     } catch (e) {
       if (mounted) {

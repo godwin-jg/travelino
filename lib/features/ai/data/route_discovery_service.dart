@@ -96,14 +96,14 @@ class RouteDiscoveryService {
         if (probedPoints.contains(probeKey)) continue;
         probedPoints.add(probeKey);
 
-        for (final searchType in _searchTypes) {
+        final typeFutures = _searchTypes.map((searchType) async {
           try {
             final results = await _places.searchNearby(
               lat: probe.latitude,
               lng: probe.longitude,
               radius: searchRadiusMeters,
               category: searchType,
-              maxPages: 2,
+              maxPages: 1, // Avoid 2-second pagination delay per type
             );
 
             for (final place in results) {
@@ -112,7 +112,12 @@ class RouteDiscoveryService {
           } catch (_) {
             // Non-fatal: skip failed probe/type
           }
-        }
+        });
+        
+        // Wait for all 6 search types for this probe to complete
+        // before moving to the next probe, to avoid hammering the API
+        // with too many concurrent requests.
+        await Future.wait(typeFutures);
       }
     }
 
@@ -122,6 +127,12 @@ class RouteDiscoveryService {
         if (!a.isMustVisit && b.isMustVisit) return 1;
         return (b.rating ?? 0).compareTo(a.rating ?? 0);
       });
+
+    // Cap results to avoid excessive memory from images and markers
+    const maxPlaces = 80;
+    if (places.length > maxPlaces) {
+      places.removeRange(maxPlaces, places.length);
+    }
 
     for (var i = 0; i < places.length; i++) {
       if (places[i].isMustVisit) {

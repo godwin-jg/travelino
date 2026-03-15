@@ -46,6 +46,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   late final AnimationController _shimmerController;
   bool _isApplying = false;
   DateTime? _generateStartTime;
+  int _estimatedSeconds = 25;
 
   @override
   void initState() {
@@ -82,12 +83,25 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     );
   }
 
+  int _computeEstimate(RouteOption route, List<DiscoveredPlace> places) {
+    var est = 15;
+    est += places.length * 2;
+    if (route.distanceKm > 1000) {
+      est += 10;
+    } else if (route.distanceKm > 500) {
+      est += 5;
+    }
+    if ((widget.trip.durationDays ?? 1) > 1) est += 5;
+    return est.clamp(15, 50);
+  }
+
   Future<void> _generate() async {
     final route = _getSelectedRoute();
     final places = widget.selectedPlaces ?? [];
 
     setState(() {
       _generateStartTime = DateTime.now();
+      _estimatedSeconds = _computeEstimate(route, places);
     });
 
     await ref.read(planGeneratorProvider.notifier).generatePlan(
@@ -254,46 +268,73 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                         );
                       }
 
-                      return _PlanResult(
-                        plan: plan,
-                        hasVehicle: widget.vehicle != null,
-                        isApplying: _isApplying,
-                        onRegenerate: _generate,
-                        onApply: () => _applyToTrip(plan),
-                      );
-                    },
-                    loading: () => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 60),
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const AILoadingIndicator(
-                              messages: [
-                                'Analyzing your route...',
-                                'Planning stops & breaks...',
-                                'Optimizing timeline...',
-                                'Checking road conditions...',
-                                'Finalizing your plan...',
-                              ],
-                            ),
-                            if (_generateStartTime != null) ...[
-                              const SizedBox(height: 24),
-                              _ElapsedTimer(startTime: _generateStartTime!),
-                            ],
+                      final isStreaming = ref.watch(isPlanStreamingProvider);
+
+                      return Column(
+                        children: [
+                          _PlanResult(
+                            plan: plan,
+                            hasVehicle: widget.vehicle != null,
+                            isApplying: _isApplying,
+                            onRegenerate: isStreaming ? null : _generate,
+                            onApply: isStreaming ? null : () => _applyToTrip(plan),
+                          ),
+                          if (isStreaming) ...[
                             const SizedBox(height: 16),
-                            TextButton.icon(
-                              onPressed: () {
+                            _StreamingIndicator(
+                              estimatedSeconds: _estimatedSeconds,
+                              startTime: _generateStartTime,
+                              onCancel: () {
                                 ref.read(planGeneratorProvider.notifier).clearPlan();
                                 setState(() {});
                               },
-                              icon: const Icon(Icons.close_rounded, size: 16),
-                              label: const Text('Cancel'),
                             ),
                           ],
+                        ],
+                      );
+                    },
+                    loading: () {
+                      final route = _getSelectedRoute();
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 60),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              AILoadingIndicator(
+                                estimatedSeconds: _estimatedSeconds,
+                                tripContext: TripContext(
+                                  routeDistance: route.distance,
+                                  placeCount: widget.selectedPlaces?.length ?? 0,
+                                  vibeTags: widget.vibeTags,
+                                  vehicleName: widget.vehicle?.name,
+                                ),
+                              ),
+                              if (_generateStartTime != null) ...[
+                                const SizedBox(height: 20),
+                                _ElapsedTimer(
+                                  startTime: _generateStartTime!,
+                                  estimatedSeconds: _estimatedSeconds,
+                                ),
+                              ],
+                              const SizedBox(height: 20),
+                              TextButton(
+                                onPressed: () {
+                                  ref.read(planGeneratorProvider.notifier).clearPlan();
+                                  setState(() {});
+                                },
+                                child: Text(
+                                  'Cancel',
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant.withAlpha(120),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                     error: (e, _) => _ErrorState(
                       error: e.toString(),
                       onRetry: _generate,
@@ -542,15 +583,15 @@ class _PlanResult extends StatelessWidget {
     required this.plan,
     required this.hasVehicle,
     required this.isApplying,
-    required this.onRegenerate,
-    required this.onApply,
+    this.onRegenerate,
+    this.onApply,
   });
 
   final Map<String, dynamic> plan;
   final bool hasVehicle;
   final bool isApplying;
-  final VoidCallback onRegenerate;
-  final VoidCallback onApply;
+  final VoidCallback? onRegenerate;
+  final VoidCallback? onApply;
 
   @override
   Widget build(BuildContext context) {
@@ -1072,9 +1113,77 @@ class _ErrorState extends StatelessWidget {
   }
 }
 
+class _StreamingIndicator extends StatelessWidget {
+  const _StreamingIndicator({
+    required this.estimatedSeconds,
+    this.startTime,
+    required this.onCancel,
+  });
+
+  final int estimatedSeconds;
+  final DateTime? startTime;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Building your plan...',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          if (startTime != null) ...[
+            const SizedBox(height: 8),
+            _ElapsedTimer(
+              startTime: startTime!,
+              estimatedSeconds: estimatedSeconds,
+            ),
+          ],
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: onCancel,
+            child: Text(
+              'Cancel',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant.withAlpha(120),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ElapsedTimer extends StatefulWidget {
-  const _ElapsedTimer({required this.startTime});
+  const _ElapsedTimer({
+    required this.startTime,
+    required this.estimatedSeconds,
+  });
   final DateTime startTime;
+  final int estimatedSeconds;
 
   @override
   State<_ElapsedTimer> createState() => _ElapsedTimerState();
@@ -1107,16 +1216,29 @@ class _ElapsedTimerState extends State<_ElapsedTimer> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final message = _elapsedSeconds > 30
-        ? 'Taking longer than usual... hang tight'
-        : '${_elapsedSeconds}s elapsed';
+    final est = widget.estimatedSeconds;
 
-    return Text(
-      message,
-      style: theme.textTheme.bodySmall?.copyWith(
-        color: _elapsedSeconds > 30
-            ? colorScheme.error
-            : colorScheme.onSurfaceVariant.withAlpha(120),
+    final String message;
+    final Color color;
+
+    if (_elapsedSeconds > est + 20) {
+      message = 'This is taking a bit longer than usual — hang tight';
+      color = colorScheme.error.withAlpha(180);
+    } else if (_elapsedSeconds > est) {
+      message = 'Almost there — putting finishing touches on your plan...';
+      color = colorScheme.onSurfaceVariant;
+    } else {
+      message = '${_elapsedSeconds}s elapsed';
+      color = colorScheme.onSurfaceVariant.withAlpha(120);
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      child: Text(
+        message,
+        key: ValueKey(message),
+        textAlign: TextAlign.center,
+        style: theme.textTheme.bodySmall?.copyWith(color: color),
       ),
     );
   }

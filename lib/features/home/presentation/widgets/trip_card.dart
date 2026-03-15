@@ -37,275 +37,204 @@ class TripCard extends ConsumerWidget {
     final statusColor = tripStatusColor(trip.status);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-      child: Material(
-        borderRadius: BorderRadius.circular(22),
-        clipBehavior: Clip.antiAlias,
-        elevation: 0,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: [
-                BoxShadow(
-                  color: colorScheme.shadow.withAlpha(30),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Stack(
-              children: [
-                // Full-height image
-                SizedBox(
-                  height: 170,
-                  width: double.infinity,
-                  child: _buildImage(coverAsync, colorScheme),
-                ),
-
-                // Gradient overlay (stronger at bottom)
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0.0, 0.35, 0.7, 1.0],
-                        colors: [
-                          Colors.black.withAlpha(30),
-                          Colors.transparent,
-                          Colors.black.withAlpha(60),
-                          Colors.black.withAlpha(180),
-                        ],
-                      ),
-                    ),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Image Container
+            Container(
+              height: 180,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: colorScheme.shadow.withAlpha(15),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
-                ),
-
-                // Frosted glass status chip (top-right)
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: statusColor.withAlpha(140),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _statusIcon(trip.status),
-                              size: 12,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _statusLabel(trip.status),
-                              style: theme.textTheme.labelSmall?.copyWith(
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _buildImage(coverAsync, colorScheme),
+                  
+                  // Frosted glass status chip (top-right)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: statusColor.withAlpha(140),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _statusIcon(trip.status),
+                                size: 12,
                                 color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 11,
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Stop count chip (top-left)
-                countsAsync.when(
-                  data: (counts) {
-                    if (counts.total == 0) return const SizedBox.shrink();
-                    return Positioned(
-                      top: 12,
-                      left: 12,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withAlpha(80),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.place_rounded,
-                                    size: 12, color: Colors.white),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
-                                  style:
-                                      theme.textTheme.labelSmall?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 11,
-                                  ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _statusLabel(trip.status),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    );
-                  },
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
-                ),
+                    ),
+                  ),
 
-                // Overlapping info card at the bottom
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 12,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withAlpha(140),
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withAlpha(15),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                  // Stop count chip (top-left)
+                  countsAsync.when(
+                    data: (counts) {
+                      if (counts.total == 0) return const SizedBox.shrink();
+                      return Positioned(
+                        top: 12,
+                        left: 12,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withAlpha(80),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  const Icon(Icons.place_rounded,
+                                      size: 12, color: Colors.white),
+                                  const SizedBox(width: 4),
                                   Text(
-                                    title,
+                                    '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
                                     style:
-                                        theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: colorScheme.onSurface,
+                                        theme.textTheme.labelSmall?.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 11,
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  const SizedBox(height: 4),
-                                  // Date · Duration · Budget
-                                  Row(
-                                    children: [
-                                      Icon(Icons.calendar_today_rounded,
-                                          size: 11,
-                                          color: colorScheme.onSurfaceVariant
-                                              .withAlpha(160)),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        date,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                          fontSize: 10,
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                      if (trip.durationDays != null) ...[
-                                        _infoDot(colorScheme),
-                                        Text(
-                                          '${trip.durationDays} day${trip.durationDays! > 1 ? 's' : ''}',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                            fontSize: 10,
-                                            color:
-                                                colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ],
-                                      if (trip.budget != null) ...[
-                                        _infoDot(colorScheme),
-                                        Text(
-                                          '₹${trip.budget!.toStringAsFixed(0)}',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                            fontSize: 10,
-                                            color:
-                                                colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  // Vibe tags
-                                  if (trip.vibeTags.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 4,
-                                      runSpacing: 4,
-                                      children: trip.vibeTags.take(3).map(
-                                        (tag) {
-                                          return Container(
-                                            padding: const EdgeInsets
-                                                .symmetric(
-                                                horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: AppTheme.teal
-                                                  .withAlpha(25),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              tag,
-                                              style: theme
-                                                  .textTheme.labelSmall
-                                                  ?.copyWith(
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.w600,
-                                                color: AppTheme.teal,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ).toList(),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: colorScheme.primary.withAlpha(25),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                _contextualIcon(trip.status),
-                                size: 18,
-                                color: colorScheme.primary,
+                          ),
+                        ),
+                      );
+                    },
+                    loading: () => const SizedBox.shrink(),
+                    error: (_, __) => const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            
+            // Texts and details under the image container
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: colorScheme.onSurface,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      // Date · Duration · Budget
+                      Row(
+                        children: [
+                          Icon(Icons.calendar_today_rounded,
+                              size: 12,
+                              color: colorScheme.onSurfaceVariant),
+                          const SizedBox(width: 4),
+                          Text(
+                            date,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (trip.durationDays != null) ...[
+                            _infoDot(colorScheme),
+                            Text(
+                              '${trip.durationDays} day${trip.durationDays! > 1 ? 's' : ''}',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
-                        ),
+                          if (trip.budget != null) ...[
+                            _infoDot(colorScheme),
+                            Text(
+                              '₹${trip.budget!.toStringAsFixed(0)}',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ),
+                      // Vibe tags
+                      if (trip.vibeTags.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: trip.vibeTags.take(3).map(
+                            (tag) {
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.teal.withAlpha(20),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  tag,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.teal,
+                                  ),
+                                ),
+                              );
+                            },
+                          ).toList(),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -358,7 +287,7 @@ class TripCard extends ConsumerWidget {
         width: 3,
         height: 3,
         decoration: BoxDecoration(
-          color: colorScheme.onSurfaceVariant.withAlpha(100),
+          color: colorScheme.onSurfaceVariant.withAlpha(150),
           shape: BoxShape.circle,
         ),
       ),

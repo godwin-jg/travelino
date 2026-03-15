@@ -526,131 +526,177 @@ class _SearchCardState extends State<_SearchCard> {
           ),
         ],
       ),
-      child: Column(
-        children: [
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOutCubic,
+        alignment: Alignment.topCenter,
+        child: Column(
+          children: [
           // From field
-          if (widget.startName != null)
-            _LocationRow(
-              icon: Icons.circle_outlined,
-              iconColor: colorScheme.secondary,
-              label: widget.startName!,
-              onClear: widget.onClearStart,
-              trailing: widget.isStartResolvingLocation
-                  ? SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colorScheme.primary,
-                      ),
-                    )
-                  : null,
-            )
-          else if (!widget.pickingEnd)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-              child: PlaceSearchBar(
-                key: const ValueKey('start_search'),
-                placesService: widget.placesService,
-                hintText: 'From where?',
-                showLocationButton: true,
-                onUseMyLocation: widget.onUseMyLocation,
-                onPlaceSelected: widget.onStartSelected,
-                flat: true,
-              ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              alignment: Alignment.topCenter,
+              children: <Widget>[
+                ...previousChildren,
+                if (currentChild != null) currentChild,
+              ],
             ),
+            child: widget.startName != null
+                ? _LocationRow(
+                    key: const ValueKey('start_row'),
+                    icon: Icons.circle_outlined,
+                    iconColor: colorScheme.secondary,
+                    label: widget.startName!,
+                    onClear: widget.onClearStart,
+                    trailing: widget.isStartResolvingLocation
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.primary,
+                            ),
+                          )
+                        : null,
+                  )
+                : (!widget.pickingEnd
+                    ? Padding(
+                        key: const ValueKey('start_search_padding'),
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                        child: PlaceSearchBar(
+                          key: const ValueKey('start_search'),
+                          placesService: widget.placesService,
+                          hintText: 'From where?',
+                          showLocationButton: true,
+                          onUseMyLocation: widget.onUseMyLocation,
+                          onPlaceSelected: widget.onStartSelected,
+                          flat: true,
+                        ),
+                      )
+                    : const SizedBox.shrink()),
+          ),
 
-          if (widget.startName != null) ...[
-            // Waypoints
-            for (int i = 0; i < widget.waypoints.length; i++) ...[
-              const _DotConnector(),
-              _LocationRow(
-                icon: Icons.circle,
-                iconSize: 6,
-                iconColor: colorScheme.primary.withAlpha(150),
-                label: widget.waypoints[i].name,
-                onClear: () => widget.onRemoveWaypoint(i),
-              ),
-            ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOutCubic,
+            child: widget.startName != null
+                ? Column(
+                    children: [
+                      // Waypoints
+                      for (int i = 0; i < widget.waypoints.length; i++) ...[
+                        const _DotConnector(),
+                        _LocationRow(
+                          key: ValueKey('waypoint_$i'),
+                          icon: Icons.circle,
+                          iconSize: 6,
+                          iconColor: colorScheme.primary.withAlpha(150),
+                          label: widget.waypoints[i].name,
+                          onClear: () => widget.onRemoveWaypoint(i),
+                        ),
+                      ],
 
-            // "+ Add stop" button or inline search
-            if (widget.hasBothLocations && widget.waypoints.length < 5) ...[
-              const _DotConnector(),
-              if (_addingWaypoint)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
-                  child: PlaceSearchBar(
-                    key: const ValueKey('waypoint_search'),
-                    placesService: widget.placesService,
-                    hintText: 'Add a stop',
-                    flat: true,
-                    onPlaceSelected: (name, placeId, lat, lng) {
-                      widget.onAddWaypoint(name, placeId, lat, lng);
-                      setState(() => _addingWaypoint = false);
-                    },
-                  ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          setState(() => _addingWaypoint = true),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add stop'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 4),
-                        textStyle: theme.textTheme.bodyMedium,
-                        visualDensity: VisualDensity.compact,
+                      // "+ Add stop" button or inline search
+                      if (widget.hasBothLocations && widget.waypoints.length < 5) ...[
+                        const _DotConnector(),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          child: _addingWaypoint
+                              ? Padding(
+                                  key: const ValueKey('add_waypoint_search'),
+                                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
+                                  child: PlaceSearchBar(
+                                    key: const ValueKey('waypoint_search'),
+                                    placesService: widget.placesService,
+                                    hintText: 'Add a stop',
+                                    flat: true,
+                                    onPlaceSelected: (name, placeId, lat, lng) {
+                                      widget.onAddWaypoint(name, placeId, lat, lng);
+                                      setState(() => _addingWaypoint = false);
+                                    },
+                                  ),
+                                )
+                              : Padding(
+                                  key: const ValueKey('add_waypoint_btn'),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () =>
+                                          setState(() => _addingWaypoint = true),
+                                      icon: const Icon(Icons.add_rounded, size: 18),
+                                      label: const Text('Add stop'),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 4),
+                                        textStyle: theme.textTheme.bodyMedium,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ],
+
+                      const _DotConnector(),
+
+                      // To field
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        layoutBuilder: (currentChild, previousChildren) => Stack(
+                          alignment: Alignment.topCenter,
+                          children: <Widget>[
+                            ...previousChildren,
+                            if (currentChild != null) currentChild,
+                          ],
+                        ),
+                        child: widget.endName != null
+                            ? _LocationRow(
+                                key: const ValueKey('end_row'),
+                                icon: Icons.location_on_rounded,
+                                iconColor: colorScheme.tertiary,
+                                label: widget.endName!,
+                                onClear: widget.onClearEnd,
+                              )
+                            : Padding(
+                                key: const ValueKey('end_search_padding'),
+                                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                                child: PlaceSearchBar(
+                                  key: const ValueKey('end_search'),
+                                  placesService: widget.placesService,
+                                  hintText: 'Where to?',
+                                  onPlaceSelected: widget.onEndSelected,
+                                  flat: true,
+                                ),
+                              ),
                       ),
-                    ),
-                  ),
-                ),
-            ],
-
-            const _DotConnector(),
-
-            // To field
-            if (widget.endName != null)
-              _LocationRow(
-                icon: Icons.location_on_rounded,
-                iconColor: colorScheme.tertiary,
-                label: widget.endName!,
-                onClear: widget.onClearEnd,
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
-                child: PlaceSearchBar(
-                  key: const ValueKey('end_search'),
-                  placesService: widget.placesService,
-                  hintText: 'Where to?',
-                  onPlaceSelected: widget.onEndSelected,
-                  flat: true,
-                ),
-              ),
-          ],
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
 
           // Plan Trip button
-          if (widget.hasBothLocations) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: FilledButton.icon(
-                  onPressed: widget.canPlanTrip ? widget.onPlanTrip : null,
-                  icon: const Icon(Icons.route_rounded, size: 20),
-                  label: const Text('Plan This Trip'),
-                ),
-              ),
-            ),
-          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOutCubic,
+            child: widget.hasBothLocations
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: widget.canPlanTrip ? widget.onPlanTrip : null,
+                        icon: const Icon(Icons.route_rounded, size: 20),
+                        label: const Text('Plan This Trip'),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
+    ),
     );
   }
 }
@@ -691,6 +737,7 @@ class _DotConnector extends StatelessWidget {
 
 class _LocationRow extends StatelessWidget {
   const _LocationRow({
+    super.key,
     required this.icon,
     required this.iconColor,
     required this.label,

@@ -142,15 +142,15 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     final photos = (d['photos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final placesService = ref.watch(placesServiceProvider);
     final photoUrls = photos
-        .take(6)
+        .take(4)
         .map((p) {
           final ref = p['photo_reference'] as String?;
-          return ref != null ? placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 800) : null;
+          return ref != null ? placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 400) : null;
         })
         .whereType<String>()
         .toList();
     if (photoUrls.isEmpty && place.photoReference != null) {
-      photoUrls.add(placesService.getPlacePhotoUrl(photoReference: place.photoReference!, maxWidth: 800));
+      photoUrls.add(placesService.getPlacePhotoUrl(photoReference: place.photoReference!, maxWidth: 400));
     }
 
     final address = d['formatted_address'] as String?;
@@ -284,6 +284,8 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
               child: CachedNetworkImage(
                 imageUrl: urls[index],
                 fit: BoxFit.cover,
+                memCacheWidth: 560,
+                memCacheHeight: 400,
                 placeholder: (_, __) => Container(
                   color: colorScheme.surfaceContainerHighest,
                   child: Center(

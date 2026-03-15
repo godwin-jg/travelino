@@ -33,6 +33,7 @@ class FakePlacesService extends PlacesService {
     required double lng,
     required double radius,
     String? category,
+    int maxPages = 1,
   }) async => results;
 }
 

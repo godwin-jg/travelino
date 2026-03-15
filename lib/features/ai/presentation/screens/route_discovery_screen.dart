@@ -1,7 +1,9 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -69,7 +71,18 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _startDiscovery());
   }
 
+  @override
+  void dispose() {
+    PaintingBinding.instance.imageCache.clear();
+    PlacesService.clearAllCaches();
+    ref.read(selectedPlacesProvider.notifier).setPlaces([]);
+    ref.read(routeDiscoveryProvider.notifier).clear();
+    super.dispose();
+  }
+
   void _startDiscovery() {
+    ref.read(selectedPlacesProvider.notifier).setPlaces([]);
+    ref.read(selectedRouteIndexProvider.notifier).state = 0;
     ref.read(routeDiscoveryProvider.notifier).discover(
           origin: LatLng(widget.trip.startLat, widget.trip.startLng),
           destination: LatLng(widget.trip.endLat, widget.trip.endLng),
@@ -167,7 +180,12 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
     return Scaffold(
       body: discoveryState.when(
-        loading: () => _LoadingView(theme: theme, colorScheme: colorScheme),
+        loading: () => _LoadingView(
+          trip: widget.trip,
+          theme: theme,
+          colorScheme: colorScheme,
+          onCancel: () => context.pop(),
+        ),
         error: (e, _) => _ErrorView(
           theme: theme,
           colorScheme: colorScheme,
@@ -182,6 +200,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
           if (places.isEmpty && result.places.isNotEmpty) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
               final existingPlaces = _existingStopsAsPlaces();
               final combined = [...existingPlaces, ...result.places];
               ref.read(selectedPlacesProvider.notifier).setPlaces(combined);
@@ -506,6 +525,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                   );
                                 },
                                 childCount: filteredPlaces.length,
+                                addAutomaticKeepAlives: false,
                               ),
                             ),
                           ),
@@ -683,40 +703,217 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 // ---------------------------------------------------------------------------
 // Loading view
 // ---------------------------------------------------------------------------
-class _LoadingView extends StatelessWidget {
-  const _LoadingView({required this.theme, required this.colorScheme});
+class _LoadingView extends StatefulWidget {
+  const _LoadingView({
+    required this.trip,
+    required this.theme,
+    required this.colorScheme,
+    required this.onCancel,
+  });
+  final Trip trip;
   final ThemeData theme;
   final ColorScheme colorScheme;
+  final VoidCallback onCancel;
+
+  @override
+  State<_LoadingView> createState() => _LoadingViewState();
+}
+
+class _LoadingViewState extends State<_LoadingView>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _pulseController;
+  int _messageIndex = 0;
+  bool _showCancelOptions = false;
+  int _estimatedSeconds = 10;
+  int _secondsPassed = 0;
+  
+  final List<String> _engagingMessages = [
+    'Plotting the perfect course...',
+    'Finding hidden gems nearby...',
+    'Searching for scenic spots...',
+    'Locating popular temples & parks...',
+    'Checking out local favorites...',
+    'Calculating optimal paths...',
+    'Almost there, sorting the best stops...',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat(reverse: true);
+
+    _calculateEstimation();
+    _startMessageCycle();
+  }
+
+  void _calculateEstimation() {
+    // Rough straight-line distance
+    final p = 0.017453292519943295;
+    final a = 0.5 -
+        cos((widget.trip.endLat - widget.trip.startLat) * p) / 2 +
+        cos(widget.trip.startLat * p) *
+            cos(widget.trip.endLat * p) *
+            (1 - cos((widget.trip.endLng - widget.trip.startLng) * p)) /
+            2;
+    final distanceKm = 12742 * asin(sqrt(a));
+
+    // Base time + roughly 1 second per 50km
+    setState(() {
+      _estimatedSeconds = 3 + (distanceKm / 50).ceil();
+      // Cap at reasonable maximums
+      if (_estimatedSeconds > 60) _estimatedSeconds = 60;
+    });
+  }
+
+  void _startMessageCycle() {
+    Future.doWhile(() async {
+      await Future.delayed(const Duration(seconds: 1));
+      if (!mounted) return false;
+      
+      setState(() {
+        _secondsPassed++;
+        if (_secondsPassed % 3 == 0) {
+          _messageIndex = (_messageIndex + 1) % _engagingMessages.length;
+        }
+        if (_secondsPassed > 5) {
+          _showCancelOptions = true;
+        }
+      });
+      return true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 56,
-            height: 56,
-            child: CircularProgressIndicator(
-              color: colorScheme.primary,
-              strokeWidth: 3,
-            ),
+    return Scaffold(
+      backgroundColor: widget.colorScheme.surface,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        leading: _showCancelOptions
+            ? IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: widget.onCancel,
+              )
+            : null,
+      ),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) {
+                  return Transform.scale(
+                    scale: 1.0 + (_pulseController.value * 0.1),
+                    child: child,
+                  );
+                },
+                child: Container(
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    color: widget.colorScheme.primaryContainer.withAlpha(100),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: CircularProgressIndicator(
+                        color: widget.colorScheme.primary,
+                        strokeWidth: 4,
+                        strokeCap: StrokeCap.round,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 32),
+              Text(
+                'Discovering your route',
+                style: widget.theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 500),
+                child: Text(
+                  _engagingMessages[_messageIndex],
+                  key: ValueKey(_messageIndex),
+                  style: widget.theme.textTheme.bodyMedium?.copyWith(
+                    color: widget.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(height: 32),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: widget.colorScheme.surfaceContainerHighest.withAlpha(100),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.timer_outlined, 
+                            size: 16, 
+                            color: widget.colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          _secondsPassed < _estimatedSeconds
+                              ? 'Estimated time: ~${_estimatedSeconds}s'
+                              : 'Taking longer than usual...',
+                          style: widget.theme.textTheme.labelMedium?.copyWith(
+                            color: widget.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_secondsPassed > 0) ...[
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: (_secondsPassed / _estimatedSeconds).clamp(0.0, 0.95),
+                          backgroundColor: widget.colorScheme.outlineVariant.withAlpha(50),
+                          color: widget.colorScheme.primary,
+                          minHeight: 4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (_showCancelOptions) ...[
+                const SizedBox(height: 32),
+                TextButton.icon(
+                  onPressed: widget.onCancel,
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: const Text('Go back & try later'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: widget.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 24),
-          Text(
-            'Discovering your route',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Finding routes & tourist spots along the way...',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant.withAlpha(160),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -954,15 +1151,17 @@ class _SheetHeader extends StatelessWidget {
               ),
               const Spacer(),
               if (route != null)
-                Text(
-                  route!.summary.isNotEmpty
-                      ? 'via ${route!.summary}'
-                      : '',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant.withAlpha(140),
+                Flexible(
+                  child: Text(
+                    route!.summary.isNotEmpty
+                        ? 'via ${route!.summary}'
+                        : '',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant.withAlpha(140),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
             ],
           ),
@@ -1300,9 +1499,11 @@ class _PlaceCard extends StatelessWidget {
                           ? CachedNetworkImage(
                               imageUrl: PlacesService().getPlacePhotoUrl(
                                 photoReference: place.photoReference!,
-                                maxWidth: 160,
+                                maxWidth: 120,
                               ),
                               fit: BoxFit.cover,
+                              memCacheWidth: 128,
+                              memCacheHeight: 128,
                               placeholder: (_, __) => Container(
                                 color: colorScheme.surfaceContainerHighest,
                               ),

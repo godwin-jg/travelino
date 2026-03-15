@@ -13,15 +13,22 @@ import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
-class TripDetailScreen extends ConsumerWidget {
+class TripDetailScreen extends ConsumerStatefulWidget {
   const TripDetailScreen({super.key, required this.tripId});
 
   final String tripId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tripAsync = ref.watch(tripDetailProvider(tripId));
-    final planningState = ref.watch(tripPlanningProvider(tripId));
+  ConsumerState<TripDetailScreen> createState() => _TripDetailScreenState();
+}
+
+class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
+  bool _didAutoRedirect = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
+    final planningState = ref.watch(tripPlanningProvider(widget.tripId));
     final vehiclesAsync = ref.watch(vehiclesProvider);
 
     return tripAsync.when(
@@ -42,7 +49,7 @@ class TripDetailScreen extends ConsumerWidget {
               const Text('Couldn\'t load trip'),
               const SizedBox(height: 8),
               TextButton(
-                onPressed: () => ref.invalidate(tripDetailProvider(tripId)),
+                onPressed: () => ref.invalidate(tripDetailProvider(widget.tripId)),
                 child: const Text('Try again'),
               ),
             ],
@@ -58,6 +65,34 @@ class TripDetailScreen extends ConsumerWidget {
         }
 
         final stops = planningState.stops;
+
+        // Auto-redirect to discovery if draft with no stops
+        if (!_didAutoRedirect &&
+            trip.status == 'draft' &&
+            stops.isEmpty &&
+            planningState.hasLoaded) {
+          _didAutoRedirect = true;
+          final vehicle = vehiclesAsync.whenOrNull<Vehicle?>(
+            data: (vehicles) {
+              if (trip.vehicleId == null) return null;
+              try {
+                return vehicles.firstWhere((v) => v.id == trip.vehicleId);
+              } catch (_) {
+                return null;
+              }
+            },
+          );
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              context.push('/trip/${trip.id}/discover', extra: {
+                'trip': trip,
+                'stops': stops,
+                'vehicle': vehicle,
+              });
+            }
+          });
+        }
+
         final selectedStops =
             stops.where((s) => s.isSelected).toList()
               ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
@@ -101,16 +136,16 @@ class TripDetailScreen extends ConsumerWidget {
           fuelStopIndices: fuelStopIndices,
           burnRate: burnRate,
           onToggleSelection: (stopId) => ref
-              .read(tripPlanningProvider(tripId).notifier)
+              .read(tripPlanningProvider(widget.tripId).notifier)
               .toggleSelection(stopId),
           onDeleteStop: (stopId) => ref
-              .read(tripPlanningProvider(tripId).notifier)
+              .read(tripPlanningProvider(widget.tripId).notifier)
               .deleteStop(stopId),
           onReorder: (oldIdx, newIdx) => ref
-              .read(tripPlanningProvider(tripId).notifier)
+              .read(tripPlanningProvider(widget.tripId).notifier)
               .reorderStop(oldIdx, newIdx < oldIdx ? newIdx : newIdx - 1),
           onStatusChange: (status) => ref
-              .read(tripPlanningProvider(tripId).notifier)
+              .read(tripPlanningProvider(widget.tripId).notifier)
               .updateTripStatus(status),
         );
       },
@@ -163,6 +198,12 @@ class _TripDetailView extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: Navigator.of(context).canPop()
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => context.go('/home'),
+              ),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (trip.status != 'completed')
