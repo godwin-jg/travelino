@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/trip_cache_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
@@ -12,7 +13,16 @@ export 'package:travelino/features/map/presentation/providers/map_providers.dart
 
 final tripDetailProvider =
     FutureProvider.family<Trip?, String>((ref, tripId) async {
-  return ref.watch(tripDetailRepositoryProvider).getTrip(tripId);
+  final cache = ref.watch(tripCacheServiceProvider);
+  try {
+    final trip = await ref.watch(tripDetailRepositoryProvider).getTrip(tripId);
+    if (trip != null) cache.cacheTrip(trip);
+    return trip;
+  } catch (e) {
+    final cached = cache.getCachedTrip(tripId);
+    if (cached != null) return cached;
+    rethrow;
+  }
 });
 
 final budgetBurnRateProvider =
@@ -123,13 +133,32 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
 
   Future<void> loadStops() async {
     state = state.copyWith(isLoading: true, error: null);
+    final cache = _ref.read(tripCacheServiceProvider);
     try {
       final stops =
           await _ref.read(stopRepositoryProvider).getStopsForTrip(_tripId);
+      cache.cacheStops(_tripId, stops);
       state = state.copyWith(stops: stops, isLoading: false);
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      final cached = cache.getCachedStops(_tripId);
+      if (cached != null) {
+        state = state.copyWith(stops: cached, isLoading: false);
+      } else {
+        state = state.copyWith(isLoading: false, error: e.toString());
+      }
     }
+  }
+
+  Future<void> recalculateBudgetSpent() async {
+    final selectedStops = state.stops.where((s) => s.isSelected);
+    final totalEntryFees =
+        selectedStops.fold<double>(0, (sum, s) => sum + s.entryFee);
+    try {
+      await _ref
+          .read(tripDetailRepositoryProvider)
+          .updateBudgetSpent(_tripId, totalEntryFees);
+      _ref.invalidate(tripDetailProvider(_tripId));
+    } catch (_) {}
   }
 
   Future<void> toggleSelection(String stopId) async {
@@ -147,6 +176,7 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
       await _ref
           .read(stopRepositoryProvider)
           .toggleStopSelection(stopId, updated.isSelected);
+      await recalculateBudgetSpent();
     } catch (_) {
       newStops[idx] = stop;
       state = state.copyWith(stops: newStops);
@@ -178,6 +208,7 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
     try {
       await _ref.read(stopRepositoryProvider).deleteStop(stopId);
       _ref.invalidate(tripStopsProvider(_tripId));
+      await recalculateBudgetSpent();
     } catch (_) {
       state = state.copyWith(stops: oldStops);
     }

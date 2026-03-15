@@ -311,6 +311,58 @@ class _TripDetailView extends StatelessWidget {
               ),
             ),
 
+          // Reserved stops chips
+          if (stops.where((s) => s.isFavorite).isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: Builder(builder: (context) {
+                  final reservedStops =
+                      stops.where((s) => s.isFavorite).toList();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.bookmark_rounded,
+                              size: 16, color: colorScheme.secondary),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Reserved (${reservedStops.length})',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: reservedStops
+                              .map((stop) => Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: Chip(
+                                      avatar: Icon(Icons.star_rounded,
+                                          size: 14,
+                                          color: Colors.amber.shade700),
+                                      label: Text(stop.name,
+                                          style: theme.textTheme.bodySmall),
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ),
+            ),
+
           // Stops header
           SliverToBoxAdapter(
             child: Padding(

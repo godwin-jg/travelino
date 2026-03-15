@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/places_service.dart';
@@ -29,6 +30,41 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
 
 class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
   String? _selectedCategory;
+  final Set<String> _excludedCategories = {};
+
+  static const _googleTypeToCategory = <String, String>{
+    'place_of_worship': 'temple',
+    'hindu_temple': 'temple',
+    'natural_feature': 'mountain',
+    'museum': 'museum',
+    'restaurant': 'restaurant',
+    'cafe': 'cafe',
+    'lodging': 'hotel',
+    'gas_station': 'petrol_station',
+    'electric_vehicle_charging_station': 'ev_station',
+    'parking': 'parking',
+    'point_of_interest': 'viewpoint',
+    'park': 'park',
+    'store': 'market',
+  };
+
+  String? _categoryForPlace(Map<String, dynamic> place) {
+    final types = place['types'] as List?;
+    if (types == null) return null;
+    for (final t in types) {
+      final cat = _googleTypeToCategory[t as String];
+      if (cat != null) return cat;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _applyExclusions(
+      List<Map<String, dynamic>> places) {
+    if (_excludedCategories.isEmpty || _selectedCategory != null) return places;
+    return places
+        .where((p) => !_excludedCategories.contains(_categoryForPlace(p)))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +140,11 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                   itemBuilder: (context, index) {
                     if (index == 0) {
                       return FilterChip(
-                        label: const Text('All'),
+                        label: Text(
+                          _excludedCategories.isEmpty
+                              ? 'All'
+                              : 'All (-${_excludedCategories.length})',
+                        ),
                         selected: _selectedCategory == null,
                         onSelected: (_) =>
                             setState(() => _selectedCategory = null),
@@ -112,12 +152,46 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                       );
                     }
                     final cat = AppConstants.categories[index - 1];
-                    return FilterChip(
-                      label: Text(cat.replaceAll('_', ' ')),
-                      selected: _selectedCategory == cat,
-                      onSelected: (_) =>
-                          setState(() => _selectedCategory = cat),
-                      visualDensity: VisualDensity.compact,
+                    final isExcluded = _excludedCategories.contains(cat);
+                    return GestureDetector(
+                      onLongPress: () {
+                        HapticFeedback.mediumImpact();
+                        setState(() {
+                          if (isExcluded) {
+                            _excludedCategories.remove(cat);
+                          } else {
+                            _excludedCategories.add(cat);
+                            if (_selectedCategory == cat) {
+                              _selectedCategory = null;
+                            }
+                          }
+                        });
+                      },
+                      child: FilterChip(
+                        label: Text(
+                          cat.replaceAll('_', ' '),
+                          style: isExcluded
+                              ? TextStyle(
+                                  decoration: TextDecoration.lineThrough,
+                                  color: colorScheme.onSurface
+                                      .withValues(alpha: 0.4),
+                                )
+                              : null,
+                        ),
+                        avatar: isExcluded
+                            ? Icon(Icons.block, size: 16,
+                                color: colorScheme.error.withValues(alpha: 0.6))
+                            : null,
+                        selected: _selectedCategory == cat,
+                        onSelected: isExcluded
+                            ? null
+                            : (_) => setState(() => _selectedCategory = cat),
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: isExcluded
+                            ? colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.5)
+                            : null,
+                      ),
                     );
                   },
                 ),
@@ -125,7 +199,8 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
               const SizedBox(height: 4),
               Expanded(
                 child: placesAsync.when(
-                  data: (places) {
+                  data: (rawPlaces) {
+                    final places = _applyExclusions(rawPlaces);
                     if (places.isEmpty) {
                       return Center(
                         child: Column(

@@ -26,6 +26,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   bool _pickingEnd = false;
 
+  List<({String name, String? placeId, double? lat, double? lng})> _waypoints =
+      [];
+
   bool get _hasBothLocations => _startName != null && _endName != null;
 
   void _resetLocations() {
@@ -39,6 +42,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _endLat = null;
       _endLng = null;
       _pickingEnd = false;
+      _waypoints = [];
     });
   }
 
@@ -127,6 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   _SearchCard(
                     startName: _startName,
                     endName: _endName,
+                    waypoints: _waypoints,
                     pickingEnd: _pickingEnd,
                     hasBothLocations: _hasBothLocations,
                     placesService: placesService,
@@ -158,6 +163,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _pickingEnd = true;
                       });
                     },
+                    onAddWaypoint: (name, placeId, lat, lng) {
+                      setState(() {
+                        _waypoints = [
+                          ..._waypoints,
+                          (
+                            name: name,
+                            placeId: placeId,
+                            lat: lat,
+                            lng: lng,
+                          ),
+                        ];
+                      });
+                    },
+                    onRemoveWaypoint: (index) {
+                      setState(() {
+                        _waypoints = [
+                          ..._waypoints.sublist(0, index),
+                          ..._waypoints.sublist(index + 1),
+                        ];
+                      });
+                    },
                     onPlanTrip: () {
                       context.push(
                         '/trip/create',
@@ -170,6 +196,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           'endPlaceId': _endPlaceId,
                           'endLat': _endLat,
                           'endLng': _endLng,
+                          'waypoints': _waypoints
+                              .map((w) => {
+                                    'name': w.name,
+                                    'placeId': w.placeId,
+                                    'lat': w.lat,
+                                    'lng': w.lng,
+                                  })
+                              .toList(),
                         },
                       );
                     },
@@ -286,28 +320,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-class _SearchCard extends StatelessWidget {
+class _SearchCard extends StatefulWidget {
   const _SearchCard({
     required this.startName,
     required this.endName,
+    required this.waypoints,
     required this.pickingEnd,
     required this.hasBothLocations,
     required this.placesService,
     required this.onPlaceSelected,
     required this.onClearStart,
     required this.onClearEnd,
+    required this.onAddWaypoint,
+    required this.onRemoveWaypoint,
     required this.onPlanTrip,
   });
 
   final String? startName;
   final String? endName;
+  final List<({String name, String? placeId, double? lat, double? lng})>
+      waypoints;
   final bool pickingEnd;
   final bool hasBothLocations;
   final PlacesService placesService;
   final void Function(String, String, double?, double?) onPlaceSelected;
   final VoidCallback onClearStart;
   final VoidCallback onClearEnd;
+  final void Function(String, String?, double?, double?) onAddWaypoint;
+  final void Function(int) onRemoveWaypoint;
   final VoidCallback onPlanTrip;
+
+  @override
+  State<_SearchCard> createState() => _SearchCardState();
+}
+
+class _SearchCardState extends State<_SearchCard> {
+  bool _addingWaypoint = false;
 
   @override
   Widget build(BuildContext context) {
@@ -330,59 +378,87 @@ class _SearchCard extends StatelessWidget {
       child: Column(
         children: [
           // From field
-          if (startName != null)
+          if (widget.startName != null)
             _LocationRow(
               icon: Icons.circle_outlined,
               iconColor: colorScheme.secondary,
-              label: startName!,
-              onClear: onClearStart,
+              label: widget.startName!,
+              onClear: widget.onClearStart,
             )
-          else if (!pickingEnd)
+          else if (!widget.pickingEnd)
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(20),
                 child: PlaceSearchBar(
-                  placesService: placesService,
+                  placesService: widget.placesService,
                   hintText: 'From where?',
-                  onPlaceSelected: onPlaceSelected,
+                  onPlaceSelected: widget.onPlaceSelected,
                 ),
               ),
             ),
 
-          if (startName != null) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 24,
-                    child: Column(
-                      children: List.generate(
-                        3,
-                        (_) => Container(
-                          width: 2,
-                          height: 4,
-                          margin: const EdgeInsets.symmetric(vertical: 1),
-                          decoration: BoxDecoration(
-                            color: colorScheme.outlineVariant,
-                            borderRadius: BorderRadius.circular(1),
-                          ),
-                        ),
+          if (widget.startName != null) ...[
+            // Waypoints
+            for (int i = 0; i < widget.waypoints.length; i++) ...[
+              const _DotConnector(),
+              _LocationRow(
+                icon: Icons.circle,
+                iconSize: 6,
+                iconColor: colorScheme.primary.withAlpha(150),
+                label: widget.waypoints[i].name,
+                onClear: () => widget.onRemoveWaypoint(i),
+              ),
+            ],
+
+            // "+ Add stop" button or inline search
+            if (widget.hasBothLocations && widget.waypoints.length < 5) ...[
+              const _DotConnector(),
+              if (_addingWaypoint)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: PlaceSearchBar(
+                      placesService: widget.placesService,
+                      hintText: 'Add a stop',
+                      onPlaceSelected: (name, placeId, lat, lng) {
+                        widget.onAddWaypoint(name, placeId, lat, lng);
+                        setState(() => _addingWaypoint = false);
+                      },
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () =>
+                          setState(() => _addingWaypoint = true),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Add stop'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 4),
+                        textStyle: theme.textTheme.bodyMedium,
+                        visualDensity: VisualDensity.compact,
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
+                ),
+            ],
+
+            const _DotConnector(),
 
             // To field
-            if (endName != null)
+            if (widget.endName != null)
               _LocationRow(
                 icon: Icons.location_on_rounded,
                 iconColor: colorScheme.tertiary,
-                label: endName!,
-                onClear: onClearEnd,
+                label: widget.endName!,
+                onClear: widget.onClearEnd,
               )
             else
               Padding(
@@ -390,23 +466,23 @@ class _SearchCard extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: PlaceSearchBar(
-                    placesService: placesService,
+                    placesService: widget.placesService,
                     hintText: 'Where to?',
-                    onPlaceSelected: onPlaceSelected,
+                    onPlaceSelected: widget.onPlaceSelected,
                   ),
                 ),
               ),
           ],
 
           // Plan Trip button
-          if (hasBothLocations) ...[
+          if (widget.hasBothLocations) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: SizedBox(
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: onPlanTrip,
+                  onPressed: widget.onPlanTrip,
                   icon: const Icon(Icons.route_rounded, size: 20),
                   label: const Text('Plan This Trip'),
                 ),
@@ -419,18 +495,54 @@ class _SearchCard extends StatelessWidget {
   }
 }
 
+class _DotConnector extends StatelessWidget {
+  const _DotConnector();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 24,
+            child: Column(
+              children: List.generate(
+                3,
+                (_) => Container(
+                  width: 2,
+                  height: 4,
+                  margin: const EdgeInsets.symmetric(vertical: 1),
+                  decoration: BoxDecoration(
+                    color: colorScheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LocationRow extends StatelessWidget {
   const _LocationRow({
     required this.icon,
     required this.iconColor,
     required this.label,
     required this.onClear,
+    this.iconSize = 20,
   });
 
   final IconData icon;
   final Color iconColor;
   final String label;
   final VoidCallback onClear;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -441,7 +553,10 @@ class _LocationRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: iconColor),
+          SizedBox(
+            width: 20,
+            child: Center(child: Icon(icon, size: iconSize, color: iconColor)),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
