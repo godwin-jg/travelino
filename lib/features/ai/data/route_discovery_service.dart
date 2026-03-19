@@ -54,7 +54,7 @@ class RouteDiscoveryService {
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? existingWaypoints,
-    double searchRadiusMeters = 50000,
+    double? searchRadiusMeters,
   }) async {
     final directionsResult = await _directions.getDirections(
       origin: origin,
@@ -91,34 +91,43 @@ class RouteDiscoveryService {
         route.summary,
       );
 
+      // Adaptive radius: shorter routes don't need a 50km sweep.
+      // Use the caller-provided radius, otherwise pick based on route length.
+      final radius = searchRadiusMeters ??
+          (route.distanceKm < 150 ? 25000.0 : 50000.0);
+
+      // Collect unique probes across all routes before firing requests.
+      final uniqueProbes = <LatLng>[];
       for (final probe in probes) {
         final probeKey = '${(probe.latitude * 100).round()}_${(probe.longitude * 100).round()}';
-        if (probedPoints.contains(probeKey)) continue;
-        probedPoints.add(probeKey);
-
-        final typeFutures = _searchTypes.map((searchType) async {
-          try {
-            final results = await _places.searchNearby(
-              lat: probe.latitude,
-              lng: probe.longitude,
-              radius: searchRadiusMeters,
-              category: searchType,
-              maxPages: 1, // Avoid 2-second pagination delay per type
-            );
-
-            for (final place in results) {
-              _processPlace(place, route, placeMap);
-            }
-          } catch (_) {
-            // Non-fatal: skip failed probe/type
-          }
-        });
-        
-        // Wait for all 6 search types for this probe to complete
-        // before moving to the next probe, to avoid hammering the API
-        // with too many concurrent requests.
-        await Future.wait(typeFutures);
+        if (!probedPoints.contains(probeKey)) {
+          probedPoints.add(probeKey);
+          uniqueProbes.add(probe);
+        }
       }
+
+      // Fire ALL probes concurrently (each probe fans out to 6 types in parallel).
+      await Future.wait(
+        uniqueProbes.map((probe) async {
+          final typeFutures = _searchTypes.map((searchType) async {
+            try {
+              final results = await _places.searchNearby(
+                lat: probe.latitude,
+                lng: probe.longitude,
+                radius: radius,
+                category: searchType,
+                maxPages: 1,
+              );
+              for (final place in results) {
+                _processPlace(place, route, placeMap);
+              }
+            } catch (_) {
+              // Non-fatal: skip failed probe/type
+            }
+          });
+          await Future.wait(typeFutures);
+        }),
+      );
     }
 
     final places = placeMap.values.toList()
@@ -191,6 +200,10 @@ class RouteDiscoveryService {
             (photos[0] as Map<String, dynamic>)['photo_reference'] as String?;
       }
 
+      final openingHours = place['opening_hours'] as Map<String, dynamic>?;
+      final openNow = openingHours?['open_now'] as bool?;
+      final priceLevel = place['price_level'] as int?;
+
       placeMap[placeId] = DiscoveredPlace(
         placeId: placeId,
         name: place['name'] as String? ?? 'Unknown',
@@ -202,6 +215,8 @@ class RouteDiscoveryService {
         photoReference: photoRef,
         onRouteIndices: [route.index],
         distanceFromRouteKm: distFromRoute,
+        openNow: openNow,
+        priceLevel: priceLevel,
       );
     }
   }

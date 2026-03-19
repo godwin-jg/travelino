@@ -47,28 +47,55 @@ class ProfileScreen extends ConsumerWidget {
               // User info
               const SizedBox(height: 16),
               Center(
-                child: CircleAvatar(
-                  radius: 40,
-                  backgroundColor: colorScheme.primaryContainer,
-                  backgroundImage: profile?.avatarUrl != null
-                      ? NetworkImage(profile!.avatarUrl!)
-                      : null,
-                  child: profile?.avatarUrl == null
-                      ? Text(
-                          initial,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            color: colorScheme.onPrimaryContainer,
-                          ),
-                        )
-                      : null,
+                child: Stack(
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: colorScheme.primary.withAlpha(100),
+                          width: 2.5,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: CircleAvatar(
+                          radius: 38,
+                          backgroundColor: colorScheme.primaryContainer,
+                          backgroundImage: profile?.avatarUrl != null
+                              ? NetworkImage(profile!.avatarUrl!)
+                              : null,
+                          child: profile?.avatarUrl == null
+                              ? Text(
+                                  initial,
+                                  style: theme.textTheme.headlineMedium?.copyWith(
+                                    color: colorScheme.onPrimaryContainer,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 14),
-              Center(
-                child: Text(
-                  displayName,
-                  style: theme.textTheme.titleLarge,
-                ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    displayName,
+                    style: theme.textTheme.titleLarge,
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: Icon(Icons.edit_rounded, size: 16, color: colorScheme.onSurfaceVariant),
+                    tooltip: 'Edit name',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _showEditNameDialog(context, ref, displayName),
+                  ),
+                ],
               ),
               const SizedBox(height: 4),
               Center(
@@ -77,15 +104,6 @@ class ProfileScreen extends ConsumerWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Center(
-                child: TextButton(
-                  onPressed: () => _showEditNameDialog(
-                    context, ref, displayName,
-                  ),
-                  child: const Text('Edit name'),
                 ),
               ),
               const SizedBox(height: 28),
@@ -147,16 +165,27 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 32),
 
+              const SizedBox(height: 12),
               // Sign out
-              Center(
-                child: TextButton(
-                  onPressed: () {
-                    ref.read(authNotifierProvider.notifier).signOut();
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor: colorScheme.error,
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: colorScheme.error.withAlpha(60),
                   ),
-                  child: const Text('Sign Out'),
+                ),
+                child: ListTile(
+                  onTap: () => ref.read(authNotifierProvider.notifier).signOut(),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                  leading: Icon(Icons.logout_rounded, color: colorScheme.error, size: 20),
+                  title: Text(
+                    'Sign Out',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
               ),
             ],

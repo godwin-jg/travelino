@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/material.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +21,6 @@ import 'package:travelino/features/map/presentation/screens/map_view_screen.dart
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/screens/plan_generator_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/route_discovery_screen.dart';
-import 'package:travelino/features/ai/presentation/screens/plan_confirm_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/vibe_match_screen.dart';
 import 'package:travelino/features/ai/presentation/screens/landmark_qa_screen.dart';
 import 'package:travelino/features/navigation/presentation/screens/drive_mode_screen.dart';
@@ -31,6 +31,35 @@ import 'package:travelino/features/journal/presentation/screens/post_trip_reel_s
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+
+/// Slide + fade transition for a travel-app feel.
+CustomTransitionPage<void> _slideFadePage({
+  required GoRouterState state,
+  required Widget child,
+}) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 300),
+    reverseTransitionDuration: const Duration(milliseconds: 250),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curve = CurveTween(curve: Curves.easeOutCubic);
+      final fade = animation.drive(curve);
+      final slide = Tween<Offset>(
+        begin: const Offset(0.04, 0),
+        end: Offset.zero,
+      ).animate(animation.drive(curve));
+
+      return FadeTransition(
+        opacity: fade,
+        child: SlideTransition(
+          position: slide,
+          child: child,
+        ),
+      );
+    },
+  );
+}
 
 class _AuthNotifier extends ChangeNotifier {
   _AuthNotifier() {
@@ -91,11 +120,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/home',
-        builder: (context, state) => const HomeScreen(),
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: const HomeScreen(),
+        ),
       ),
       GoRoute(
         path: '/profile',
-        builder: (context, state) => const ProfileScreen(),
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: const ProfileScreen(),
+        ),
       ),
       GoRoute(
         path: '/vehicles',
@@ -142,9 +177,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/trip/:id',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final id = state.pathParameters['id']!;
-          return TripDetailScreen(tripId: id);
+          return _slideFadePage(
+            state: state,
+            child: TripDetailScreen(tripId: id),
+          );
         },
         routes: [
           GoRoute(
@@ -179,7 +217,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'reel',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>?;
-              return PostTripReelScreen(trip: extra?['trip'] as Trip);
+              final tripData = extra?['trip'];
+              return PostTripReelScreen(
+                trip: tripData is Trip ? tripData : Trip.fromJson(tripData as Map<String, dynamic>),
+              );
             },
           ),
           GoRoute(
@@ -193,10 +234,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'discover',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
+              final tripData = extra['trip'];
+              final stopsData = extra['stops'] as List<dynamic>?;
+              final vehicleData = extra['vehicle'];
+
               return RouteDiscoveryScreen(
-                trip: extra['trip'] as Trip,
-                stops: extra['stops'] as List<Stop>,
-                vehicle: extra['vehicle'] as Vehicle?,
+                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
+                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+                vehicle: vehicleData == null 
+                  ? null 
+                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
               );
             },
           ),
@@ -204,25 +251,24 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'generate',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
+              final tripData = extra['trip'];
+              final stopsData = extra['stops'] as List<dynamic>?;
+              final vehicleData = extra['vehicle'];
+              final discoveryResultData = extra['discoveryResult'];
+              final selectedPlacesData = extra['selectedPlaces'] as List<dynamic>?;
+
               return PlanGeneratorScreen(
-                trip: extra['trip'] as Trip,
-                stops: extra['stops'] as List<Stop>,
-                vehicle: extra['vehicle'] as Vehicle?,
-                discoveryResult: extra['discoveryResult'] as RouteDiscoveryResult?,
-                selectedPlaces: extra['selectedPlaces'] as List<DiscoveredPlace>?,
+                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
+                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+                vehicle: vehicleData == null 
+                  ? null 
+                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+                discoveryResult: discoveryResultData == null
+                  ? null
+                  : (discoveryResultData is RouteDiscoveryResult ? discoveryResultData : RouteDiscoveryResult.fromJson((discoveryResultData ?? {}) as Map<String, dynamic>)),
+                selectedPlaces: selectedPlacesData?.map((e) => e is DiscoveredPlace ? e : DiscoveredPlace.fromJson(e as Map<String, dynamic>)).toList(),
                 selectedRouteIndex: extra['selectedRouteIndex'] as int?,
-                vibeTags: (extra['vibeTags'] as List<String>?) ?? const [],
-              );
-            },
-          ),
-          GoRoute(
-            path: 'confirm',
-            builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>? ?? {};
-              return PlanConfirmScreen(
-                trip: extra['trip'] as Trip,
-                plan: extra['plan'] as Map<String, dynamic>,
-                stopsAdded: extra['stopsAdded'] as int? ?? 0,
+                vibeTags: (extra['vibeTags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? const [],
               );
             },
           ),

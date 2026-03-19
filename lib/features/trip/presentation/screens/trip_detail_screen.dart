@@ -283,6 +283,23 @@ class _TripDetailView extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                       ],
+                      if ((trip.aiItinerary?['total_trip_hours'] as num?) != null) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: colorScheme.secondaryContainer.withAlpha(80),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${(trip.aiItinerary!['total_trip_hours'] as num).toStringAsFixed(1)} hrs',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSecondaryContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 4),
@@ -291,13 +308,12 @@ class _TripDetailView extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          trip.status[0].toUpperCase() +
-                              trip.status.substring(1),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: statusColor,
-                            fontWeight: FontWeight.w600,
+                            tripStatusLabel(trip.status),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: statusColor,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
                       ),
                     ],
                   ),
@@ -468,7 +484,8 @@ class _TripDetailView extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Use the map or AI to discover stops',
+                      'Tap \'Discover Places\' below to\nfind stops along your route',
+                      textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -556,8 +573,8 @@ class _ActionBar extends StatelessWidget {
                     'vehicle': vehicle,
                   });
                 },
-                icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-                label: const Text('Next'),
+                icon: const Icon(Icons.travel_explore_rounded, size: 20),
+                label: const Text('Discover Places'),
               ),
             ),
           if (trip.status == 'planned' || trip.status == 'active')

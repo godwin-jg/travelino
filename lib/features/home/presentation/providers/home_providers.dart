@@ -1,11 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/shared/models/trip.dart';
 
-final recentTripsProvider = FutureProvider<List<Trip>>((ref) {
-  ref.keepAlive();
+final recentTripsProvider = FutureProvider<List<Trip>>((ref) async {
+  final user = ref.watch(currentUserProvider);
+  if (user == null) return const <Trip>[];
+
   final repo = ref.watch(tripRepositoryProvider);
   return repo.getRecentTrips(limit: 20);
 });
@@ -24,20 +27,31 @@ final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
     for (final stop in stops) {
       // Use existing photo URLs first
       if (stop.photoUrls.isNotEmpty) {
-        photos.add((url: stop.photoUrls.first, placeName: stop.name, tripId: trip.id));
+        photos.add((
+          url: stop.photoUrls.first,
+          placeName: stop.name,
+          tripId: trip.id,
+        ));
         if (photos.length >= 15) return photos;
         continue;
       }
       // Fallback: fetch from Google Places API if stop has a placeId
       if (stop.placeId != null) {
         try {
-          final details = await placesService.getPlaceDetails(placeId: stop.placeId!);
+          final details = await placesService.getPlaceDetails(
+            placeId: stop.placeId!,
+          );
           final apiPhotos = details['photos'] as List?;
           if (apiPhotos != null && apiPhotos.isNotEmpty) {
-            final photoRef = (apiPhotos.first as Map<String, dynamic>)['photo_reference'] as String?;
+            final photoRef =
+                (apiPhotos.first as Map<String, dynamic>)['photo_reference']
+                    as String?;
             if (photoRef != null) {
               photos.add((
-                url: placesService.getPlacePhotoUrl(photoReference: photoRef, maxWidth: 800),
+                url: placesService.getPlacePhotoUrl(
+                  photoReference: photoRef,
+                  maxWidth: 800,
+                ),
                 placeName: stop.name,
                 tripId: trip.id,
               ));

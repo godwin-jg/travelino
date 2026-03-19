@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/features/map/presentation/widgets/nearby_places_sheet.dart';
 import 'package:travelino/features/map/presentation/widgets/route_summary_card.dart';
 import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart';
@@ -40,9 +42,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   bool _markersBuilding = false;
 
   static const _routeColors = [
-    AppTheme.teal,
-    AppTheme.terraCotta,
-    AppTheme.mustard,
+    AppTheme.limeGreen,
+    AppTheme.darkGreen,
+    AppTheme.softGreen,
   ];
 
   @override
@@ -69,6 +71,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
     final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
     final mapType = ref.watch(mapTypeProvider);
     final showPriceTags = ref.watch(showPriceTagsProvider);
@@ -76,8 +79,26 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
     return Scaffold(
       body: stopsAsync.when(
-        data: (stops) => _buildMap(
-            stops, mapType, showPriceTags, selectedRouteIndex),
+        data: (stops) => tripAsync.when(
+          data: (trip) {
+            if (trip == null) {
+              return const Center(child: Text('Trip not found'));
+            }
+            final selectedStops = stops.where((s) => s.isSelected).toList()..sort((a,b) => a.orderIndex.compareTo(b.orderIndex));
+            final arrivalTimes = ref.watch(estimatedArrivalTimesProvider((
+              trip: trip,
+              stops: selectedStops,
+              departureTime: trip.startedAt ?? DateTime.now(),
+            )));
+            final arrivalMap = <String, DateTime>{};
+            for (var i = 0; i < selectedStops.length && i < arrivalTimes.length; i++) {
+              arrivalMap[selectedStops[i].id] = arrivalTimes[i];
+            }
+            return _buildMap(stops, mapType, showPriceTags, selectedRouteIndex, arrivalMap);
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('Failed to load trip: $e')),
+        ),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(
           child: Padding(
@@ -87,8 +108,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               children: [
                 const Icon(Icons.error_outline, size: 48),
                 const SizedBox(height: 12),
-                Text('Failed to load stops: $e',
-                    textAlign: TextAlign.center),
+                Text('Failed to load stops: $e', textAlign: TextAlign.center),
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: () =>
@@ -108,38 +128,41 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     MapType mapType,
     bool showPriceTags,
     int selectedRouteIndex,
+    Map<String, DateTime> arrivalMap,
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final selectedStops = stops.where((s) => s.isSelected).toList();
 
-    final markers = _buildMarkers(stops, showPriceTags);
-    final polylines =
-        _buildPolylines(selectedRouteIndex);
+    final markers = _buildMarkers(stops, showPriceTags, arrivalMap);
+    final polylines = _buildPolylines(selectedRouteIndex);
 
-    final initialTarget =
-        stops.isNotEmpty ? LatLng(stops.first.lat, stops.first.lng) : _userLocation ?? _defaultCenter;
+    final initialTarget = stops.isNotEmpty
+        ? LatLng(stops.first.lat, stops.first.lng)
+        : _userLocation ?? _defaultCenter;
 
     return Stack(
       children: [
-        GoogleMap(
-          onMapCreated: (controller) {
-            _mapController = controller;
-            if (stops.isNotEmpty) _fitBounds(stops);
-          },
-          initialCameraPosition: CameraPosition(
-            target: initialTarget,
-            zoom: 12,
+        RepaintBoundary(
+          child: GoogleMap(
+            onMapCreated: (controller) {
+              _mapController = controller;
+              if (stops.isNotEmpty) _fitBounds(stops);
+            },
+            initialCameraPosition: CameraPosition(
+              target: initialTarget,
+              zoom: 12,
+            ),
+            style: MapStyles.retroPaper,
+            mapType: mapType,
+            markers: markers,
+            polylines: polylines,
+            myLocationEnabled: true,
+            myLocationButtonEnabled: false,
+            zoomControlsEnabled: false,
+            compassEnabled: true,
+            onTap: (_) => setState(() => _selectedStop = null),
           ),
-          style: MapStyles.retroPaper,
-          mapType: mapType,
-          markers: markers,
-          polylines: polylines,
-          myLocationEnabled: true,
-          myLocationButtonEnabled: false,
-          zoomControlsEnabled: false,
-          compassEnabled: true,
-          onTap: (_) => setState(() => _selectedStop = null),
         ),
 
         SafeArea(
@@ -159,9 +182,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                 const SizedBox(width: 8),
                 _PriceToggle(
                   isOn: showPriceTags,
-                  onToggle: () => ref
-                      .read(showPriceTagsProvider.notifier)
-                      .state = !showPriceTags,
+                  onToggle: () =>
+                      ref.read(showPriceTagsProvider.notifier).state =
+                          !showPriceTags,
                 ),
               ],
             ),
@@ -186,7 +209,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               onToggleFavorite: () async {
                 final stop = _selectedStop!;
                 final newFav = !stop.isFavorite;
-                await ref.read(stopRepositoryProvider).toggleStopFavorite(stop.id, newFav);
+                await ref
+                    .read(stopRepositoryProvider)
+                    .toggleStopFavorite(stop.id, newFav);
                 ref.invalidate(tripStopsProvider(widget.tripId));
                 if (mounted) {
                   setState(() {
@@ -198,8 +223,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             ),
           )
         else ...[
-          if (_directionsResult != null &&
-              _directionsResult!.hasRoutes)
+          if (_directionsResult != null && _directionsResult!.hasRoutes)
             Positioned(
               bottom: _showNearbySheet ? 340 : 20,
               left: 0,
@@ -221,26 +245,38 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (!_showNearbySheet)
-                      FilledButton.tonal(
-                        onPressed: () =>
-                            setState(() => _showNearbySheet = true),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.explore, size: 18),
-                            SizedBox(width: 8),
-                            Text('Discover Nearby'),
-                          ],
+                      Expanded(
+                        child: FilledButton.tonal(
+                          onPressed: () =>
+                              setState(() => _showNearbySheet = true),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.explore, size: 18),
+                              SizedBox(width: 8),
+                              Flexible(child: Text('Discover Nearby', overflow: TextOverflow.ellipsis)),
+                            ],
+                          ),
                         ),
                       ),
                     if (selectedStops.length >= 2 && !_loadingDirections) ...[
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        onPressed: () =>
-                            _fetchDirections(selectedStops),
-                        icon: const Icon(Icons.directions),
-                        label: const Text('Get Route'),
-                      ),
+                      if (!_showNearbySheet) const SizedBox(width: 8),
+                      if (_directionsResult == null)
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () => _fetchDirections(selectedStops),
+                            icon: const Icon(Icons.directions),
+                            label: const Text('Get Route', overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _startNavigation,
+                            icon: const Icon(Icons.navigation_rounded),
+                            label: const Text('Start Navigation', overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
                     ],
                     if (_loadingDirections) ...[
                       const SizedBox(width: 8),
@@ -261,10 +297,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           Positioned.fill(
             top: MediaQuery.of(context).size.height * 0.45,
             child: NearbyPlacesSheet(
-              lat: _userLocation?.latitude ??
-                  (stops.isNotEmpty ? stops.first.lat : _defaultCenter.latitude),
-              lng: _userLocation?.longitude ??
-                  (stops.isNotEmpty ? stops.first.lng : _defaultCenter.longitude),
+              lat:
+                  _userLocation?.latitude ??
+                  (stops.isNotEmpty
+                      ? stops.first.lat
+                      : _defaultCenter.latitude),
+              lng:
+                  _userLocation?.longitude ??
+                  (stops.isNotEmpty
+                      ? stops.first.lng
+                      : _defaultCenter.longitude),
               userLat: _userLocation?.latitude ?? _defaultCenter.latitude,
               userLng: _userLocation?.longitude ?? _defaultCenter.longitude,
               onAddPlace: _addPlaceAsStop,
@@ -280,8 +322,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               if (_showNearbySheet)
                 _CircleButton(
                   icon: Icons.close,
-                  onPressed: () =>
-                      setState(() => _showNearbySheet = false),
+                  onPressed: () => setState(() => _showNearbySheet = false),
                 ),
               if (_showNearbySheet) const SizedBox(height: 8),
               FloatingActionButton.small(
@@ -298,7 +339,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     );
   }
 
-  Future<void> _buildCustomMarkers(List<Stop> stops, bool showPriceTags) async {
+  Future<void> _buildCustomMarkers(List<Stop> stops, bool showPriceTags, Map<String, DateTime> arrivalMap) async {
     if (_markersBuilding) return;
     _markersBuilding = true;
 
@@ -307,27 +348,21 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
     for (final stop in stops) {
       final isSelected = stop.id == _selectedStop?.id;
-      final key = '${stop.id}_${isSelected}_$showPriceTags';
+      final arrivalTime = arrivalMap[stop.id];
+      final key = _markerCacheKey(stop, isSelected, showPriceTags, arrivalTime);
 
       if (_customMarkerIcons.containsKey(key)) {
         newIcons[key] = _customMarkerIcons[key]!;
         continue;
       }
 
-      if (showPriceTags && stop.entryFee > 0) {
-        newIcons[key] = await CustomMarkerPainter.createPricePill(
-          price: '₹${_formatPrice(stop.entryFee)}',
-          isSelected: isSelected,
-          devicePixelRatio: dpr,
-        );
-      } else {
-        newIcons[key] = await CustomMarkerPainter.createCategoryPill(
-          name: stop.name,
-          category: stop.category,
-          isSelected: isSelected,
-          devicePixelRatio: dpr,
-        );
-      }
+      newIcons[key] = await CustomMarkerPainter.createCategoryPill(
+        name: stop.name,
+        category: stop.category,
+        subtitle: _buildMarkerSubtitle(stop, showPriceTags, arrivalTime),
+        isSelected: isSelected,
+        devicePixelRatio: dpr,
+      );
     }
 
     _customMarkerIcons = newIcons;
@@ -337,16 +372,56 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   String _formatPrice(double price) {
     if (price >= 100000) return '${(price / 100000).toStringAsFixed(1)}L';
-    if (price >= 1000) return '${(price / 1000).toStringAsFixed(price >= 10000 ? 0 : 1)}K';
+    if (price >= 1000) {
+      return '${(price / 1000).toStringAsFixed(price >= 10000 ? 0 : 1)}K';
+    }
     return price.toStringAsFixed(0);
   }
 
-  Set<Marker> _buildMarkers(List<Stop> stops, bool showPriceTags) {
-    _buildCustomMarkers(stops, showPriceTags);
+  String? _buildMarkerSubtitle(Stop stop, bool showPriceTags, DateTime? arrivalTime) {
+    final parts = <String>[];
+    if (arrivalTime != null) {
+      parts.add(DateFormat('h:mm a').format(arrivalTime));
+    }
+    if (showPriceTags && stop.entryFee > 0) {
+      parts.add('₹${_formatPrice(stop.entryFee)}');
+    }
+    final hours = _compactOpeningLabel(stop.openingHours);
+    if (hours != null && hours.isNotEmpty) {
+      parts.add(hours);
+    }
+    if (parts.isEmpty) return null;
+    return parts.join(' • ');
+  }
+
+  String? _compactOpeningLabel(Map<String, dynamic>? openingHours) {
+    if (openingHours == null) return null;
+
+    final openNow = openingHours['open_now'];
+    if (openNow is bool) {
+      return openNow ? 'Open now' : 'Closed';
+    }
+
+    final weekdayText = openingHours['weekday_text'];
+    if (weekdayText is List && weekdayText.isNotEmpty) {
+      final first = weekdayText.first.toString();
+      final idx = first.indexOf(':');
+      if (idx != -1 && idx < first.length - 1) {
+        return first.substring(idx + 1).trim();
+      }
+      return first;
+    }
+
+    return null;
+  }
+
+  Set<Marker> _buildMarkers(List<Stop> stops, bool showPriceTags, Map<String, DateTime> arrivalMap) {
+    _buildCustomMarkers(stops, showPriceTags, arrivalMap);
 
     return stops.map((stop) {
       final isSelected = stop.id == _selectedStop?.id;
-      final key = '${stop.id}_${isSelected}_$showPriceTags';
+      final arrivalTime = arrivalMap[stop.id];
+      final key = _markerCacheKey(stop, isSelected, showPriceTags, arrivalTime);
       final icon = _customMarkerIcons[key];
 
       return Marker(
@@ -358,6 +433,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         onTap: () => setState(() => _selectedStop = stop),
       );
     }).toSet();
+  }
+
+  String _markerCacheKey(Stop stop, bool isSelected, bool showPriceTags, DateTime? arrivalTime) {
+    final subtitle = _buildMarkerSubtitle(stop, showPriceTags, arrivalTime) ?? '';
+    return '${stop.id}_${isSelected}_${showPriceTags}_${subtitle.hashCode}_${stop.name.hashCode}';
   }
 
   Set<Polyline> _buildPolylines(int selectedRouteIndex) {
@@ -373,12 +453,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       return Polyline(
         polylineId: PolylineId('route_$index'),
         points: route.polylinePoints,
-        color: _routeColors[index % _routeColors.length]
-            .withValues(alpha: isSelected ? 1.0 : 0.35),
+        color: _routeColors[index % _routeColors.length].withValues(
+          alpha: isSelected ? 1.0 : 0.35,
+        ),
         width: isSelected ? 5 : 3,
-        patterns: isSelected
-            ? []
-            : [PatternItem.dash(20), PatternItem.gap(10)],
+        patterns: isSelected ? [] : [PatternItem.dash(20), PatternItem.gap(10)],
       );
     }).toSet();
   }
@@ -407,7 +486,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     if (stops.length == 1) {
       _mapController!.animateCamera(
         CameraUpdate.newLatLngZoom(
-            LatLng(stops.first.lat, stops.first.lng), 14),
+          LatLng(stops.first.lat, stops.first.lng),
+          14,
+        ),
       );
       return;
     }
@@ -429,9 +510,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       northeast: LatLng(north, east),
     );
 
-    _mapController!.animateCamera(
-      CameraUpdate.newLatLngBounds(bounds, 60),
-    );
+    _mapController!.animateCamera(CameraUpdate.newLatLngBounds(bounds, 40));
   }
 
   Future<void> _goToUserLocation() async {
@@ -492,9 +571,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     } catch (e) {
       setState(() => _loadingDirections = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to get directions: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to get directions: $e')));
       }
     }
   }
@@ -505,8 +584,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     if (location == null) return;
 
     final repo = ref.read(stopRepositoryProvider);
-    final stopsResult =
-        await ref.read(tripStopsProvider(widget.tripId).future);
+    final stopsResult = await ref.read(tripStopsProvider(widget.tripId).future);
     final nextIndex = stopsResult.length;
 
     final photos = place['photos'] as List?;
@@ -514,10 +592,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     if (photos != null) {
       final placesService = ref.read(placesServiceProvider);
       for (final photo in photos.take(3)) {
-        final photoRef = (photo as Map<String, dynamic>)['photo_reference'] as String?;
+        final photoRef =
+            (photo as Map<String, dynamic>)['photo_reference'] as String?;
         if (photoRef != null) {
           photoUrls.add(
-              placesService.getPlacePhotoUrl(photoReference: photoRef));
+            placesService.getPlacePhotoUrl(photoReference: photoRef),
+          );
         }
       }
     }
@@ -538,6 +618,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       orderIndex: nextIndex,
       reviewCount: (place['user_ratings_total'] as num?)?.toInt(),
       averageRating: (place['rating'] as num?)?.toDouble(),
+      openingHours: place['opening_hours'] as Map<String, dynamic>?,
       photoUrls: photoUrls,
       createdAt: now,
       updatedAt: now,
@@ -547,9 +628,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     ref.invalidate(tripStopsProvider(widget.tripId));
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${stop.name} added to route')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${stop.name} added to route')));
     }
   }
 
@@ -579,13 +660,17 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     }
     return 'other';
   }
+
+  void _startNavigation() {
+    ref
+        .read(tripPlanningProvider(widget.tripId).notifier)
+        .updateTripStatus('active');
+    context.push('/trip/${widget.tripId}/drive');
+  }
 }
 
 class _CircleButton extends StatelessWidget {
-  const _CircleButton({
-    required this.icon,
-    required this.onPressed,
-  });
+  const _CircleButton({required this.icon, required this.onPressed});
 
   final IconData icon;
   final VoidCallback onPressed;
@@ -610,10 +695,7 @@ class _CircleButton extends StatelessWidget {
 }
 
 class _PriceToggle extends StatelessWidget {
-  const _PriceToggle({
-    required this.isOn,
-    required this.onToggle,
-  });
+  const _PriceToggle({required this.isOn, required this.onToggle});
 
   final bool isOn;
   final VoidCallback onToggle;

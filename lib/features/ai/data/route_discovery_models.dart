@@ -13,6 +13,8 @@ class DiscoveredPlace {
     required this.onRouteIndices,
     required this.distanceFromRouteKm,
     this.isSelected = false,
+    this.openNow,
+    this.priceLevel,
   });
 
   final String placeId;
@@ -26,6 +28,8 @@ class DiscoveredPlace {
   final List<int> onRouteIndices;
   final double distanceFromRouteKm;
   bool isSelected;
+  final bool? openNow;
+  final int? priceLevel;
 
   bool get isMustVisit =>
       (rating != null && rating! >= 4.0) &&
@@ -64,6 +68,8 @@ class DiscoveredPlace {
     bool? isSelected,
     List<int>? onRouteIndices,
     double? distanceFromRouteKm,
+    bool? openNow,
+    int? priceLevel,
   }) {
     return DiscoveredPlace(
       placeId: placeId,
@@ -77,8 +83,44 @@ class DiscoveredPlace {
       onRouteIndices: onRouteIndices ?? this.onRouteIndices,
       distanceFromRouteKm: distanceFromRouteKm ?? this.distanceFromRouteKm,
       isSelected: isSelected ?? this.isSelected,
+      openNow: openNow ?? this.openNow,
+      priceLevel: priceLevel ?? this.priceLevel,
     );
   }
+
+  factory DiscoveredPlace.fromJson(Map<String, dynamic> json) {
+    return DiscoveredPlace(
+      placeId: (json['placeId'] ?? json['place_id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      lat: ((json['lat'] ?? 0.0) as num).toDouble(),
+      lng: ((json['lng'] ?? 0.0) as num).toDouble(),
+      category: json['category'] as String?,
+      rating: (json['rating'] as num?)?.toDouble(),
+      userRatingsTotal: (json['userRatingsTotal'] ?? json['review_count']) as int?,
+      photoReference: (json['photoReference'] ?? json['photo_reference']) as String?,
+      onRouteIndices: (json['onRouteIndices'] as List<dynamic>?)?.map((e) => e as int).toList() ?? [],
+      distanceFromRouteKm: (json['distanceFromRouteKm'] as num?)?.toDouble() ?? 0.0,
+      isSelected: json['isSelected'] as bool? ?? false,
+      openNow: json['openNow'] as bool?,
+      priceLevel: json['priceLevel'] as int?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'placeId': placeId,
+        'name': name,
+        'lat': lat,
+        'lng': lng,
+        'category': category,
+        'rating': rating,
+        'userRatingsTotal': userRatingsTotal,
+        'photoReference': photoReference,
+        'onRouteIndices': onRouteIndices,
+        'distanceFromRouteKm': distanceFromRouteKm,
+        'isSelected': isSelected,
+        'openNow': openNow,
+        'priceLevel': priceLevel,
+      };
 
   Map<String, dynamic> toPromptJson() => {
         'name': name,
@@ -109,6 +151,33 @@ class RouteOption {
   final double distanceKm;
   final int durationMinutes;
 
+  factory RouteOption.fromJson(Map<String, dynamic> json) {
+    return RouteOption(
+      index: (json['index'] ?? json['route_index'] ?? 0) as int,
+      polylinePoints: (json['polylinePoints'] as List<dynamic>?)
+              ?.map((e) => LatLng(
+                    ((e['lat'] ?? 0.0) as num).toDouble(),
+                    ((e['lng'] ?? 0.0) as num).toDouble(),
+                  ))
+              .toList() ??
+          [],
+      distance: (json['distance'] ?? '') as String,
+      duration: (json['duration'] ?? '') as String,
+      summary: (json['summary'] ?? '') as String,
+      distanceKm: (json['distanceKm'] ?? json['distance_km'] ?? 0.0) as double,
+      durationMinutes: (json['durationMinutes'] ?? json['duration_minutes'] ?? 0) as int,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'index': index,
+        'distance': distance,
+        'duration': duration,
+        'summary': summary,
+        'distanceKm': distanceKm,
+        'durationMinutes': durationMinutes,
+      };
+
   Map<String, dynamic> toPromptJson() => {
         'route_index': index,
         'summary': summary,
@@ -127,4 +196,22 @@ class RouteDiscoveryResult {
 
   final List<RouteOption> routes;
   final List<DiscoveredPlace> places;
+
+  factory RouteDiscoveryResult.fromJson(Map<String, dynamic> json) {
+    return RouteDiscoveryResult(
+      routes: (json['routes'] as List<dynamic>?)
+              ?.map((e) => RouteOption.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      places: (json['places'] as List<dynamic>?)
+              ?.map((e) => DiscoveredPlace.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'routes': routes.map((e) => e.toJson()).toList(),
+        'places': places.map((e) => e.toJson()).toList(),
+      };
 }

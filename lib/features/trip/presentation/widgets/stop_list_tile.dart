@@ -50,8 +50,11 @@ class StopListTile extends StatelessWidget {
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        color: Colors.red,
-        child: const Icon(Icons.delete_outline, color: Colors.white),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.error.withAlpha(220),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 22),
       ),
       confirmDismiss: (_) async {
         onDelete();
@@ -112,7 +115,18 @@ class StopListTile extends StatelessWidget {
           ),
           subtitle: Row(
             children: [
+              if (stop.category != null && stop.category!.isNotEmpty) ...[
+                Text(
+                  stop.category!.replaceAll('_', ' '),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: iconColor,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               if (stop.entryFee > 0) ...[
+
                 Text(
                   '₹${stop.entryFee.toStringAsFixed(0)}',
                   style: theme.textTheme.bodySmall?.copyWith(

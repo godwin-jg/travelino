@@ -47,6 +47,14 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
   bool _showOptional = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.endName != null && widget.endName!.isNotEmpty) {
+      _titleController.text = 'Trip to ${widget.endName}';
+    }
+  }
+
+  @override
   void dispose() {
     _titleController.dispose();
     _budgetController.dispose();
@@ -96,6 +104,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
       final created = await ref.read(tripRepositoryProvider).createTrip(trip);
       
+      final stopsToAdd = <Stop>[];
       // Save any waypoints as selected stops
       if (widget.waypoints != null && widget.waypoints!.isNotEmpty) {
         final stopRepo = ref.read(stopRepositoryProvider);
@@ -116,13 +125,19 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
             createdAt: now,
             updatedAt: now,
           );
+          stopsToAdd.add(stop);
           await stopRepo.addStop(stop);
         }
       }
 
       ref.invalidate(recentTripsProvider);
       if (mounted) {
-        context.push('/trip/${created.id}');
+        final vehicle = ref.read(vehiclesProvider).valueOrNull?.where((v) => v.id == _selectedVehicleId).firstOrNull;
+        context.push('/trip/${created.id}/discover', extra: {
+          'trip': created,
+          'stops': stopsToAdd,
+          'vehicle': vehicle,
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -143,7 +158,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('New Trip'),
+        title: const Text('Trip Details'),
       ),
       body: Column(
         children: [
@@ -206,20 +221,68 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
-                    children: [1, 2, 3, 5, 7].map((days) {
-                      final isSelected = _durationDays == days;
-                      return Padding(
+                    children: [
+                      ...[1, 2, 3, 5, 7].map((days) {
+                        final isSelected = _durationDays == days;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(
+                              '$days day${days > 1 ? 's' : ''}',
+                            ),
+                            selected: isSelected,
+                            onSelected: (_) =>
+                                setState(() => _durationDays = days),
+                          ),
+                        );
+                      }),
+                      Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
                           label: Text(
-                            '$days day${days > 1 ? 's' : ''}',
+                            ![1,2,3,5,7].contains(_durationDays)
+                                ? '$_durationDays days'
+                                : 'Custom',
                           ),
-                          selected: isSelected,
-                          onSelected: (_) =>
-                              setState(() => _durationDays = days),
+                          selected: ![1,2,3,5,7].contains(_durationDays),
+                          avatar: const Icon(Icons.edit_rounded, size: 14),
+                          onSelected: (_) async {
+                            final result = await showDialog<int>(
+                              context: context,
+                              builder: (ctx) {
+                                int val = _durationDays;
+                                return AlertDialog(
+                                  title: const Text('Custom Duration'),
+                                  content: StatefulBuilder(
+                                    builder: (ctx2, setstate) => Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        IconButton(
+                                          icon: const Icon(Icons.remove_rounded),
+                                          onPressed: val > 1 ? () => setstate(() => val--) : null,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text('$val', style: Theme.of(ctx2).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                        const SizedBox(width: 8),
+                                        IconButton(
+                                          icon: const Icon(Icons.add_rounded),
+                                          onPressed: () => setstate(() => val++),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                    FilledButton(onPressed: () => Navigator.pop(ctx, val), child: const Text('Set')),
+                                  ],
+                                );
+                              },
+                            );
+                            if (result != null) setState(() => _durationDays = result);
+                          },
                         ),
-                      );
-                    }).toList(),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -246,7 +309,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          'More options',
+                          'Budget & Vehicle',
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w600,
@@ -384,7 +447,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                         child: CircularProgressIndicator(
                             strokeWidth: 2.5, color: Colors.white),
                       )
-                    : const Text('Create Trip',
+                    : const Text('Start Planning',
                         style: TextStyle(fontSize: 16)),
               ),
             ),

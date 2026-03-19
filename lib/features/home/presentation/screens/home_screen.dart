@@ -9,6 +9,7 @@ import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/home/presentation/widgets/trip_card.dart';
+import 'package:travelino/shared/widgets/compass_loading_indicator.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -28,8 +29,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   double? _endLat;
   double? _endLng;
 
-  bool _pickingEnd = false;
-
   List<({String name, String? placeId, double? lat, double? lng})> _waypoints =
       [];
 
@@ -48,7 +47,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _startName = 'Current Location';
         _startLat = null;
         _startLng = null;
-        _pickingEnd = true;
       });
     }
     try {
@@ -66,7 +64,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           _startName = null;
           _startLat = null;
           _startLng = null;
-          _pickingEnd = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -79,7 +76,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   bool get _canPlanTrip =>
       _hasBothLocations &&
-      (_startName != 'Current Location' || (_startLat != null && _startLng != null));
+      (_startName != 'Current Location' ||
+          (_startLat != null && _startLng != null));
 
   void _resetLocations() {
     setState(() {
@@ -91,7 +89,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _endPlaceId = null;
       _endLat = null;
       _endLng = null;
-      _pickingEnd = false;
       _waypoints = [];
     });
   }
@@ -166,15 +163,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _hasBothLocations
-                        ? 'Ready to go!'
-                        : _pickingEnd
-                            ? 'And where to?'
-                            : 'Where to next?',
+                    'Plan your next trip',
                     style: theme.textTheme.headlineMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.5,
                       height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Pick your start and destination to begin.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -182,7 +182,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     startName: _startName,
                     endName: _endName,
                     waypoints: _waypoints,
-                    pickingEnd: _pickingEnd,
                     hasBothLocations: _hasBothLocations,
                     canPlanTrip: _canPlanTrip,
                     isStartResolvingLocation:
@@ -191,17 +190,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     placesService: placesService,
                     onUseMyLocation: _tryGetCurrentLocation,
                     onStartSelected: (name, placeId, lat, lng) {
-                      FocusScope.of(context).unfocus();
-                      Future.delayed(const Duration(milliseconds: 150), () {
-                        if (mounted) {
-                          setState(() {
-                            _startName = name;
-                            _startPlaceId = placeId;
-                            _startLat = lat;
-                            _startLng = lng;
-                            _pickingEnd = true;
-                          });
-                        }
+                      setState(() {
+                        _startName = name;
+                        _startPlaceId = placeId;
+                        _startLat = lat;
+                        _startLng = lng;
                       });
                     },
                     onEndSelected: (name, placeId, lat, lng) {
@@ -219,19 +212,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _endPlaceId = null;
                         _endLat = null;
                         _endLng = null;
-                        _pickingEnd = true;
+                        _waypoints = [];
                       });
                     },
                     onAddWaypoint: (name, placeId, lat, lng) {
                       setState(() {
                         _waypoints = [
                           ..._waypoints,
-                          (
-                            name: name,
-                            placeId: placeId,
-                            lat: lat,
-                            lng: lng,
-                          ),
+                          (name: name, placeId: placeId, lat: lat, lng: lng),
                         ];
                       });
                     },
@@ -256,12 +244,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           'endLat': _endLat,
                           'endLng': _endLng,
                           'waypoints': _waypoints
-                              .map((w) => {
-                                    'name': w.name,
-                                    'placeId': w.placeId,
-                                    'lat': w.lat,
-                                    'lng': w.lng,
-                                  })
+                              .map(
+                                (w) => {
+                                  'name': w.name,
+                                  'placeId': w.placeId,
+                                  'lat': w.lat,
+                                  'lng': w.lng,
+                                },
+                              )
                               .toList(),
                         },
                       );
@@ -275,17 +265,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
           // Places slideshow
           SliverToBoxAdapter(
-            child: ref.watch(allTripPhotosProvider).when(
-              data: (photos) {
-                if (photos.length < 2) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  child: _PlacesSlideshow(photos: photos),
-                );
-              },
-              loading: () => const SizedBox.shrink(),
-              error: (_, __) => const SizedBox.shrink(),
-            ),
+            child: ref
+                .watch(allTripPhotosProvider)
+                .when(
+                  data: (photos) {
+                    if (photos.length < 2) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      child: _PlacesSlideshow(photos: photos),
+                    );
+                  },
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, __) => const SizedBox.shrink(),
+                ),
           ),
 
           // Section Header
@@ -341,14 +333,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           const SizedBox(height: 20),
                           Text(
-                            'No trips yet',
+                            'No adventures yet',
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Search above to start\nplanning your adventure',
+                            'Enter a route above to\ndiscover stops and build your plan',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: colorScheme.onSurfaceVariant,
@@ -361,71 +353,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 );
               }
 
-              final displayTrips = trips.take(3).toList();
               return SliverPadding(
                 padding: const EdgeInsets.only(bottom: 100),
                 sliver: SliverList.builder(
-                  itemCount: displayTrips.length + (trips.length > 3 ? 1 : 0),
+                  itemCount: trips.length,
                   itemBuilder: (context, index) {
-                    if (index < displayTrips.length) {
-                      final trip = displayTrips[index];
-                      return TripCard(
+                    final trip = trips[index];
+                    return TweenAnimationBuilder<double>(
+                      key: ValueKey(trip.id),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: Duration(milliseconds: 400 + (index.clamp(0, 6) * 80)),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, child) {
+                        return Opacity(
+                          opacity: value,
+                          child: Transform.translate(
+                            offset: Offset(0, 24 * (1 - value)),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: TripCard(
                         trip: trip,
                         onTap: () => context.push('/trip/${trip.id}'),
-                      );
-                    }
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      child: OutlinedButton(
-                        onPressed: () {
-                          // Show all trips inline by rebuilding with full list
-                          // For now, this is handled by navigating or showing a dialog
-                          showModalBottomSheet(
-                            context: context,
-                            isScrollControlled: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (_) => DraggableScrollableSheet(
-                              initialChildSize: 0.7,
-                              minChildSize: 0.4,
-                              maxChildSize: 0.9,
-                              builder: (ctx, sc) => Container(
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.surface,
-                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 10, bottom: 8),
-                                      child: Container(width: 40, height: 4, decoration: BoxDecoration(color: colorScheme.outlineVariant, borderRadius: BorderRadius.circular(2))),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                                      child: Text('All Trips', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                                    ),
-                                    Expanded(
-                                      child: ListView.builder(
-                                        controller: sc,
-                                        itemCount: trips.length,
-                                        itemBuilder: (ctx2, i) {
-                                          final trip = trips[i];
-                                          return TripCard(
-                                            trip: trip,
-                                            onTap: () {
-                                              Navigator.of(ctx).pop();
-                                              context.push('/trip/${trip.id}');
-                                            },
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                        child: Text('View all ${trips.length} trips'),
                       ),
                     );
                   },
@@ -434,7 +384,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
             loading: () => const SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: CompassLoadingIndicator()),
             ),
             error: (err, _) => SliverFillRemaining(
               hasScrollBody: false,
@@ -442,11 +392,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.cloud_off_rounded,
-                        size: 48, color: colorScheme.onSurfaceVariant),
+                    Icon(
+                      Icons.cloud_off_rounded,
+                      size: 48,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                     const SizedBox(height: 12),
-                    Text('Couldn\'t load trips',
-                        style: theme.textTheme.bodyLarge),
+                    Text(
+                      'Couldn\'t load trips',
+                      style: theme.textTheme.bodyLarge,
+                    ),
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: () => ref.invalidate(recentTripsProvider),
@@ -468,7 +423,6 @@ class _SearchCard extends StatefulWidget {
     required this.startName,
     required this.endName,
     required this.waypoints,
-    required this.pickingEnd,
     required this.hasBothLocations,
     required this.canPlanTrip,
     this.isStartResolvingLocation = false,
@@ -486,8 +440,7 @@ class _SearchCard extends StatefulWidget {
   final String? startName;
   final String? endName;
   final List<({String name, String? placeId, double? lat, double? lng})>
-      waypoints;
-  final bool pickingEnd;
+  waypoints;
   final bool hasBothLocations;
   final bool canPlanTrip;
   final bool isStartResolvingLocation;
@@ -509,50 +462,55 @@ class _SearchCardState extends State<_SearchCard> {
   bool _addingWaypoint = false;
 
   @override
+  void didUpdateWidget(covariant _SearchCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final canKeepAdding = widget.hasBothLocations;
+    if (!canKeepAdding && _addingWaypoint) {
+      setState(() => _addingWaypoint = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final hasStart = widget.startName != null;
+    final hasEnd = widget.endName != null;
+    final canAddWaypoint = widget.hasBothLocations;
 
     return Container(
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: colorScheme.outlineVariant),
         boxShadow: [
           BoxShadow(
-            color: colorScheme.shadow.withAlpha(8),
-            blurRadius: 20,
-            offset: const Offset(0, 4),
+            color: colorScheme.shadow.withAlpha(10),
+            blurRadius: 14,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOutCubic,
-        alignment: Alignment.topCenter,
-        child: Column(
-          children: [
-          // From field
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 12),
+          const _FieldLabel(icon: Icons.trip_origin_rounded, text: 'From'),
+          const SizedBox(height: 6),
           AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            layoutBuilder: (currentChild, previousChildren) => Stack(
-              alignment: Alignment.topCenter,
-              children: <Widget>[
-                ...previousChildren,
-                if (currentChild != null) currentChild,
-              ],
-            ),
-            child: widget.startName != null
-                ? _LocationRow(
-                    key: const ValueKey('start_row'),
-                    icon: Icons.circle_outlined,
+            duration: const Duration(milliseconds: 220),
+            child: hasStart
+                ? _SelectedLocationTile(
+                    key: const ValueKey('start_selected'),
+                    icon: Icons.trip_origin_rounded,
                     iconColor: colorScheme.secondary,
                     label: widget.startName!,
                     onClear: widget.onClearStart,
                     trailing: widget.isStartResolvingLocation
                         ? SizedBox(
-                            width: 20,
-                            height: 20,
+                            width: 18,
+                            height: 18,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: colorScheme.primary,
@@ -560,173 +518,132 @@ class _SearchCardState extends State<_SearchCard> {
                           )
                         : null,
                   )
-                : (!widget.pickingEnd
-                    ? Padding(
-                        key: const ValueKey('start_search_padding'),
-                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                        child: PlaceSearchBar(
-                          key: const ValueKey('start_search'),
-                          placesService: widget.placesService,
-                          hintText: 'From where?',
-                          showLocationButton: true,
-                          onUseMyLocation: widget.onUseMyLocation,
-                          onPlaceSelected: widget.onStartSelected,
-                          flat: true,
-                        ),
-                      )
-                    : const SizedBox.shrink()),
+                : PlaceSearchBar(
+                    key: const ValueKey('start_search'),
+                    placesService: widget.placesService,
+                    hintText: 'Search start location',
+                    showLocationButton: true,
+                    onUseMyLocation: widget.onUseMyLocation,
+                    onPlaceSelected: widget.onStartSelected,
+                    flat: true,
+                  ),
           ),
-
-          AnimatedSize(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOutCubic,
-            child: widget.startName != null
-                ? Column(
-                    children: [
-                      // Waypoints
-                      for (int i = 0; i < widget.waypoints.length; i++) ...[
-                        const _DotConnector(),
-                        _LocationRow(
-                          key: ValueKey('waypoint_$i'),
-                          icon: Icons.circle,
-                          iconSize: 6,
-                          iconColor: colorScheme.primary.withAlpha(150),
-                          label: widget.waypoints[i].name,
-                          onClear: () => widget.onRemoveWaypoint(i),
-                        ),
-                      ],
-
-                      // "+ Add stop" button or inline search
-                      if (widget.hasBothLocations && widget.waypoints.length < 5) ...[
-                        const _DotConnector(),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          child: _addingWaypoint
-                              ? Padding(
-                                  key: const ValueKey('add_waypoint_search'),
-                                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
-                                  child: PlaceSearchBar(
-                                    key: const ValueKey('waypoint_search'),
-                                    placesService: widget.placesService,
-                                    hintText: 'Add a stop',
-                                    flat: true,
-                                    onPlaceSelected: (name, placeId, lat, lng) {
-                                      widget.onAddWaypoint(name, placeId, lat, lng);
-                                      setState(() => _addingWaypoint = false);
-                                    },
-                                  ),
-                                )
-                              : Padding(
-                                  key: const ValueKey('add_waypoint_btn'),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: TextButton.icon(
-                                      onPressed: () =>
-                                          setState(() => _addingWaypoint = true),
-                                      icon: const Icon(Icons.add_rounded, size: 18),
-                                      label: const Text('Add stop'),
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12, vertical: 4),
-                                        textStyle: theme.textTheme.bodyMedium,
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ],
-
-                      const _DotConnector(),
-
-                      // To field
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        layoutBuilder: (currentChild, previousChildren) => Stack(
-                          alignment: Alignment.topCenter,
-                          children: <Widget>[
-                            ...previousChildren,
-                            if (currentChild != null) currentChild,
-                          ],
-                        ),
-                        child: widget.endName != null
-                            ? _LocationRow(
-                                key: const ValueKey('end_row'),
-                                icon: Icons.location_on_rounded,
-                                iconColor: colorScheme.tertiary,
-                                label: widget.endName!,
-                                onClear: widget.onClearEnd,
-                              )
-                            : Padding(
-                                key: const ValueKey('end_search_padding'),
-                                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
-                                child: PlaceSearchBar(
-                                  key: const ValueKey('end_search'),
-                                  placesService: widget.placesService,
-                                  hintText: 'Where to?',
-                                  onPlaceSelected: widget.onEndSelected,
-                                  flat: true,
-                                ),
-                              ),
+          const SizedBox(height: 12),
+          const _FieldLabel(icon: Icons.flag_rounded, text: 'To'),
+          const SizedBox(height: 6),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: !hasStart
+                ? Container(
+                    key: const ValueKey('end_disabled'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest.withAlpha(70),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: colorScheme.outlineVariant.withAlpha(170),
                       ),
-                    ],
-                  )
-                : const SizedBox.shrink(),
-          ),
-
-          // Plan Trip button
-          AnimatedSize(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOutCubic,
-            child: widget.hasBothLocations
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton.icon(
-                        onPressed: widget.canPlanTrip ? widget.onPlanTrip : null,
-                        icon: const Icon(Icons.route_rounded, size: 20),
-                        label: const Text('Plan This Trip'),
+                    ),
+                    child: Text(
+                      'Select your start location first',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
                       ),
                     ),
                   )
-                : const SizedBox.shrink(),
-          ),
-        ],
-      ),
-    ),
-    );
-  }
-}
-
-class _DotConnector extends StatelessWidget {
-  const _DotConnector();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 24,
-            child: Column(
-              children: List.generate(
-                3,
-                (_) => Container(
-                  width: 2,
-                  height: 4,
-                  margin: const EdgeInsets.symmetric(vertical: 1),
-                  decoration: BoxDecoration(
-                    color: colorScheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(1),
+                : hasEnd
+                ? _SelectedLocationTile(
+                    key: const ValueKey('end_selected'),
+                    icon: Icons.flag_rounded,
+                    iconColor: colorScheme.tertiary,
+                    label: widget.endName!,
+                    onClear: widget.onClearEnd,
+                  )
+                : PlaceSearchBar(
+                    key: const ValueKey('end_search'),
+                    placesService: widget.placesService,
+                    hintText: 'Search destination',
+                    onPlaceSelected: widget.onEndSelected,
+                    flat: true,
                   ),
-                ),
-              ),
+          ),
+          if (widget.waypoints.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const _FieldLabel(icon: Icons.alt_route_rounded, text: 'Stops'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (int i = 0; i < widget.waypoints.length; i++)
+                  InputChip(
+                    label: Text(
+                      widget.waypoints[i].name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onDeleted: () => widget.onRemoveWaypoint(i),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                  ),
+              ],
+            ),
+          ],
+          if (canAddWaypoint) ...[
+            const SizedBox(height: 12),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: _addingWaypoint
+                  ? Column(
+                      key: const ValueKey('waypoint_search'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const _FieldLabel(
+                          icon: Icons.add_road_rounded,
+                          text: 'Add stop',
+                        ),
+                        const SizedBox(height: 6),
+                        PlaceSearchBar(
+                          placesService: widget.placesService,
+                          hintText: 'Search a stop on your route',
+                          onPlaceSelected: (name, placeId, lat, lng) {
+                            widget.onAddWaypoint(name, placeId, lat, lng);
+                            setState(() => _addingWaypoint = false);
+                          },
+                          flat: true,
+                        ),
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () =>
+                                setState(() => _addingWaypoint = false),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Align(
+                      key: const ValueKey('waypoint_btn'),
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => _addingWaypoint = true),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Add stop'),
+                      ),
+                    ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: FilledButton.icon(
+              onPressed: widget.canPlanTrip ? widget.onPlanTrip : null,
+              icon: const Icon(Icons.travel_explore_rounded, size: 20),
+              label: const Text('Find Places on Route'),
             ),
           ),
         ],
@@ -735,14 +652,38 @@ class _DotConnector extends StatelessWidget {
   }
 }
 
-class _LocationRow extends StatelessWidget {
-  const _LocationRow({
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: colorScheme.onSurfaceVariant),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SelectedLocationTile extends StatelessWidget {
+  const _SelectedLocationTile({
     super.key,
     required this.icon,
     required this.iconColor,
     required this.label,
     required this.onClear,
-    this.iconSize = 20,
     this.trailing,
   });
 
@@ -750,7 +691,6 @@ class _LocationRow extends StatelessWidget {
   final Color iconColor;
   final String label;
   final VoidCallback onClear;
-  final double iconSize;
   final Widget? trailing;
 
   @override
@@ -758,44 +698,35 @@ class _LocationRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withAlpha(80),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(180)),
+      ),
       child: Row(
         children: [
-          SizedBox(
-            width: 20,
-            child: Center(child: Icon(icon, size: iconSize, color: iconColor)),
-          ),
-          const SizedBox(width: 12),
+          Icon(icon, size: 20, color: iconColor),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyLarge?.copyWith(
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          if (trailing != null) ...[
-            trailing!,
-            const SizedBox(width: 8),
-          ],
-          GestureDetector(
-            onTap: onClear,
-            child: Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.close_rounded,
-                size: 16,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
+          if (trailing != null) ...[trailing!, const SizedBox(width: 8)],
+          IconButton(
+            onPressed: onClear,
+            icon: const Icon(Icons.close_rounded, size: 18),
+            visualDensity: VisualDensity.compact,
+            splashRadius: 18,
+            color: colorScheme.onSurfaceVariant,
           ),
         ],
       ),
@@ -857,7 +788,11 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Row(
             children: [
-              Icon(Icons.photo_library_rounded, size: 16, color: colorScheme.primary),
+              Icon(
+                Icons.photo_library_rounded,
+                size: 16,
+                color: colorScheme.primary,
+              ),
               const SizedBox(width: 6),
               Text(
                 'Places You\'ve Discovered',
@@ -891,25 +826,23 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
         Center(
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: List.generate(
-              widget.photos.length.clamp(0, 8),
-              (i) {
-                final isActive = i == _currentPage % widget.photos.length.clamp(1, 8);
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeOutCubic,
-                  width: isActive ? 18 : 6,
-                  height: 6,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant.withAlpha(50),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                );
-              },
-            ),
+            children: List.generate(widget.photos.length.clamp(0, 8), (i) {
+              final isActive =
+                  i == _currentPage % widget.photos.length.clamp(1, 8);
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+                width: isActive ? 18 : 6,
+                height: 6,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant.withAlpha(50),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              );
+            }),
           ),
         ),
       ],
@@ -944,10 +877,7 @@ class AnimatedBuilder extends StatelessWidget {
       tween: Tween(begin: scale, end: scale),
       duration: const Duration(milliseconds: 200),
       builder: (context, value, child) {
-        return Transform.scale(
-          scale: value,
-          child: child,
-        );
+        return Transform.scale(scale: value, child: child);
       },
       child: GestureDetector(
         onTap: () => context.push('/trip/${photo.tripId}'),
@@ -986,8 +916,11 @@ class AnimatedBuilder extends StatelessWidget {
                   ),
                   errorWidget: (_, __, ___) => Container(
                     color: colorScheme.surfaceContainerHighest,
-                    child: Icon(Icons.image_not_supported_rounded,
-                        size: 32, color: colorScheme.onSurfaceVariant),
+                    child: Icon(
+                      Icons.image_not_supported_rounded,
+                      size: 32,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 // Bottom gradient with place name

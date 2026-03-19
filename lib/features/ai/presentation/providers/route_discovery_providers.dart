@@ -32,10 +32,13 @@ class RouteDiscoveryNotifier
   }
 }
 
-final routeDiscoveryProvider = StateNotifierProvider<RouteDiscoveryNotifier,
-    AsyncValue<RouteDiscoveryResult?>>((ref) {
-  return RouteDiscoveryNotifier(ref.watch(routeDiscoveryServiceProvider));
-});
+final routeDiscoveryProvider =
+    StateNotifierProvider<
+      RouteDiscoveryNotifier,
+      AsyncValue<RouteDiscoveryResult?>
+    >((ref) {
+      return RouteDiscoveryNotifier(ref.watch(routeDiscoveryServiceProvider));
+    });
 
 final selectedRouteIndexProvider = StateProvider<int>((ref) => 0);
 
@@ -49,10 +52,7 @@ class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
   void togglePlace(String placeId) {
     state = [
       for (final p in state)
-        if (p.placeId == placeId)
-          p.copyWith(isSelected: !p.isSelected)
-        else
-          p,
+        if (p.placeId == placeId) p.copyWith(isSelected: !p.isSelected) else p,
     ];
   }
 
@@ -64,11 +64,21 @@ class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
     state = [for (final p in state) p.copyWith(isSelected: false)];
   }
 
+  void setSelectionWhere(
+    bool Function(DiscoveredPlace place) predicate,
+    bool isSelected,
+  ) {
+    state = [
+      for (final p in state)
+        if (predicate(p)) p.copyWith(isSelected: isSelected) else p,
+    ];
+  }
+
   List<DiscoveredPlace> get selectedPlaces =>
       state.where((p) => p.isSelected).toList();
 }
 
 final selectedPlacesProvider =
     StateNotifierProvider<SelectedPlacesNotifier, List<DiscoveredPlace>>((ref) {
-  return SelectedPlacesNotifier();
-});
+      return SelectedPlacesNotifier();
+    });

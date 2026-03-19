@@ -147,7 +147,7 @@ class _VibeMatchScreenState extends ConsumerState<VibeMatchScreen>
                       textInputAction: TextInputAction.search,
                       style: theme.textTheme.bodyLarge,
                       decoration: InputDecoration(
-                        hintText: 'e.g. "Peaceful temple near mountains"',
+                        hintText: 'e.g. peaceful, scenic, offbeat village...',
                         prefixIcon: Icon(
                           Icons.auto_awesome_rounded,
                           color: colorScheme.primary.withAlpha(180),

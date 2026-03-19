@@ -11,7 +11,6 @@ import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
-import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -38,7 +37,8 @@ class PlanGeneratorScreen extends ConsumerStatefulWidget {
   final List<String> vibeTags;
 
   @override
-  ConsumerState<PlanGeneratorScreen> createState() => _PlanGeneratorScreenState();
+  ConsumerState<PlanGeneratorScreen> createState() =>
+      _PlanGeneratorScreenState();
 }
 
 class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
@@ -48,9 +48,20 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   DateTime? _generateStartTime;
   int _estimatedSeconds = 25;
 
+  late final Set<String> _vibeSelections;
+  String _selectedPace = 'Moderate';
+
+  static const _vibeOptions = [
+    'Adventure', 'Spiritual', 'Scenic',
+    'Foodie', 'Budget', 'Offbeat',
+  ];
+
+  static const _paceOptions = ['Relaxed', 'Moderate', 'Packed'];
+
   @override
   void initState() {
     super.initState();
+    _vibeSelections = widget.vibeTags.toSet();
     _shimmerController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
@@ -69,7 +80,10 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   RouteOption _getSelectedRoute() {
     final discovery = widget.discoveryResult;
     if (discovery != null && discovery.routes.isNotEmpty) {
-      final idx = (widget.selectedRouteIndex ?? 0).clamp(0, discovery.routes.length - 1);
+      final idx = (widget.selectedRouteIndex ?? 0).clamp(
+        0,
+        discovery.routes.length - 1,
+      );
       return discovery.routes[idx];
     }
     return const RouteOption(
@@ -98,20 +112,34 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   Future<void> _generate() async {
     final route = _getSelectedRoute();
     final places = widget.selectedPlaces ?? [];
+    final estimated = _computeEstimate(route, places);
+    final stopwatch = Stopwatch()..start();
+    debugPrint(
+      '[Perf][PlanGenerate] start trip=${widget.trip.id} places=${places.length} routeKm=${route.distanceKm.toStringAsFixed(1)} estSec=$estimated',
+    );
 
     setState(() {
       _generateStartTime = DateTime.now();
-      _estimatedSeconds = _computeEstimate(route, places);
+      _estimatedSeconds = estimated;
     });
 
-    await ref.read(planGeneratorProvider.notifier).generatePlan(
+    await ref
+        .read(planGeneratorProvider.notifier)
+        .generatePlan(
           trip: widget.trip,
           stops: widget.stops,
           vehicle: widget.vehicle,
           route: route,
           selectedPlaces: places,
-          vibeTags: widget.vibeTags,
+          vibeTags: [..._vibeSelections, 'Pace: $_selectedPace'],
         );
+
+    stopwatch.stop();
+    final plan = ref.read(planGeneratorProvider).valueOrNull;
+    final timelineLen = (plan?['timeline'] as List?)?.length ?? 0;
+    debugPrint(
+      '[Perf][PlanGenerate] done trip=${widget.trip.id} elapsedMs=${stopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
+    );
 
     if (mounted) {
       setState(() {});
@@ -121,23 +149,31 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   Future<void> _applyToTrip(Map<String, dynamic> plan) async {
     if (_isApplying) return;
     setState(() => _isApplying = true);
+    final totalStopwatch = Stopwatch()..start();
 
     try {
-      final tripRepo = ref.read(tripDetailRepositoryProvider);
       final stopRepo = ref.read(stopRepositoryProvider);
 
       final updated = widget.trip.copyWith(aiItinerary: plan);
-      await tripRepo.updateTrip(updated);
-      ref.invalidate(recentTripsProvider);
 
       final timeline = plan['timeline'] as List<dynamic>? ?? [];
-      const stoppableTypes = {'attraction', 'viewpoint', 'hidden_gem', 'photo_op', 'hotel'};
+      const stoppableTypes = {
+        'attraction',
+        'viewpoint',
+        'hidden_gem',
+        'photo_op',
+        'hotel',
+      };
       final stoppableEvents = timeline
           .cast<Map<String, dynamic>>()
           .where((e) => stoppableTypes.contains(e['type']))
           .toList();
+      debugPrint(
+        '[Perf][PlanApply] start trip=${widget.trip.id} timelineEvents=${timeline.length} stoppableEvents=${stoppableEvents.length}',
+      );
 
       // Build a lookup from place name → photoReference from selected places
+      final buildStopwatch = Stopwatch()..start();
       final placesService = ref.read(placesServiceProvider);
       final photoLookup = <String, String>{};
       final placeIdLookup = <String, String>{};
@@ -147,7 +183,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
         placeIdLookup[key] = dp.placeId;
       }
 
-      var added = 0;
+      final stopsToAdd = <Stop>[];
       for (var i = 0; i < stoppableEvents.length; i++) {
         final event = stoppableEvents[i];
         final lat = (event['lat'] as num?)?.toDouble() ?? 0;
@@ -159,10 +195,12 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
         final photoRef = photoLookup[nameKey];
         final photoUrls = <String>[];
         if (photoRef != null) {
-          photoUrls.add(placesService.getPlacePhotoUrl(
-            photoReference: photoRef,
-            maxWidth: 800,
-          ));
+          photoUrls.add(
+            placesService.getPlacePhotoUrl(
+              photoReference: photoRef,
+              maxWidth: 800,
+            ),
+          );
         }
 
         final stop = Stop(
@@ -174,41 +212,120 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
           lng: lng,
           category: AppConstants.mapCategoryForDb(event['type'] as String?),
           entryFee: (event['cost_estimate'] as num?)?.toDouble() ?? 0,
-          estimatedDurationMinutes: (event['duration_minutes'] as num?)?.toInt(),
+          estimatedDurationMinutes: (event['duration_minutes'] as num?)
+              ?.toInt(),
           vibeTags: const [],
           isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
           isSelected: true,
-          orderIndex: widget.stops.length + added,
+          orderIndex: widget.stops.length + stopsToAdd.length,
           photoUrls: photoUrls,
           createdAt: DateTime.now(),
           updatedAt: DateTime.now(),
         );
-        await stopRepo.addStop(stop);
-        added++;
+        stopsToAdd.add(stop);
       }
+      buildStopwatch.stop();
+      debugPrint(
+        '[Perf][PlanApply] buildStops trip=${widget.trip.id} count=${stopsToAdd.length} elapsedMs=${buildStopwatch.elapsedMilliseconds}',
+      );
+
+      final insertStopwatch = Stopwatch()..start();
+      await stopRepo.addStops(stopsToAdd);
+      insertStopwatch.stop();
+      final added = stopsToAdd.length;
+      ref.invalidate(recentTripsProvider);
+      debugPrint(
+        '[Perf][PlanApply] insertStops trip=${widget.trip.id} added=$added elapsedMs=${insertStopwatch.elapsedMilliseconds}',
+      );
 
       if (mounted) {
         ref.invalidate(tripStopsProvider(widget.trip.id));
         ref.invalidate(tripPlanningProvider(widget.trip.id));
 
-        context.push(
-          '/trip/${widget.trip.id}/confirm',
-          extra: {
-            'trip': updated,
-            'plan': plan,
-            'stopsAdded': added,
-          },
-        );
+        context.go('/trip/${widget.trip.id}/map');
       }
+      totalStopwatch.stop();
+      debugPrint(
+        '[Perf][PlanApply] done trip=${widget.trip.id} elapsedMs=${totalStopwatch.elapsedMilliseconds}',
+      );
     } catch (e) {
+      totalStopwatch.stop();
+      debugPrint(
+        '[Perf][PlanApply] failed trip=${widget.trip.id} elapsedMs=${totalStopwatch.elapsedMilliseconds} error=$e',
+      );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to apply: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to apply: $e')));
       }
     } finally {
       if (mounted) setState(() => _isApplying = false);
     }
+  }
+
+  Widget _buildCurateOptions(ThemeData theme, ColorScheme colorScheme) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withAlpha(80),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 18, color: colorScheme.primary),
+              const SizedBox(width: 8),
+              Text('Curate Your Plan', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text('Trip Pace', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 8),
+          SegmentedButton<String>(
+            segments: _paceOptions.map((p) => ButtonSegment(value: p, label: Text(p))).toList(),
+            selected: {_selectedPace},
+            onSelectionChanged: (set) => setState(() => _selectedPace = set.first),
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              textStyle: theme.textTheme.labelSmall,
+            ),
+            showSelectedIcon: false,
+          ),
+          const SizedBox(height: 20),
+          Text('Vibes (optional)', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _vibeOptions.map((vibe) {
+              final isVSelected = _vibeSelections.contains(vibe);
+              return FilterChip(
+                label: Text(
+                  vibe,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: isVSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                    fontWeight: isVSelected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                selected: isVSelected,
+                onSelected: (v) {
+                  setState(() {
+                    if (v) _vibeSelections.add(vibe);
+                    else _vibeSelections.remove(vibe);
+                  });
+                },
+                showCheckmark: false,
+                side: BorderSide.none,
+                backgroundColor: colorScheme.surface,
+                selectedColor: colorScheme.primary.withAlpha(30),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -221,11 +338,14 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
       body: CustomScrollView(
         slivers: [
           SliverAppBar.large(
-            title: const Text('AI Plan Generator'),
+            title: const Text('Building Your Plan'),
             actions: [
               Container(
                 margin: const EdgeInsets.only(right: 12),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: colorScheme.primaryContainer.withAlpha(120),
                   borderRadius: BorderRadius.circular(20),
@@ -233,7 +353,11 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.auto_awesome_rounded, size: 14, color: colorScheme.primary),
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 14,
+                      color: colorScheme.primary,
+                    ),
                     const SizedBox(width: 4),
                     Text(
                       'Powered by AI',
@@ -255,16 +379,37 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                 children: [
                   _TripSummaryCard(
                     trip: widget.trip,
-                    stopsCount: (widget.selectedPlaces?.length ?? widget.stops.length),
+                    stopsCount:
+                        (widget.selectedPlaces?.length ?? widget.stops.length),
                     vehicle: widget.vehicle,
                   ),
                   const SizedBox(height: 24),
                   planState.when(
                     data: (plan) {
                       if (plan == null) {
-                        return _GenerateButton(
-                          shimmerController: _shimmerController,
-                          onGenerate: _generate,
+                        return TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: const Duration(milliseconds: 500),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, value, child) {
+                            return Opacity(
+                              opacity: value,
+                              child: Transform.translate(
+                                offset: Offset(0, 30 * (1 - value)),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: Column(
+                            children: [
+                              _buildCurateOptions(theme, colorScheme),
+                              const SizedBox(height: 16),
+                              _GenerateButton(
+                                shimmerController: _shimmerController,
+                                onGenerate: _generate,
+                              ),
+                            ],
+                          ),
                         );
                       }
 
@@ -277,7 +422,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                             hasVehicle: widget.vehicle != null,
                             isApplying: _isApplying,
                             onRegenerate: isStreaming ? null : _generate,
-                            onApply: isStreaming ? null : () => _applyToTrip(plan),
+                            onApply: isStreaming
+                                ? null
+                                : () => _applyToTrip(plan),
                           ),
                           if (isStreaming) ...[
                             const SizedBox(height: 16),
@@ -285,7 +432,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                               estimatedSeconds: _estimatedSeconds,
                               startTime: _generateStartTime,
                               onCancel: () {
-                                ref.read(planGeneratorProvider.notifier).clearPlan();
+                                ref
+                                    .read(planGeneratorProvider.notifier)
+                                    .clearPlan();
                                 setState(() {});
                               },
                             ),
@@ -305,7 +454,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                                 estimatedSeconds: _estimatedSeconds,
                                 tripContext: TripContext(
                                   routeDistance: route.distance,
-                                  placeCount: widget.selectedPlaces?.length ?? 0,
+                                  placeCount:
+                                      widget.selectedPlaces?.length ?? 0,
                                   vibeTags: widget.vibeTags,
                                   vehicleName: widget.vehicle?.name,
                                 ),
@@ -320,14 +470,20 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                               const SizedBox(height: 20),
                               TextButton(
                                 onPressed: () {
-                                  ref.read(planGeneratorProvider.notifier).clearPlan();
+                                  ref
+                                      .read(planGeneratorProvider.notifier)
+                                      .clearPlan();
                                   setState(() {});
                                 },
                                 child: Text(
                                   'Cancel',
-                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant.withAlpha(120),
-                                  ),
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant
+                                            .withAlpha(120),
+                                      ),
                                 ),
                               ),
                             ],
@@ -335,10 +491,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                         ),
                       );
                     },
-                    error: (e, _) => _ErrorState(
-                      error: e.toString(),
-                      onRetry: _generate,
-                    ),
+                    error: (e, _) =>
+                        _ErrorState(error: e.toString(), onRetry: _generate),
                   ),
                   const SizedBox(height: 40),
                 ],
@@ -386,7 +540,9 @@ class _TripSummaryCard extends StatelessWidget {
         children: [
           Text(
             'Trip Summary',
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 14),
           _SummaryRow(
@@ -473,7 +629,9 @@ class _SummaryRow extends StatelessWidget {
         Expanded(
           child: Text(
             value,
-            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -506,22 +664,6 @@ class _GenerateButton extends StatelessWidget {
             color: colorScheme.primary.withAlpha(150),
           ),
           const SizedBox(height: 16),
-          Text(
-            'Ready to generate your AI-optimized plan?',
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Our expert model will analyze your route, stops, and timing',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant.withAlpha(160),
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 28),
           AnimatedBuilder(
             animation: shimmerController,
             builder: (context, child) {
@@ -551,14 +693,21 @@ class _GenerateButton extends StatelessWidget {
                     onTap: onGenerate,
                     borderRadius: BorderRadius.circular(16),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 36,
+                        vertical: 16,
+                      ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.auto_awesome_rounded, color: colorScheme.onPrimary, size: 20),
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            color: colorScheme.onPrimary,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
                           Text(
-                            'Generate Plan',
+                            'Make My Journey',
                             style: theme.textTheme.titleSmall?.copyWith(
                               color: colorScheme.onPrimary,
                               fontWeight: FontWeight.w700,
@@ -604,7 +753,10 @@ class _PlanResult extends StatelessWidget {
     final totalTripHrs = plan['total_trip_hours'] as num? ?? 0;
     final fuelCost = plan['fuel_cost_estimate'] as num?;
     final totalCost = plan['total_cost_estimate'] as num? ?? 0;
-    final timeline = (plan['timeline'] as List<dynamic>?) ?? [];
+    final timeline = ((plan['timeline'] as List<dynamic>?) ?? const [])
+        .whereType<Map>()
+        .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+        .toList();
     final warnings = (plan['warnings'] as List<dynamic>?) ?? [];
     final proTips = (plan['pro_tips'] as List<dynamic>?) ?? [];
     final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
@@ -626,7 +778,11 @@ class _PlanResult extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.auto_awesome_rounded, size: 18, color: colorScheme.primary),
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 18,
+                      color: colorScheme.primary,
+                    ),
                     const SizedBox(width: 8),
                     Text(
                       'Route Summary',
@@ -707,71 +863,63 @@ class _PlanResult extends StatelessWidget {
             children: [
               Text(
                 'Your Itinerary',
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const Spacer(),
-              Builder(builder: (_) {
-                const stopTypes = {'attraction', 'viewpoint', 'hidden_gem'};
-                final stopsCount = timeline
-                    .cast<Map<String, dynamic>>()
-                    .where((e) => stopTypes.contains(e['type']))
-                    .length;
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        color: colorScheme.primaryContainer.withAlpha(100),
-                      ),
-                      child: Text(
-                        '$stopsCount stops',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+              Builder(
+                builder: (_) {
+                  const stopTypes = {'attraction', 'viewpoint', 'hidden_gem'};
+                  final stopsCount = timeline
+                      .where((e) => stopTypes.contains(e['type']))
+                      .length;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          color: colorScheme.primaryContainer.withAlpha(100),
+                        ),
+                        child: Text(
+                          '$stopsCount stops',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        color: colorScheme.secondaryContainer.withAlpha(100),
-                      ),
-                      child: Text(
-                        '${timeline.length} events',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.secondary,
-                          fontWeight: FontWeight.w600,
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          color: colorScheme.secondaryContainer.withAlpha(100),
+                        ),
+                        child: Text(
+                          '${timeline.length} events',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.secondary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                );
-              }),
+                    ],
+                  );
+                },
+              ),
             ],
           ),
           const SizedBox(height: 16),
-          ...List.generate(timeline.length, (i) {
-            final event = timeline[i] as Map<String, dynamic>;
-            return PlanTimelineCard(
-              time: event['time'] as String? ?? '',
-              endTime: event['end_time'] as String?,
-              title: event['title'] as String? ?? '',
-              subtitle: event['subtitle'] as String?,
-              type: event['type'] as String? ?? '',
-              durationMinutes: event['duration_minutes'] as num?,
-              distanceKm: event['distance_km'] as num?,
-              costEstimate: event['cost_estimate'] as num?,
-              roadInfo: event['road_info'] as String?,
-              tip: event['tip'] as String?,
-              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-              isFirst: i == 0,
-              isLast: i == timeline.length - 1,
-            );
-          }),
+          _AnimatedTimelineList(timeline: timeline),
         ],
 
         if (budgetBreakdown != null) ...[
@@ -797,7 +945,11 @@ class _PlanResult extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.lightbulb_rounded, size: 18, color: colorScheme.primary),
+                    Icon(
+                      Icons.lightbulb_rounded,
+                      size: 18,
+                      color: colorScheme.primary,
+                    ),
                     const SizedBox(width: 8),
                     Text(
                       'Pro Tips',
@@ -809,23 +961,31 @@ class _PlanResult extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                ...proTips.map((t) => Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('• ', style: TextStyle(color: colorScheme.primary, fontWeight: FontWeight.w700)),
-                          Expanded(
-                            child: Text(
-                              t.toString(),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurface,
-                              ),
+                ...proTips.map(
+                  (t) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '• ',
+                          style: TextStyle(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            t.toString(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurface,
                             ),
                           ),
-                        ],
-                      ),
-                    )),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -846,7 +1006,11 @@ class _PlanResult extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded, size: 18, color: colorScheme.error),
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: colorScheme.error,
+                    ),
                     const SizedBox(width: 8),
                     Text(
                       'Warnings',
@@ -858,23 +1022,25 @@ class _PlanResult extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                ...warnings.map((w) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('• ', style: TextStyle(color: colorScheme.error)),
-                          Expanded(
-                            child: Text(
-                              w.toString(),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onErrorContainer,
-                              ),
+                ...warnings.map(
+                  (w) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('• ', style: TextStyle(color: colorScheme.error)),
+                        Expanded(
+                          child: Text(
+                            w.toString(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onErrorContainer,
                             ),
                           ),
-                        ],
-                      ),
-                    )),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -883,31 +1049,126 @@ class _PlanResult extends StatelessWidget {
         const SizedBox(height: 28),
         Row(
           children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: isApplying ? null : onRegenerate,
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Regenerate'),
+            OutlinedButton(
+              onPressed: isApplying ? null : onRegenerate,
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                minimumSize: const Size(54, 54),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
+              child: const Icon(Icons.refresh_rounded, size: 20),
             ),
             const SizedBox(width: 12),
             Expanded(
-              flex: 2,
               child: FilledButton.icon(
                 onPressed: isApplying ? null : onApply,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 54),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
                 icon: isApplying
                     ? const SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.check_rounded, size: 18),
-                label: Text(isApplying ? 'Applying...' : 'Apply & Continue'),
+                    : const Icon(Icons.map_rounded, size: 20),
+                label: Text(isApplying ? 'Applying...' : 'Save & View Map'),
               ),
             ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _AnimatedTimelineList extends StatefulWidget {
+  const _AnimatedTimelineList({required this.timeline});
+
+  final List<Map<String, dynamic>> timeline;
+
+  @override
+  State<_AnimatedTimelineList> createState() => _AnimatedTimelineListState();
+}
+
+class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
+  final _listKey = GlobalKey<AnimatedListState>();
+  final _items = <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _items.addAll(widget.timeline);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedTimelineList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (widget.timeline.length > _items.length) {
+      for (var i = _items.length; i < widget.timeline.length; i++) {
+        _items.add(widget.timeline[i]);
+        _listKey.currentState?.insertItem(
+          i,
+          duration: const Duration(milliseconds: 280),
+        );
+      }
+      return;
+    }
+
+    if (widget.timeline.length == _items.length) {
+      var hasDiff = false;
+      for (var i = 0; i < widget.timeline.length; i++) {
+        if (widget.timeline[i].toString() != _items[i].toString()) {
+          hasDiff = true;
+          break;
+        }
+      }
+      if (hasDiff) {
+        _items
+          ..clear()
+          ..addAll(widget.timeline);
+        setState(() {});
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedList(
+      key: _listKey,
+      initialItemCount: _items.length,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemBuilder: (context, index, animation) {
+        final event = _items[index];
+        final curve = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return SizeTransition(
+          sizeFactor: curve,
+          child: FadeTransition(
+            opacity: curve,
+            child: PlanTimelineCard(
+              time: event['time'] as String? ?? '',
+              endTime: event['end_time'] as String?,
+              title: event['title'] as String? ?? '',
+              subtitle: event['subtitle'] as String?,
+              type: event['type'] as String? ?? '',
+              durationMinutes: event['duration_minutes'] as num?,
+              distanceKm: event['distance_km'] as num?,
+              costEstimate: event['cost_estimate'] as num?,
+              roadInfo: event['road_info'] as String?,
+              tip: event['tip'] as String?,
+              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+              isFirst: index == 0,
+              isLast: index == _items.length - 1,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -941,19 +1202,42 @@ class _BudgetBreakdownCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.receipt_long_rounded, size: 18, color: colorScheme.onSurface),
+              Icon(
+                Icons.receipt_long_rounded,
+                size: 18,
+                color: colorScheme.onSurface,
+              ),
               const SizedBox(width: 8),
               Text(
                 'Budget Breakdown',
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (showFuel) _BudgetRow(label: 'Fuel', amount: fuel, color: const Color(0xFF607D8B)),
-          _BudgetRow(label: 'Food & Drinks', amount: food, color: const Color(0xFFFF9800)),
-          _BudgetRow(label: 'Entry Fees', amount: entryFees, color: colorScheme.tertiary),
-          _BudgetRow(label: 'Tolls', amount: tolls, color: colorScheme.secondary),
+          if (showFuel)
+            _BudgetRow(
+              label: 'Fuel',
+              amount: fuel,
+              color: const Color(0xFF607D8B),
+            ),
+          _BudgetRow(
+            label: 'Food & Drinks',
+            amount: food,
+            color: const Color(0xFFFF9800),
+          ),
+          _BudgetRow(
+            label: 'Entry Fees',
+            amount: entryFees,
+            color: colorScheme.tertiary,
+          ),
+          _BudgetRow(
+            label: 'Tolls',
+            amount: tolls,
+            color: colorScheme.secondary,
+          ),
           const SizedBox(height: 8),
           Divider(color: colorScheme.outlineVariant.withAlpha(100)),
           const SizedBox(height: 4),
@@ -962,7 +1246,9 @@ class _BudgetBreakdownCard extends StatelessWidget {
             children: [
               Text(
                 'Estimated Total',
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               Text(
                 '₹${total.toStringAsFixed(0)}',
@@ -980,7 +1266,11 @@ class _BudgetBreakdownCard extends StatelessWidget {
 }
 
 class _BudgetRow extends StatelessWidget {
-  const _BudgetRow({required this.label, required this.amount, required this.color});
+  const _BudgetRow({
+    required this.label,
+    required this.amount,
+    required this.color,
+  });
   final String label;
   final double amount;
   final Color color;
@@ -1084,7 +1374,11 @@ class _ErrorState extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 40),
         child: Column(
           children: [
-            Icon(Icons.error_outline_rounded, size: 56, color: colorScheme.error),
+            Icon(
+              Icons.error_outline_rounded,
+              size: 56,
+              color: colorScheme.error,
+            ),
             const SizedBox(height: 16),
             Text(
               'Failed to generate plan',
@@ -1199,8 +1493,9 @@ class _ElapsedTimerState extends State<_ElapsedTimer> {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) {
         setState(() {
-          _elapsedSeconds =
-              DateTime.now().difference(widget.startTime).inSeconds;
+          _elapsedSeconds = DateTime.now()
+              .difference(widget.startTime)
+              .inSeconds;
         });
       }
     });

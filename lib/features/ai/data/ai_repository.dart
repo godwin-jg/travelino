@@ -16,6 +16,7 @@ class AIRepository {
 
   final GeminiService _gemini;
   final SupabaseClient _client;
+  static const _maxPlacesForStreaming = 30;
 
   Map<String, dynamic>? _buildVehicleMap(Vehicle? vehicle) {
     if (vehicle == null) return null;
@@ -27,9 +28,8 @@ class AIRepository {
     };
   }
 
-  /// Streaming plan generation with incremental JSON parsing.
-  /// Yields partial plan maps as they become parseable.
-  /// Falls back to non-streaming on failure.
+  /// Streaming plan generation with incremental fragment parsing.
+  /// For very large place counts, skips streaming and directly uses non-streaming JSON generation.
   Stream<Map<String, dynamic>> generatePlanStream({
     required Trip trip,
     required List<Stop> stops,
@@ -38,17 +38,52 @@ class AIRepository {
     required List<DiscoveredPlace> selectedPlaces,
     List<String> vibeTags = const [],
   }) async* {
+    final totalStopwatch = Stopwatch()..start();
     final vehicleMap = _buildVehicleMap(vehicle);
     final placesJson = selectedPlaces.map((p) => p.toPromptJson()).toList();
     final routeJson = route.toPromptJson();
     final vTags = vibeTags.isNotEmpty ? vibeTags : trip.vibeTags;
-    final start = '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})';
+    final start =
+        '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})';
     final end = '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})';
+    debugPrint(
+      '[Perf][AIRepo] generatePlanStream:start trip=${trip.id} places=${selectedPlaces.length}',
+    );
 
-    final buffer = StringBuffer();
-    Map<String, dynamic>? finalPlan;
+    if (selectedPlaces.length > _maxPlacesForStreaming) {
+      debugPrint(
+        '[Perf][AIRepo] generatePlanStream:skipStreaming trip=${trip.id} places=${selectedPlaces.length} threshold=$_maxPlacesForStreaming',
+      );
+      final directStopwatch = Stopwatch()..start();
+      final directPlan = await _generatePlanDirect(
+        start: start,
+        end: end,
+        placesJson: placesJson,
+        routeJson: routeJson,
+        trip: trip,
+        vehicleMap: vehicleMap,
+        vibeTags: vTags,
+      );
+      directStopwatch.stop();
+      final timelineLen = (directPlan['timeline'] as List?)?.length ?? 0;
+      debugPrint(
+        '[Perf][AIRepo] generatePlanStream:directDone trip=${trip.id} elapsedMs=${directStopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
+      );
+      totalStopwatch.stop();
+      debugPrint(
+        '[Perf][AIRepo] generatePlanStream:emit trip=${trip.id} totalMs=${totalStopwatch.elapsedMilliseconds}',
+      );
+      yield directPlan;
+      unawaited(_persistItinerary(trip.id, directPlan));
+      return;
+    }
+
+    Map<String, dynamic>? latestPartial;
+    var lastTimelineLen = 0;
 
     try {
+      final buffer = StringBuffer();
+      final streamStopwatch = Stopwatch()..start();
       final rawStream = _gemini.generatePlanStream(
         startLocation: start,
         endLocation: end,
@@ -64,56 +99,312 @@ class AIRepository {
       await for (final chunk in rawStream) {
         buffer.write(chunk);
 
-        // Try parsing the accumulated buffer as JSON
-        final raw = buffer.toString().trim();
-        final cleaned = _extractJson(raw);
-        try {
-          final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
-          finalPlan = parsed;
-          yield parsed;
-        } on FormatException {
-          // JSON not complete yet — continue accumulating
+        final partial = _attemptPartialParse(buffer.toString());
+        if (partial != null) {
+          final timelineLen = (partial['timeline'] as List?)?.length ?? 0;
+          if (timelineLen > lastTimelineLen) {
+            lastTimelineLen = timelineLen;
+            latestPartial = partial;
+            yield partial;
+          }
         }
       }
+      streamStopwatch.stop();
 
-      // Final parse after stream completes
-      if (finalPlan == null) {
-        final raw = buffer.toString().trim();
-        final cleaned = _extractJson(raw);
-        finalPlan = jsonDecode(cleaned) as Map<String, dynamic>;
-        yield finalPlan;
+      final raw = buffer.toString().trim();
+      final cleaned = _extractJson(raw);
+      try {
+        final parseStopwatch = Stopwatch()..start();
+        final decoded = jsonDecode(cleaned) as Map<String, dynamic>;
+        final finalPlan = _normalizePlan(decoded);
+        parseStopwatch.stop();
+        final timelineLen = (finalPlan['timeline'] as List?)?.length ?? 0;
+        debugPrint(
+          '[Perf][AIRepo] generatePlanStream:streamDone trip=${trip.id} streamMs=${streamStopwatch.elapsedMilliseconds} parseMs=${parseStopwatch.elapsedMilliseconds} responseChars=${raw.length} timelineEvents=$timelineLen partialEvents=$lastTimelineLen',
+        );
+        if (_shouldEmitFinal(latestPartial, finalPlan)) {
+          yield finalPlan;
+        }
+        latestPartial = finalPlan;
+      } on FormatException catch (e) {
+        debugPrint(
+          '[Perf][AIRepo] generatePlanStream:streamMalformed trip=${trip.id} error=$e partialEvents=$lastTimelineLen',
+        );
       }
-
-      debugPrint('[AIRepo] Stream complete: ${(finalPlan['timeline'] as List?)?.length ?? 0} events');
-
-      // Save to Supabase
-      await _client.from('trips').update({
-        'ai_itinerary': finalPlan,
-        'updated_at': DateTime.now().toIso8601String(),
-      }).eq('id', trip.id);
     } catch (e) {
-      debugPrint('[AIRepo] Stream failed: $e — falling back to non-streaming');
-
-      // Fallback to non-streaming
-      final plan = await _gemini.generatePlan(
-        startLocation: start,
-        endLocation: end,
-        selectedPlaces: placesJson,
-        route: routeJson,
-        durationDays: trip.durationDays,
-        budgetAmount: trip.budget,
-        vehicle: vehicleMap,
-        vibeTags: vTags,
-        stayPreference: trip.stayPreference,
+      debugPrint(
+        '[Perf][AIRepo] generatePlanStream:streamFailed trip=${trip.id} error=$e',
       );
-
-      await _client.from('trips').update({
-        'ai_itinerary': plan,
-        'updated_at': DateTime.now().toIso8601String(),
-      }).eq('id', trip.id);
-
-      yield plan;
     }
+
+    if (latestPartial == null) {
+      final fallbackStopwatch = Stopwatch()..start();
+      final fallbackPlan = await _generatePlanDirect(
+        start: start,
+        end: end,
+        placesJson: placesJson,
+        routeJson: routeJson,
+        trip: trip,
+        vehicleMap: vehicleMap,
+        vibeTags: vTags,
+      );
+      fallbackStopwatch.stop();
+      final normalizedFallback = _normalizePlan(fallbackPlan);
+      final timelineLen =
+          (normalizedFallback['timeline'] as List?)?.length ?? 0;
+      debugPrint(
+        '[Perf][AIRepo] generatePlanStream:fallbackDone trip=${trip.id} elapsedMs=${fallbackStopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
+      );
+      latestPartial = normalizedFallback;
+      yield normalizedFallback;
+    }
+
+    totalStopwatch.stop();
+    debugPrint(
+      '[Perf][AIRepo] generatePlanStream:emit trip=${trip.id} totalMs=${totalStopwatch.elapsedMilliseconds}',
+    );
+    unawaited(_persistItinerary(trip.id, latestPartial));
+  }
+
+  Future<void> _persistItinerary(
+    String tripId,
+    Map<String, dynamic> plan,
+  ) async {
+    final stopwatch = Stopwatch()..start();
+    try {
+      await _client
+          .from('trips')
+          .update({
+            'ai_itinerary': plan,
+            'updated_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', tripId);
+      stopwatch.stop();
+      debugPrint(
+        '[Perf][AIRepo] persistItinerary:done trip=$tripId elapsedMs=${stopwatch.elapsedMilliseconds}',
+      );
+    } catch (e) {
+      stopwatch.stop();
+      debugPrint(
+        '[Perf][AIRepo] persistItinerary:failed trip=$tripId elapsedMs=${stopwatch.elapsedMilliseconds} error=$e',
+      );
+    }
+  }
+
+  bool _shouldEmitFinal(
+    Map<String, dynamic>? latestPartial,
+    Map<String, dynamic> finalPlan,
+  ) {
+    if (latestPartial == null) return true;
+    final latestLen = (latestPartial['timeline'] as List?)?.length ?? 0;
+    final finalLen = (finalPlan['timeline'] as List?)?.length ?? 0;
+    if (latestLen != finalLen) return true;
+    return (latestPartial['route_summary'] ?? '') !=
+        (finalPlan['route_summary'] ?? '');
+  }
+
+  Map<String, dynamic>? _attemptPartialParse(String raw) {
+    final cleaned = _extractJson(raw);
+    final timeline = _extractTimelineEvents(cleaned);
+    if (timeline.isEmpty) return null;
+
+    return _normalizePlan({
+      'route_label': _extractStringField(cleaned, 'route_label') ?? 'Draft',
+      'route_summary': _extractStringField(cleaned, 'route_summary') ?? '',
+      'total_distance_km': _extractNumField(cleaned, 'total_distance_km') ?? 0,
+      'total_driving_hours':
+          _extractNumField(cleaned, 'total_driving_hours') ?? 0,
+      'total_trip_hours': _extractNumField(cleaned, 'total_trip_hours') ?? 0,
+      'fuel_cost_estimate': _extractNullableNumField(
+        cleaned,
+        'fuel_cost_estimate',
+      ),
+      'total_cost_estimate':
+          _extractNumField(cleaned, 'total_cost_estimate') ?? 0,
+      'recommended_days': _extractNumField(cleaned, 'recommended_days') ?? 1,
+      'timeline': timeline,
+      'budget_breakdown': const {
+        'fuel': null,
+        'food': 0,
+        'entry_fees': 0,
+        'tolls': 0,
+        'total': 0,
+      },
+      'warnings': const <String>[],
+      'pro_tips': const <String>[],
+    });
+  }
+
+  List<Map<String, dynamic>> _extractTimelineEvents(String raw) {
+    final timelineKeyIdx = raw.indexOf('"timeline"');
+    if (timelineKeyIdx == -1) return const [];
+
+    final listStart = raw.indexOf('[', timelineKeyIdx);
+    if (listStart == -1) return const [];
+
+    final events = <Map<String, dynamic>>[];
+    var depth = 0;
+    var objectStart = -1;
+    var inString = false;
+    var escaping = false;
+
+    for (var i = listStart + 1; i < raw.length; i++) {
+      final ch = raw[i];
+
+      if (escaping) {
+        escaping = false;
+        continue;
+      }
+      if (ch == '\\' && inString) {
+        escaping = true;
+        continue;
+      }
+      if (ch == '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+
+      if (ch == '{') {
+        if (depth == 0) objectStart = i;
+        depth++;
+      } else if (ch == '}') {
+        if (depth == 0) continue;
+        depth--;
+        if (depth == 0 && objectStart != -1) {
+          final objectJson = raw.substring(objectStart, i + 1);
+          try {
+            final decoded = jsonDecode(objectJson);
+            if (decoded is Map) {
+              events.add(decoded.map((k, v) => MapEntry(k.toString(), v)));
+            }
+          } catch (_) {
+            // Keep buffering; this object may still be incomplete.
+          }
+          objectStart = -1;
+        }
+      } else if (ch == ']' && depth == 0) {
+        break;
+      }
+    }
+
+    return events;
+  }
+
+  Map<String, dynamic> _normalizePlan(Map<String, dynamic> raw) {
+    final rawTimeline = raw['timeline'] as List<dynamic>? ?? const [];
+    final timeline = rawTimeline
+        .whereType<Map>()
+        .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+        .toList();
+
+    final rawBudget = raw['budget_breakdown'];
+    final budget = rawBudget is Map
+        ? rawBudget.map((k, v) => MapEntry(k.toString(), v))
+        : <String, dynamic>{};
+
+    final fuelCostEst = _asNum(raw['fuel_cost_estimate']);
+    var fuel = _asNum(budget['fuel']) ?? fuelCostEst;
+    var food = _asNum(budget['food']) ?? 0;
+    var entryFees = _asNum(budget['entry_fees']) ?? 0;
+    var tolls = _asNum(budget['tolls']) ?? 0;
+    var total = _asNum(budget['total']) ?? 0;
+
+    // Fallback if the AI returned empty or we are streaming partial JSON
+    if (food == 0 && entryFees == 0 && total <= (fuel ?? 0)) {
+      num calcFood = 0;
+      num calcEntryFees = 0;
+      for (final event in timeline) {
+        final cost = _asNum(event['cost_estimate']) ?? 0;
+        if (cost > 0) {
+          final type = event['type']?.toString();
+          if (type == 'breakfast' || type == 'lunch' || type == 'dinner') {
+            calcFood += cost;
+          } else if (type == 'attraction' || type == 'viewpoint' || type == 'hidden_gem') {
+            calcEntryFees += cost;
+          }
+        }
+      }
+      food = calcFood;
+      entryFees = calcEntryFees;
+      total = (fuel ?? 0) + food + entryFees + tolls;
+    }
+
+    return {
+      'route_label': raw['route_label']?.toString() ?? '',
+      'route_summary': raw['route_summary']?.toString() ?? '',
+      'total_distance_km': _asNum(raw['total_distance_km']) ?? 0,
+      'total_driving_hours': _asNum(raw['total_driving_hours']) ?? 0,
+      'total_trip_hours': _asNum(raw['total_trip_hours']) ?? 0,
+      'fuel_cost_estimate': fuelCostEst,
+      'total_cost_estimate': _asNum(raw['total_cost_estimate']) ?? total,
+      'recommended_days': _asNum(raw['recommended_days']) ?? 1,
+      'timeline': timeline,
+      'budget_breakdown': {
+        'fuel': fuel,
+        'food': food,
+        'entry_fees': entryFees,
+        'tolls': tolls,
+        'total': total,
+      },
+      'warnings':
+          (raw['warnings'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[],
+      'pro_tips':
+          (raw['pro_tips'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[],
+    };
+  }
+
+  num? _asNum(Object? value) {
+    if (value == null) return null;
+    if (value is num) return value;
+    if (value is String) return num.tryParse(value);
+    return null;
+  }
+
+  String? _extractStringField(String text, String field) {
+    final match = RegExp('"$field"\\s*:\\s*"([^"]*)').firstMatch(text);
+    return match?.group(1);
+  }
+
+  num? _extractNumField(String text, String field) {
+    final match = RegExp(
+      '"$field"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)',
+    ).firstMatch(text);
+    if (match == null) return null;
+    return num.tryParse(match.group(1)!);
+  }
+
+  num? _extractNullableNumField(String text, String field) {
+    if (RegExp('"$field"\\s*:\\s*null').hasMatch(text)) return null;
+    return _extractNumField(text, field);
+  }
+
+  Future<Map<String, dynamic>> _generatePlanDirect({
+    required String start,
+    required String end,
+    required List<Map<String, dynamic>> placesJson,
+    required Map<String, dynamic> routeJson,
+    required Trip trip,
+    required Map<String, dynamic>? vehicleMap,
+    required List<String> vibeTags,
+  }) {
+    return _gemini.generatePlan(
+      startLocation: start,
+      endLocation: end,
+      selectedPlaces: placesJson,
+      route: routeJson,
+      durationDays: trip.durationDays,
+      budgetAmount: trip.budget,
+      vehicle: vehicleMap,
+      vibeTags: vibeTags,
+      stayPreference: trip.stayPreference,
+    );
   }
 
   String _extractJson(String text) {
@@ -135,7 +426,8 @@ class AIRepository {
     final vehicleMap = _buildVehicleMap(vehicle);
 
     final plan = await _gemini.generatePlan(
-      startLocation: '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})',
+      startLocation:
+          '${trip.startLocationName} (${trip.startLat}, ${trip.startLng})',
       endLocation: '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})',
       selectedPlaces: selectedPlaces.map((p) => p.toPromptJson()).toList(),
       route: route.toPromptJson(),
@@ -146,10 +438,13 @@ class AIRepository {
       stayPreference: trip.stayPreference,
     );
 
-    await _client.from('trips').update({
-      'ai_itinerary': plan,
-      'updated_at': DateTime.now().toIso8601String(),
-    }).eq('id', trip.id);
+    await _client
+        .from('trips')
+        .update({
+          'ai_itinerary': plan,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('id', trip.id);
 
     return plan;
   }

@@ -279,9 +279,11 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
         itemBuilder: (context, index) {
           return SizedBox(
             width: 280,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: CachedNetworkImage(
+            child: Hero(
+              tag: index == 0 ? 'place_photo_${widget.place.placeId}' : 'photo_${widget.place.placeId}_$index',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: CachedNetworkImage(
                 imageUrl: urls[index],
                 fit: BoxFit.cover,
                 memCacheWidth: 560,
@@ -301,6 +303,7 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
                   child: Icon(Icons.image_not_supported_rounded, size: 36, color: colorScheme.onSurfaceVariant),
                 ),
               ),
+            ),
             ),
           );
         },

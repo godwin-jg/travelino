@@ -14,8 +14,8 @@ class GeminiException implements Exception {
   String toString() => 'GeminiException: $message';
 }
 
-/// Default model for plan generation: stable, fast, low latency (Google-recommended). Override with MODEL_PLAN in .env.
-const String kDefaultPlanModel = 'gemini-2.5-flash';
+/// Default model for plan generation: gemini-3.1-flash-lite-preview — newest fast model. Override with MODEL_PLAN in .env.
+const String kDefaultPlanModel = 'gemini-3.1-flash-lite-preview';
 
 class GeminiService {
   GeminiService({
@@ -41,16 +41,14 @@ class GeminiService {
         model: dotenv.env['MODEL_BUDGET']!,
         apiKey: apiKey,
       ),
-      plan: GenerativeModel(
-        model: planModelId,
-        apiKey: apiKey,
-      ),
+      plan: GenerativeModel(model: planModelId, apiKey: apiKey),
     );
   }
 
   final GenerativeModel expert;
   final GenerativeModel workhorse;
   final GenerativeModel budget;
+
   /// Fast model used only for plan generation (stream + fallback). Default: gemini-1.5-flash.
   final GenerativeModel plan;
 
@@ -72,75 +70,110 @@ class GeminiService {
     String stayPreference = 'without',
   }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
-    final hasVehicle = vehicle != null && vehicle['mileage_km_per_liter'] != null;
+    final hasVehicle =
+        vehicle != null && vehicle['mileage_km_per_liter'] != null;
     final placeCount = selectedPlaces.length;
 
     final prompt = StringBuffer()
-      ..writeln('You are an Indian road-trip planner. Create a timeline for this trip.')
+      ..writeln(
+        'You are an Indian road-trip planner. Create a timeline for this trip.',
+      )
       ..writeln()
       ..writeln('CRITICAL RULES:')
-      ..writeln('1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.')
-      ..writeln('2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the $placeCount selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.')
-      ..writeln('3. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.')
-      ..writeln('4. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.')
+      ..writeln(
+        '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
+      )
+      ..writeln(
+        '2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the $placeCount selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.',
+      )
+      ..writeln(
+        '3. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
+      )
+      ..writeln(
+        '4. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.',
+      )
       ..writeln('5. Start early (05:00-07:00), no driving after 22:00.');
 
     if (hasVehicle) {
-      prompt.writeln('6. FUEL: Vehicle does ${vehicle['mileage_km_per_liter']} km/l. Add fuel stops. Set fuel_cost_estimate.');
+      prompt.writeln(
+        '6. FUEL: Vehicle does ${vehicle['mileage_km_per_liter']} km/l. Add fuel stops. Set fuel_cost_estimate.',
+      );
     } else {
-      prompt.writeln('6. FUEL: No vehicle — set fuel_cost_estimate to null, no fuel events.');
+      prompt.writeln(
+        '6. FUEL: No vehicle — set fuel_cost_estimate to null, no fuel events.',
+      );
     }
 
     if (isDayTrip) {
       prompt.writeln('7. DAY TRIP: No hotel/stay events.');
     } else {
-      prompt.writeln('7. MULTI-DAY: $durationDays days. Add hotel events at end of each day.');
+      prompt.writeln(
+        '7. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
+      );
     }
 
     if (vibeTags.isNotEmpty) {
       prompt.writeln('8. VIBE: ${vibeTags.join(", ")}');
     }
     if (budgetAmount != null) {
-      prompt.writeln('9. BUDGET: Stay under ₹${budgetAmount.toStringAsFixed(0)}.');
+      prompt.writeln(
+        '9. BUDGET: Stay under ₹${budgetAmount.toStringAsFixed(0)}.',
+      );
     }
+    
+    prompt.writeln('10. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
 
     // Token-squeezed route data
     prompt
       ..writeln()
-      ..writeln('Route: ${route['summary']} | ${route['distance_km']} km | ${route['duration_minutes']} min')
+      ..writeln(
+        'Route: ${route['summary']} | ${route['distance_km']} km | ${route['duration_minutes']} min',
+      )
       ..writeln('Start: $startLocation')
       ..writeln('End: $endLocation');
 
     // Token-squeezed places: all fields from toPromptJson (name|lat|lng|category|rating|review_count)
-    prompt.writeln('Selected places (name|lat|lng|category|rating|review_count):');
+    prompt.writeln(
+      'Selected places (name|lat|lng|category|rating|review_count):',
+    );
     for (final p in selectedPlaces) {
       final name = p['name'] ?? '';
       final lat = p['lat'];
       final lng = p['lng'];
       final category = p['category'] ?? '';
       final rating = p['rating'] != null ? p['rating'].toString() : '';
-      final reviews = p['review_count'] != null ? p['review_count'].toString() : '';
+      final reviews = p['review_count'] != null
+          ? p['review_count'].toString()
+          : '';
       prompt.writeln('$name|$lat|$lng|$category|$rating|$reviews');
     }
 
     if (vehicle != null) {
-      prompt.writeln('Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)');
+      prompt.writeln(
+        'Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)',
+      );
     }
 
     prompt.writeln();
     if (placeCount > 12) {
-      prompt.writeln('IMPORTANT: Keep subtitles and tips very short (under 10 words each). Combine nearby drive segments. Minimize JSON size.');
+      prompt.writeln(
+        'IMPORTANT: Keep subtitles and tips very short (under 10 words each). Combine nearby drive segments. Minimize JSON size.',
+      );
     }
     prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
-    prompt.writeln('JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|fuel|rest_break|attraction|viewpoint|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"warnings":[],"pro_tips":[]}');
+    prompt.writeln(
+      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|fuel|rest_break|attraction|viewpoint|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"warnings":[],"pro_tips":[]}',
+    );
 
     return prompt.toString();
   }
 
   int _tokenLimitForPlaceCount(int count) {
-    if (count > 15) return 16384;
-    if (count > 8) return 12288;
-    return 8192;
+    // Tightly sized to avoid over-generation and reduce TTFT.
+    if (count > 15) return 8192;
+    if (count > 8) return 5120;
+    if (count > 4) return 3072;
+    return 2048; // 2–4 places need ~1000–1500 tokens; 2048 gives safe headroom
   }
 
   /// Streaming plan generation — yields raw text chunks as they arrive.
@@ -168,13 +201,16 @@ class GeminiService {
     );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
-    debugPrint('[Gemini] generatePlanStream: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit');
+    debugPrint(
+      '[Gemini] generatePlanStream: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit',
+    );
 
     final stream = plan.generateContentStream(
       [Content.text(promptStr)],
       generationConfig: GenerationConfig(
+        responseMimeType: 'application/json',
         maxOutputTokens: tokenLimit,
-        temperature: 0.2,
+        temperature: 0.8,
       ),
     );
 
@@ -212,7 +248,9 @@ class GeminiService {
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
     final timeoutSecs = 60 + (selectedPlaces.length * 3).clamp(0, 60);
-    debugPrint('[Gemini] generatePlan (fallback): ${promptStr.length} chars, ${selectedPlaces.length} places');
+    debugPrint(
+      '[Gemini] generatePlan (fallback): ${promptStr.length} chars, ${selectedPlaces.length} places',
+    );
 
     try {
       final stopwatch = Stopwatch()..start();
@@ -222,17 +260,21 @@ class GeminiService {
             generationConfig: GenerationConfig(
               responseMimeType: 'application/json',
               maxOutputTokens: tokenLimit,
-              temperature: 0.2,
+              temperature: 0.8,
             ),
           )
           .timeout(Duration(seconds: timeoutSecs));
       stopwatch.stop();
-      debugPrint('[Gemini] generatePlan: response in ${stopwatch.elapsedMilliseconds}ms');
+      debugPrint(
+        '[Gemini] generatePlan: response in ${stopwatch.elapsedMilliseconds}ms',
+      );
 
       final text = _extractResponseText(response);
       final cleaned = _extractJson(text);
       final result = jsonDecode(cleaned) as Map<String, dynamic>;
-      debugPrint('[Gemini] generatePlan: OK, ${(result['timeline'] as List?)?.length ?? 0} events');
+      debugPrint(
+        '[Gemini] generatePlan: OK, ${(result['timeline'] as List?)?.length ?? 0} events',
+      );
       return result;
     } on TimeoutException {
       throw GeminiException('Plan generation timed out. Please try again.');
@@ -250,7 +292,9 @@ class GeminiService {
     required List<Map<String, dynamic>> places,
   }) async {
     final prompt = StringBuffer()
-      ..writeln('You are a travel vibe matcher. Given a user\'s mood/vibe description and a list of places, score each place on how well it matches the vibe.')
+      ..writeln(
+        'You are a travel vibe matcher. Given a user\'s mood/vibe description and a list of places, score each place on how well it matches the vibe.',
+      )
       ..writeln()
       ..writeln('User vibe: "$vibeQuery"')
       ..writeln()
@@ -263,7 +307,9 @@ class GeminiService {
       ..writeln('- "score": 0.0 to 1.0 (how well it matches the vibe)')
       ..writeln('- "reason": one-sentence explanation')
       ..writeln()
-      ..writeln('Sort by score descending. Respond ONLY with a valid JSON array.');
+      ..writeln(
+        'Sort by score descending. Respond ONLY with a valid JSON array.',
+      );
 
     try {
       final response = await workhorse.generateContent([
@@ -289,18 +335,24 @@ class GeminiService {
     required String reason,
   }) async {
     final prompt = StringBuffer()
-      ..writeln('You are an adaptive travel route advisor. The traveler needs a reroute.')
+      ..writeln(
+        'You are an adaptive travel route advisor. The traveler needs a reroute.',
+      )
       ..writeln()
       ..writeln('Current location: ${jsonEncode(currentLocation)}')
       ..writeln('Remaining planned stops: ${jsonEncode(remainingStops)}')
       ..writeln('Reason for reroute: $reason')
       ..writeln()
       ..writeln('Suggest an updated route that:')
-      ..writeln('1. Accounts for the reason (road closure, weather, detour interest, etc.)')
+      ..writeln(
+        '1. Accounts for the reason (road closure, weather, detour interest, etc.)',
+      )
       ..writeln('2. Minimizes extra travel time')
       ..writeln('3. Preserves as many original stops as possible')
       ..writeln()
-      ..writeln('Provide a clear, actionable reroute plan with estimated time impact.');
+      ..writeln(
+        'Provide a clear, actionable reroute plan with estimated time impact.',
+      );
 
     try {
       final response = await workhorse.generateContent([
@@ -312,22 +364,26 @@ class GeminiService {
     }
   }
 
-  Future<String> summarizeJournalEntry({
-    required String rawData,
-  }) async {
+  Future<String> summarizeJournalEntry({required String rawData}) async {
     final key = _cacheKey('journal', rawData);
     final cached = _getCache(key);
     if (cached != null) return cached;
 
     final prompt = StringBuffer()
-      ..writeln('You are a travel journal editor. Clean up and summarize the following raw travel data into a concise, engaging journal entry.')
+      ..writeln(
+        'You are a travel journal editor. Clean up and summarize the following raw travel data into a concise, engaging journal entry.',
+      )
       ..writeln()
-      ..writeln('Keep it personal and warm. Include key details like places visited, distances covered, and memorable moments. Write in first person.')
+      ..writeln(
+        'Keep it personal and warm. Include key details like places visited, distances covered, and memorable moments. Write in first person.',
+      )
       ..writeln()
       ..writeln('Raw data:')
       ..writeln(rawData)
       ..writeln()
-      ..writeln('Write a 2-4 paragraph summary. No headers or bullet points — just flowing prose.');
+      ..writeln(
+        'Write a 2-4 paragraph summary. No headers or bullet points — just flowing prose.',
+      );
 
     try {
       final response = await budget.generateContent([
@@ -350,13 +406,17 @@ class GeminiService {
     if (cached != null) return cached;
 
     final prompt = StringBuffer()
-      ..writeln('You are a knowledgeable travel guide AI. Answer the traveler\'s question about this place.')
+      ..writeln(
+        'You are a knowledgeable travel guide AI. Answer the traveler\'s question about this place.',
+      )
       ..writeln()
       ..writeln('Place context: ${jsonEncode(placeContext)}')
       ..writeln()
       ..writeln('Question: $question')
       ..writeln()
-      ..writeln('Provide a helpful, accurate, and concise answer. If you\'re unsure, say so rather than guessing.');
+      ..writeln(
+        'Provide a helpful, accurate, and concise answer. If you\'re unsure, say so rather than guessing.',
+      );
 
     try {
       final response = await workhorse.generateContent([
@@ -385,7 +445,9 @@ class GeminiService {
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       return trimmed;
     }
-    final fenceMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```').firstMatch(trimmed);
+    final fenceMatch = RegExp(
+      r'```(?:json)?\s*([\s\S]*?)```',
+    ).firstMatch(trimmed);
     if (fenceMatch != null) {
       return fenceMatch.group(1)!.trim();
     }
@@ -406,7 +468,10 @@ class GeminiService {
         }
       }
     }
-    _responseCache[key] = _GeminiCacheEntry(value, DateTime.now().add(_cacheTtl));
+    _responseCache[key] = _GeminiCacheEntry(
+      value,
+      DateTime.now().add(_cacheTtl),
+    );
   }
 
   String? _getCache(String key) {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:travelino/core/services/supabase_service.dart';
@@ -16,7 +17,9 @@ class StopRepository {
         .eq('trip_id', tripId)
         .order('order_index');
 
-    return (response as List).map((e) => Stop.fromJson(e as Map<String, dynamic>)).toList();
+    return (response as List)
+        .map((e) => Stop.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<Stop> addStop(Stop stop) async {
@@ -30,16 +33,46 @@ class StopRepository {
     return Stop.fromJson(response);
   }
 
+  Future<void> addStops(List<Stop> stops) async {
+    if (stops.isEmpty) return;
+
+    final stopwatch = Stopwatch()..start();
+    final payload = stops
+        .map(
+          (stop) => stop.toJson()
+            ..remove('id')
+            ..remove('created_at')
+            ..remove('updated_at'),
+        )
+        .toList();
+
+    try {
+      await _client.from(_table).insert(payload);
+      stopwatch.stop();
+      debugPrint(
+        '[Perf][StopRepo] addStops:done trip=${stops.first.tripId} count=${stops.length} elapsedMs=${stopwatch.elapsedMilliseconds}',
+      );
+    } catch (e) {
+      stopwatch.stop();
+      debugPrint(
+        '[Perf][StopRepo] addStops:failed trip=${stops.first.tripId} count=${stops.length} elapsedMs=${stopwatch.elapsedMilliseconds} error=$e',
+      );
+      rethrow;
+    }
+  }
+
   Future<void> deleteStop(String id) async {
     await _client.from(_table).delete().eq('id', id);
   }
 
   Future<void> reorderStops(String tripId, List<Stop> stops) async {
-    final updates = stops.asMap().entries.map((entry) => {
-          'id': entry.value.id,
-          'trip_id': tripId,
-          'order_index': entry.key,
-        });
+    final updates = stops.asMap().entries.map(
+      (entry) => {
+        'id': entry.value.id,
+        'trip_id': tripId,
+        'order_index': entry.key,
+      },
+    );
 
     for (final update in updates) {
       await _client
@@ -62,7 +95,10 @@ class StopRepository {
   Future<void> toggleStopFavorite(String stopId, bool isFavorite) async {
     await _client
         .from(_table)
-        .update({'is_favorite': isFavorite, 'updated_at': DateTime.now().toIso8601String()})
+        .update({
+          'is_favorite': isFavorite,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
         .eq('id', stopId);
   }
 }

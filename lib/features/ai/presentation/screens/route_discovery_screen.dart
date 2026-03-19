@@ -3,7 +3,8 @@ import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/painting.dart';
+import 'package:palette_generator/palette_generator.dart';
+import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -16,6 +17,10 @@ import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/shared/widgets/travel_button.dart';
+
+// Previous palette colors to maintain "Places to Visit" cards visual consistency
+const _oldMustard = Color(0xFFE8B730);
 
 class RouteDiscoveryScreen extends ConsumerStatefulWidget {
   const RouteDiscoveryScreen({
@@ -36,23 +41,15 @@ class RouteDiscoveryScreen extends ConsumerStatefulWidget {
 
 class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   bool _showLocalSpots = false;
-  final _vibeSelections = <String>{};
   String _searchQuery = '';
   String? _activeCategory;
+  final _sheetController = DraggableScrollableController();
+  GoogleMapController? _mapController;
 
   static const _routeColors = [
-    AppTheme.teal,
-    AppTheme.terraCotta,
-    AppTheme.mustard,
-  ];
-
-  static const _vibeOptions = [
-    'Adventure',
-    'Spiritual',
-    'Scenic',
-    'Foodie',
-    'Budget',
-    'Offbeat',
+    AppTheme.limeGreen,
+    AppTheme.darkGreen,
+    AppTheme.forestGreen,
   ];
 
   static const _categoryIcons = <String, IconData>{
@@ -77,13 +74,43 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     PlacesService.clearAllCaches();
     ref.read(selectedPlacesProvider.notifier).setPlaces([]);
     ref.read(routeDiscoveryProvider.notifier).clear();
+    _mapController?.dispose();
     super.dispose();
+  }
+
+  void _fitBounds(RouteDiscoveryResult result, int index) {
+    if (_mapController == null || result.routes.isEmpty) return;
+    final idx = index.clamp(0, result.routes.length - 1);
+    final route = result.routes[idx];
+    if (route.polylinePoints.isEmpty) return;
+
+    double? n, s, e, w;
+    for (final p in route.polylinePoints) {
+      if (n == null || p.latitude > n) n = p.latitude;
+      if (s == null || p.latitude < s) s = p.latitude;
+      if (e == null || p.longitude > e) e = p.longitude;
+      if (w == null || p.longitude < w) w = p.longitude;
+    }
+
+    if (n != null && s != null && e != null && w != null) {
+      _mapController!.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(s, w),
+            northeast: LatLng(n, e),
+          ),
+          80,
+        ),
+      );
+    }
   }
 
   void _startDiscovery() {
     ref.read(selectedPlacesProvider.notifier).setPlaces([]);
     ref.read(selectedRouteIndexProvider.notifier).state = 0;
-    ref.read(routeDiscoveryProvider.notifier).discover(
+    ref
+        .read(routeDiscoveryProvider.notifier)
+        .discover(
           origin: LatLng(widget.trip.startLat, widget.trip.startLng),
           destination: LatLng(widget.trip.endLat, widget.trip.endLng),
           waypoints: widget.stops
@@ -96,18 +123,20 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   List<DiscoveredPlace> _existingStopsAsPlaces() {
     return widget.stops
         .where((s) => s.isSelected)
-        .map((s) => DiscoveredPlace(
-              placeId: 'existing_${s.id}',
-              name: s.name,
-              lat: s.lat,
-              lng: s.lng,
-              category: s.category,
-              rating: s.averageRating,
-              userRatingsTotal: s.reviewCount,
-              onRouteIndices: [0, 1, 2],
-              distanceFromRouteKm: 0,
-              isSelected: true,
-            ))
+        .map(
+          (s) => DiscoveredPlace(
+            placeId: 'existing_${s.id}',
+            name: s.name,
+            lat: s.lat,
+            lng: s.lng,
+            category: s.category,
+            rating: s.averageRating,
+            userRatingsTotal: s.reviewCount,
+            onRouteIndices: [0, 1, 2],
+            distanceFromRouteKm: 0,
+            isSelected: true,
+          ),
+        )
         .toList();
   }
 
@@ -121,25 +150,39 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
             ? _routeColors[route.index % _routeColors.length]
             : _routeColors[route.index % _routeColors.length].withAlpha(80),
         width: isSelected ? 5 : 3,
-        patterns:
-            isSelected ? [] : [PatternItem.dash(10), PatternItem.gap(6)],
+        patterns: isSelected ? [] : [PatternItem.dash(10), PatternItem.gap(6)],
         zIndex: isSelected ? 2 : 1,
       );
     }).toSet();
   }
 
-  Set<Marker> _buildMarkers(List<DiscoveredPlace> places) {
+  Set<Marker> _buildMarkers(List<DiscoveredPlace> places, int selectedRouteIdx) {
     return places
         .where((p) => p.isSelected)
-        .map((p) => Marker(
+        .map(
+          (p) {
+            // Determine hue based on route indices
+            double hue = BitmapDescriptor.hueGreen; // default
+            if (p.onRouteIndices.isNotEmpty) {
+               // Use the first route index consistently (keep it static)
+               hue = _getHueForRoute(p.onRouteIndices.first);
+            }
+
+            return Marker(
               markerId: MarkerId(p.placeId),
               position: LatLng(p.lat, p.lng),
-              icon: BitmapDescriptor.defaultMarkerWithHue(
-                BitmapDescriptor.hueGreen,
-              ),
+              icon: BitmapDescriptor.defaultMarkerWithHue(hue),
               infoWindow: InfoWindow(title: p.name),
-            ))
+            );
+          },
+        )
         .toSet();
+  }
+
+  double _getHueForRoute(int index) {
+    // 80: Lime, 100: Yellow-Green, 120: Green, 140: Forest, 150: Emerald, 160: Dark Green
+    const hues = [80.0, 120.0, 140.0, 160.0, 100.0, 150.0];
+    return hues[index % hues.length];
   }
 
   int _estimateDays(List<DiscoveredPlace> places, RouteOption route) {
@@ -156,24 +199,23 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     List<DiscoveredPlace> selectedPlaces,
     int selectedRouteIdx,
   ) {
-    context.push(
-      '/trip/${widget.trip.id}/generate',
-      extra: {
+    if (mounted) {
+      context.push('/trip/${widget.trip.id}/generate', extra: {
         'trip': widget.trip,
         'stops': widget.stops,
         'vehicle': widget.vehicle,
         'discoveryResult': result,
         'selectedPlaces': selectedPlaces,
         'selectedRouteIndex': selectedRouteIdx,
-        'vibeTags': _vibeSelections.toList(),
-      },
-    );
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final discoveryState = ref.watch(routeDiscoveryProvider);
     final selectedRouteIdx = ref.watch(selectedRouteIndexProvider);
     final places = ref.watch(selectedPlacesProvider);
@@ -198,6 +240,11 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
+          // Auto-zoom to route when data arrives or route changes
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _fitBounds(result, selectedRouteIdx);
+          });
+
           if (places.isEmpty && result.places.isNotEmpty) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
@@ -208,11 +255,6 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
           }
 
           final displayPlaces = places.isNotEmpty ? places : result.places;
-          final selectedCount =
-              displayPlaces.where((p) => p.isSelected).length;
-          final totalCount = displayPlaces
-              .where((p) => p.onRouteIndices.contains(selectedRouteIdx))
-              .length;
 
           final filteredPlaces = displayPlaces.where((p) {
             if (_showLocalSpots && !p.isLocal) return false;
@@ -236,27 +278,38 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
           }).toList();
 
           final categoryCounts = <String, int>{};
+          final categorySelectedCounts = <String, int>{};
           for (final p in allOnRoute) {
             final cat = p.displayCategory;
             categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
+            if (p.isSelected) {
+              categorySelectedCounts[cat] =
+                  (categorySelectedCounts[cat] ?? 0) + 1;
+            }
           }
           final sortedCategoryNames = categoryCounts.keys.toList()
-            ..sort((a, b) =>
-                categoryCounts[b]!.compareTo(categoryCounts[a]!));
+            ..sort((a, b) => (categoryCounts[b] ?? 0).compareTo(categoryCounts[a] ?? 0));
+
+          final selectedCount = allOnRoute.where((p) => p.isSelected).length;
+          final totalCount = allOnRoute.length;
 
           // Sort filtered places by popularity
-          filteredPlaces
-              .sort((a, b) => b.popularityScore.compareTo(a.popularityScore));
+          filteredPlaces.sort(
+            (a, b) => b.popularityScore.compareTo(a.popularityScore),
+          );
 
           final selectedRoute = result.routes.isNotEmpty
-              ? result.routes[
-                  selectedRouteIdx.clamp(0, result.routes.length - 1)]
+              ? result.routes[selectedRouteIdx.clamp(
+                  0,
+                  result.routes.length - 1,
+                )]
               : null;
           final estDays = selectedRoute != null
               ? _estimateDays(displayPlaces, selectedRoute)
               : 1;
-          final exceedsTrip = widget.trip.durationDays != null &&
-              estDays > widget.trip.durationDays!;
+          final exceedsTrip =
+              widget.trip.durationDays != null &&
+              estDays > (widget.trip.durationDays ?? 0);
 
           final center = LatLng(
             (widget.trip.startLat + widget.trip.endLat) / 2,
@@ -266,18 +319,22 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
           return Stack(
             children: [
               // Map
-              GoogleMap(
-                initialCameraPosition:
-                    CameraPosition(target: center, zoom: 7),
-                onMapCreated: (_) {},
-                style: MapStyles.retroPaper,
-                polylines: _buildPolylines(result, selectedRouteIdx),
-                markers: _buildMarkers(displayPlaces),
-                myLocationEnabled: true,
-                myLocationButtonEnabled: false,
-                zoomControlsEnabled: false,
-                mapToolbarEnabled: false,
-                padding: const EdgeInsets.only(bottom: 340),
+              RepaintBoundary(
+                child: GoogleMap(
+                  initialCameraPosition: CameraPosition(target: center, zoom: 7),
+                  onMapCreated: (ctl) {
+                    _mapController = ctl;
+                    _fitBounds(result, selectedRouteIdx);
+                  },
+                  style: MapStyles.retroPaper,
+                  polylines: _buildPolylines(result, selectedRouteIdx),
+                  markers: _buildMarkers(displayPlaces, selectedRouteIdx),
+                  myLocationEnabled: true,
+                  myLocationButtonEnabled: false,
+                  zoomControlsEnabled: false,
+                  mapToolbarEnabled: false,
+                  padding: const EdgeInsets.only(bottom: 340),
+                ),
               ),
 
               // Back button
@@ -298,25 +355,26 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   child: _RouteSelector(
                     routes: result.routes,
                     selectedIndex: selectedRouteIdx,
-                    onSelected: (i) => ref
-                        .read(selectedRouteIndexProvider.notifier)
-                        .state = i,
+                    onSelected: (i) =>
+                        ref.read(selectedRouteIndexProvider.notifier).state = i,
                   ),
                 ),
 
               // Bottom sheet
               DraggableScrollableSheet(
+                controller: _sheetController,
                 initialChildSize: 0.45,
-                minChildSize: 0.12,
+                minChildSize: 0.15,
                 maxChildSize: 0.88,
                 snap: true,
-                snapSizes: const [0.12, 0.45, 0.88],
+                snapSizes: const [0.15, 0.45, 0.88],
                 builder: (context, scrollController) {
                   return Container(
                     decoration: BoxDecoration(
                       color: colorScheme.surface,
                       borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(24)),
+                        top: Radius.circular(24),
+                      ),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withAlpha(25),
@@ -332,7 +390,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                         SliverToBoxAdapter(
                           child: Center(
                             child: Padding(
-                              padding: const EdgeInsets.only(top: 10, bottom: 4),
+                              padding: const EdgeInsets.only(
+                                top: 10,
+                                bottom: 4,
+                              ),
                               child: Container(
                                 width: 36,
                                 height: 4,
@@ -360,96 +421,120 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                         // Search + Tourist/Local toggle
                         SliverToBoxAdapter(
                           child: Padding(
-                            padding:
-                                const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: SizedBox(
-                                    height: 40,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withAlpha(isDark ? 30 : 10),
+                                          blurRadius: 20,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
                                     child: TextField(
-                                      onChanged: (v) =>
-                                          setState(() => _searchQuery = v),
+                                      onChanged: (v) => setState(() => _searchQuery = v),
                                       decoration: InputDecoration(
                                         hintText: 'Search places...',
-                                        hintStyle:
-                                            theme.textTheme.bodySmall?.copyWith(
-                                          color: colorScheme.onSurfaceVariant
-                                              .withAlpha(120),
-                                        ),
-                                        prefixIcon: Icon(
-                                          Icons.search_rounded,
-                                          size: 18,
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
+                                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
                                         filled: true,
-                                        fillColor: colorScheme
-                                            .surfaceContainerHighest
-                                            .withAlpha(80),
+                                        fillColor: isDark 
+                                            ? colorScheme.surfaceContainerHighest.withAlpha(80) 
+                                            : Colors.white,
                                         border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(16),
                                           borderSide: BorderSide.none,
                                         ),
                                         enabledBorder: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                          borderSide: BorderSide.none,
+                                          borderRadius: BorderRadius.circular(16),
+                                          borderSide: BorderSide(
+                                            color: colorScheme.outlineVariant.withAlpha(isDark ? 80 : 100),
+                                          ),
                                         ),
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                                horizontal: 12),
-                                        isDense: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                                       ),
-                                      style: theme.textTheme.bodySmall,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 12),
                                 _SpotToggle(
                                   isLocal: _showLocalSpots,
-                                  onChanged: (v) =>
-                                      setState(() => _showLocalSpots = v),
+                                  onChanged: (v) => setState(() => _showLocalSpots = v),
                                 ),
                               ],
                             ),
                           ),
                         ),
 
+                        // Section removed: Standalone "Select All / Deselect All" row
+
+
                         // Category filter chips
                         SliverToBoxAdapter(
                           child: SizedBox(
-                            height: 42,
+                            height: 48,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 4),
-                              itemCount: sortedCategoryNames.length + 1,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 6),
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              itemCount: sortedCategoryNames.length + 2, // 1 for "All", N for categories, 1 for Toggle
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
                               itemBuilder: (context, i) {
-                                if (i == 0) {
-                                  final isActive = _activeCategory == null;
-                                  return _CategoryChip(
-                                    label: 'All',
-                                    count: allOnRoute.length,
-                                    icon: Icons.apps_rounded,
+                                final allSelected = filteredPlaces.isNotEmpty && 
+                                    filteredPlaces.every((p) => p.isSelected);
+                                final toggle = _SelectionToggle(
+                                  allSelected: allSelected,
+                                  onTap: () {
+                                    final fpIds = filteredPlaces.map((e) => e.placeId).toSet();
+                                    ref.read(selectedPlacesProvider.notifier).setSelectionWhere(
+                                          (p) => fpIds.contains(p.placeId),
+                                          !allSelected,
+                                        );
+                                  },
+                                );
+
+                                // Pre-build the ordered sequence for this frame
+                                final widgets = <Widget>[];
+                                
+                                // 1. "All" chip
+                                final isAllActive = _activeCategory == null;
+                                widgets.add(_CategoryChip(
+                                  label: 'All',
+                                  count: allOnRoute.length,
+                                  icon: Icons.apps_rounded,
+                                  isActive: isAllActive,
+                                  onTap: () =>
+                                      setState(() => _activeCategory = null),
+                                ));
+                                if (isAllActive) widgets.add(toggle);
+
+                                // 2. Category chips
+                                for (final cat in sortedCategoryNames) {
+                                  final isActive = _activeCategory == cat;
+                                  final selectedInCategory =
+                                      categorySelectedCounts[cat] ?? 0;
+                                  
+                                  widgets.add(_CategoryChip(
+                                    label: cat,
+                                    count: categoryCounts[cat] ?? 0,
+                                    selectedCount: selectedInCategory,
+                                    icon: _categoryIcons[cat] ?? Icons.place_rounded,
                                     isActive: isActive,
                                     onTap: () => setState(
-                                        () => _activeCategory = null),
-                                  );
+                                      () => _activeCategory = isActive ? null : cat,
+                                    ),
+                                  ));
+                                  if (isActive) widgets.add(toggle);
                                 }
-                                final cat = sortedCategoryNames[i - 1];
-                                final isActive = _activeCategory == cat;
-                                return _CategoryChip(
-                                  label: cat,
-                                  count: categoryCounts[cat]!,
-                                  icon: _categoryIcons[cat] ??
-                                      Icons.place_rounded,
-                                  isActive: isActive,
-                                  onTap: () => setState(
-                                      () => _activeCategory = isActive ? null : cat),
-                                );
+
+                                if (i < widgets.length) return widgets[i];
+                                return const SizedBox.shrink();
                               },
                             ),
                           ),
@@ -460,7 +545,9 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                  vertical: 48, horizontal: 32),
+                                vertical: 48,
+                                horizontal: 32,
+                              ),
                               child: Column(
                                 children: [
                                   Icon(
@@ -476,16 +563,14 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                     _showLocalSpots
                                         ? 'No hidden gems found'
                                         : 'No places found',
-                                    style:
-                                        theme.textTheme.bodyMedium?.copyWith(
+                                    style: theme.textTheme.bodyMedium?.copyWith(
                                       color: colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     'Try a different route or filter',
-                                    style:
-                                        theme.textTheme.bodySmall?.copyWith(
+                                    style: theme.textTheme.bodySmall?.copyWith(
                                       color: colorScheme.onSurfaceVariant
                                           .withAlpha(120),
                                     ),
@@ -497,30 +582,45 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                         else
                           SliverPadding(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 4),
+                              horizontal: 16,
+                              vertical: 4,
+                            ),
                             sliver: SliverList(
                               delegate: SliverChildBuilderDelegate(
                                 (context, index) {
                                   final place = filteredPlaces[index];
-                                  return Padding(
-                                    padding:
-                                        const EdgeInsets.only(bottom: 8),
-                                    child: _PlaceCard(
-                                      place: place,
-                                      onToggle: () => ref
-                                          .read(selectedPlacesProvider
-                                              .notifier)
-                                          .togglePlace(place.placeId),
-                                      onTap: () {
-                                        showModalBottomSheet(
-                                          context: context,
-                                          isScrollControlled: true,
-                                          backgroundColor:
-                                              Colors.transparent,
-                                          builder: (_) => PlaceDetailSheet(
-                                              place: place),
-                                        );
-                                      },
+                                  return TweenAnimationBuilder<double>(
+                                    key: ValueKey('${place.placeId}_${_activeCategory}_$_showLocalSpots'),
+                                    tween: Tween(begin: 0, end: 1),
+                                    duration: const Duration(milliseconds: 400),
+                                    curve: Curves.easeOutCubic,
+                                    builder: (context, value, child) {
+                                      return Opacity(
+                                        opacity: value,
+                                        child: Transform.translate(
+                                          offset: Offset(0, 20 * (1 - value)),
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: _PlaceCard(
+                                        place: place,
+                                        routeSummary: selectedRoute?.summary,
+                                        onToggle: () => ref
+                                            .read(selectedPlacesProvider.notifier)
+                                            .togglePlace(place.placeId),
+                                        onTap: () {
+                                          showModalBottomSheet(
+                                            context: context,
+                                            isScrollControlled: true,
+                                            backgroundColor: Colors.transparent,
+                                            builder: (_) =>
+                                                PlaceDetailSheet(place: place),
+                                          );
+                                        },
+                                      ),
                                     ),
                                   );
                                 },
@@ -530,89 +630,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             ),
                           ),
 
-                        // Vibe tags
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding:
-                                const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(Icons.auto_awesome_rounded,
-                                        size: 14,
-                                        color: colorScheme.primary),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      'Trip Vibe',
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      'optional',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                        color: colorScheme.onSurfaceVariant
-                                            .withAlpha(120),
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: _vibeOptions.map((vibe) {
-                                    final isVSelected =
-                                        _vibeSelections.contains(vibe);
-                                    return FilterChip(
-                                      label: Text(
-                                        vibe,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                          color: isVSelected
-                                              ? colorScheme.primary
-                                              : colorScheme
-                                                  .onSurfaceVariant,
-                                          fontWeight: isVSelected
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                        ),
-                                      ),
-                                      selected: isVSelected,
-                                      onSelected: (v) {
-                                        setState(() {
-                                          if (v) {
-                                            _vibeSelections.add(vibe);
-                                          } else {
-                                            _vibeSelections.remove(vibe);
-                                          }
-                                        });
-                                      },
-                                      showCheckmark: false,
-                                      visualDensity: VisualDensity.compact,
-                                      materialTapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      side: BorderSide.none,
-                                      backgroundColor: colorScheme.surfaceContainerHighest.withAlpha(120),
-                                      selectedColor: colorScheme.primary.withAlpha(35),
-                                      elevation: 0,
-                                      shadowColor: Colors.transparent,
-                                    );
-                                  }).toList(),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        const SliverToBoxAdapter(
-                            child: SizedBox(height: 100)),
+                        const SliverToBoxAdapter(child: SizedBox(height: 100)),
                       ],
                     ),
                   );
@@ -624,67 +642,124 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: ClipRect(
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                     child: Container(
                       padding: EdgeInsets.fromLTRB(
                         20,
-                        12,
+                        14,
                         20,
-                        MediaQuery.of(context).padding.bottom + 12,
+                        MediaQuery.of(context).padding.bottom + 14,
                       ),
                       decoration: BoxDecoration(
-                        color: colorScheme.surface.withAlpha(230),
-                        border: Border(
-                          top: BorderSide(
-                            color: colorScheme.outlineVariant.withAlpha(60),
+                        color: colorScheme.surface.withAlpha(220),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: colorScheme.shadow.withAlpha(20),
+                            blurRadius: 16,
+                            offset: const Offset(0, -4),
                           ),
-                        ),
+                        ],
                       ),
                       child: Row(
                         children: [
-                          // Summary column
+                          // Tap to expand sheet
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
-                                  style: theme.textTheme.titleSmall
-                                      ?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                if (selectedRoute != null)
-                                  Text(
-                                    '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}',
-                                    style: theme.textTheme.bodySmall
-                                        ?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                _sheetController.animateTo(
+                                  0.45,
+                                  duration: const Duration(milliseconds: 350),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              },
+                              child: Row(
+                                children: [
+                                  // Stop count badge
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: selectedCount > 0
+                                          ? colorScheme.primary
+                                          : colorScheme.surfaceContainerHighest,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '$selectedCount',
+                                        style: theme.textTheme.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          color: selectedCount > 0
+                                              ? Colors.white
+                                              : colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                              ],
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          selectedCount > 0
+                                              ? '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected'
+                                              : 'Tap places to add',
+                                          style: theme.textTheme.labelLarge?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        if (selectedRoute != null)
+                                          Text(
+                                            '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}',
+                                            style: theme.textTheme.bodySmall?.copyWith(
+                                              color: colorScheme.onSurfaceVariant,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.keyboard_arrow_up_rounded,
+                                    size: 20,
+                                    color: colorScheme.onSurfaceVariant.withAlpha(120),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
-                          FilledButton.icon(
+                          TravelButton(
+                            label: 'Generate Plan',
+                            icon: Icons.auto_awesome_rounded,
+                            variant: TravelButtonVariant.primary,
+                            size: TravelButtonSize.medium,
                             onPressed: selectedCount > 0
                                 ? () {
                                     final selected = ref
-                                        .read(selectedPlacesProvider
-                                            .notifier)
-                                        .selectedPlaces;
+                                        .read(selectedPlacesProvider)
+                                        .where(
+                                          (p) =>
+                                              p.isSelected &&
+                                              p.onRouteIndices.contains(
+                                                selectedRouteIdx,
+                                              ),
+                                        )
+                                        .toList();
                                     _navigateToGenerator(
-                                        result, selected, selectedRouteIdx);
+                                      result,
+                                      selected,
+                                      selectedRouteIdx,
+                                    );
                                   }
                                 : null,
-                            icon: const Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 18),
-                            label: const Text('Generate Plan'),
                           ),
                         ],
                       ),
@@ -726,7 +801,7 @@ class _LoadingViewState extends State<_LoadingView>
   bool _showCancelOptions = false;
   int _estimatedSeconds = 10;
   int _secondsPassed = 0;
-  
+
   final List<String> _engagingMessages = [
     'Plotting the perfect course...',
     'Finding hidden gems nearby...',
@@ -752,7 +827,8 @@ class _LoadingViewState extends State<_LoadingView>
   void _calculateEstimation() {
     // Rough straight-line distance
     final p = 0.017453292519943295;
-    final a = 0.5 -
+    final a =
+        0.5 -
         cos((widget.trip.endLat - widget.trip.startLat) * p) / 2 +
         cos(widget.trip.startLat * p) *
             cos(widget.trip.endLat * p) *
@@ -772,7 +848,7 @@ class _LoadingViewState extends State<_LoadingView>
     Future.doWhile(() async {
       await Future.delayed(const Duration(seconds: 1));
       if (!mounted) return false;
-      
+
       setState(() {
         _secondsPassed++;
         if (_secondsPassed % 3 == 0) {
@@ -860,9 +936,14 @@ class _LoadingViewState extends State<_LoadingView>
               ),
               const SizedBox(height: 32),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
-                  color: widget.colorScheme.surfaceContainerHighest.withAlpha(100),
+                  color: widget.colorScheme.surfaceContainerHighest.withAlpha(
+                    100,
+                  ),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Column(
@@ -870,9 +951,11 @@ class _LoadingViewState extends State<_LoadingView>
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.timer_outlined, 
-                            size: 16, 
-                            color: widget.colorScheme.primary),
+                        Icon(
+                          Icons.timer_outlined,
+                          size: 16,
+                          color: widget.colorScheme.primary,
+                        ),
                         const SizedBox(width: 8),
                         Text(
                           _secondsPassed < _estimatedSeconds
@@ -890,8 +973,12 @@ class _LoadingViewState extends State<_LoadingView>
                       ClipRRect(
                         borderRadius: BorderRadius.circular(4),
                         child: LinearProgressIndicator(
-                          value: (_secondsPassed / _estimatedSeconds).clamp(0.0, 0.95),
-                          backgroundColor: widget.colorScheme.outlineVariant.withAlpha(50),
+                          value: (_secondsPassed / _estimatedSeconds).clamp(
+                            0.0,
+                            0.95,
+                          ),
+                          backgroundColor: widget.colorScheme.outlineVariant
+                              .withAlpha(50),
                           color: widget.colorScheme.primary,
                           minHeight: 4,
                         ),
@@ -951,16 +1038,19 @@ class _ErrorView extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Icon(Icons.cloud_off_rounded,
-                size: 56, color: colorScheme.error.withAlpha(180)),
+            Icon(
+              Icons.cloud_off_rounded,
+              size: 56,
+              color: colorScheme.error.withAlpha(180),
+            ),
             const SizedBox(height: 16),
-            Text('Something went wrong',
-                style: theme.textTheme.titleMedium),
+            Text('Something went wrong', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
               error,
               style: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant),
+                color: colorScheme.onSurfaceVariant,
+              ),
               textAlign: TextAlign.center,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
@@ -1025,7 +1115,7 @@ class _RouteSelector extends StatelessWidget {
   final int selectedIndex;
   final void Function(int) onSelected;
 
-  static const _colors = [AppTheme.teal, AppTheme.terraCotta, AppTheme.mustard];
+  static const _colors = [AppTheme.limeGreen, AppTheme.darkGreen, AppTheme.softGreen];
 
   @override
   Widget build(BuildContext context) {
@@ -1037,71 +1127,86 @@ class _RouteSelector extends StatelessWidget {
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
         child: Container(
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-            color: colorScheme.surface.withAlpha(210),
+            color: Colors.white,
             borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: Colors.black.withAlpha(20),
+              width: 1,
+            ),
             boxShadow: [
               BoxShadow(
-                color: colorScheme.shadow.withAlpha(25),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
+                color: Colors.black.withAlpha(40),
+                blurRadius: 15,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
-            children: List.generate(routes.length, (i) {
-              final isActive = i == selectedIndex;
-              final color = _colors[i % _colors.length];
-              return GestureDetector(
-                onTap: () => onSelected(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isActive ? color.withAlpha(50) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: isActive
-                        ? [
-                            BoxShadow(
-                              color: color.withAlpha(40),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(routes.length, (i) {
+                  final isActive = i == selectedIndex;
+                  final color = _colors[i % _colors.length];
+                  return GestureDetector(
+                    onTap: () => onSelected(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? color.withAlpha(50)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        boxShadow: isActive
+                            ? [
+                                BoxShadow(
+                                  color: color.withAlpha(40),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: color,
+                              borderRadius: BorderRadius.circular(2),
                             ),
-                          ]
-                        : null,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 3,
-                        decoration: BoxDecoration(
-                          color: color,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            routes[i].distance,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9.5,
+                              fontWeight: isActive
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                              color: isActive
+                                  ? AppTheme.darkGreen 
+                                  : colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        routes[i].distance,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 9,
-                          fontWeight:
-                              isActive ? FontWeight.w700 : FontWeight.w500,
-                          color: isActive
-                              ? color
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
+                    ),
+                  );
+                }),
+              ),
+            ],
           ),
         ),
       ),
@@ -1150,12 +1255,10 @@ class _SheetHeader extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (route != null)
+              if (route != null && route!.summary.isNotEmpty)
                 Flexible(
                   child: Text(
-                    route!.summary.isNotEmpty
-                        ? 'via ${route!.summary}'
-                        : '',
+                    'via ${route!.summary}',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: colorScheme.onSurfaceVariant.withAlpha(140),
                     ),
@@ -1174,22 +1277,21 @@ class _SheetHeader extends StatelessWidget {
               _StatPill(
                 icon: Icons.place_rounded,
                 label: '$selectedCount / $totalCount',
-                color: colorScheme.primary,
-                bgColor: colorScheme.primaryContainer.withAlpha(80),
+                color: AppTheme.darkGreen,
+                bgColor: AppTheme.softGreen.withAlpha(150),
               ),
               _StatPill(
                 icon: Icons.schedule_rounded,
                 label: '~$estDays day${estDays > 1 ? 's' : ''}',
-                color: colorScheme.primary,
-                bgColor: colorScheme.primaryContainer.withAlpha(80),
+                color: AppTheme.darkGreen,
+                bgColor: AppTheme.softGreen.withAlpha(150),
               ),
               if (route != null)
                 _StatPill(
                   icon: Icons.straighten_rounded,
                   label: route!.distance,
                   color: colorScheme.onSurfaceVariant,
-                  bgColor:
-                      colorScheme.surfaceContainerHighest.withAlpha(120),
+                  bgColor: colorScheme.surfaceContainerHighest.withAlpha(120),
                 ),
               if (exceedsTrip)
                 _StatPill(
@@ -1224,24 +1326,38 @@ class _StatPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: color.withAlpha(40),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: color.withAlpha(10),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 6),
           Text(
             label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 11,
-                ),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: 11,
+              letterSpacing: 0.2,
+            ),
           ),
         ],
       ),
@@ -1260,28 +1376,62 @@ class _SpotToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final cs = theme.colorScheme;
+    final isDark = cs.brightness == Brightness.dark;
 
     return Container(
-      height: 40,
+      width: 164,
+      height: 44,
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withAlpha(80),
-        borderRadius: BorderRadius.circular(12),
+        color: isDark 
+            ? cs.surfaceContainerHighest.withAlpha(80) 
+            : cs.surfaceContainerHighest.withAlpha(120),
+        borderRadius: BorderRadius.circular(22),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
         children: [
-          _ToggleTab(
-            label: 'Tourist',
-            icon: Icons.photo_camera_rounded,
-            isActive: !isLocal,
-            onTap: () => onChanged(false),
+          // Animated slider
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOutCubic,
+            alignment: isLocal ? Alignment.centerRight : Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: isDark ? cs.primary : Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withAlpha(30),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          _ToggleTab(
-            label: 'Local',
-            icon: Icons.explore_rounded,
-            isActive: isLocal,
-            onTap: () => onChanged(true),
+          // Labels
+          // Labels
+          Positioned.fill(
+            child: Row(
+              children: [
+                _ToggleItem(
+                  label: 'Tourist',
+                  icon: Icons.photo_camera_rounded,
+                  selected: !isLocal,
+                  onTap: () => onChanged(false),
+                ),
+                _ToggleItem(
+                  label: 'Local',
+                  icon: Icons.explore_rounded,
+                  selected: isLocal,
+                  onTap: () => onChanged(true),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1289,65 +1439,52 @@ class _SpotToggle extends StatelessWidget {
   }
 }
 
-class _ToggleTab extends StatelessWidget {
-  const _ToggleTab({
+class _ToggleItem extends StatelessWidget {
+  const _ToggleItem({
     required this.label,
     required this.icon,
-    required this.isActive,
+    required this.selected,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
-  final bool isActive;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final cs = theme.colorScheme;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive ? colorScheme.primary.withAlpha(30) : colorScheme.surfaceContainerHighest.withAlpha(100),
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: isActive
-              ? [
-                  BoxShadow(
-                    color: colorScheme.primary.withAlpha(35),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 13,
-              color: isActive
-                  ? colorScheme.primary
-                  : colorScheme.onSurfaceVariant.withAlpha(140),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 11,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                color: isActive
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant.withAlpha(140),
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: selected 
+                    ? (cs.brightness == Brightness.dark ? Colors.white : AppTheme.darkGreen) 
+                    : cs.onSurfaceVariant.withAlpha(150),
               ),
-            ),
-          ],
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  fontSize: 11,
+                  color: selected 
+                      ? (cs.brightness == Brightness.dark ? Colors.white : AppTheme.darkGreen) 
+                      : cs.onSurfaceVariant.withAlpha(150),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1361,6 +1498,7 @@ class _CategoryChip extends StatelessWidget {
   const _CategoryChip({
     required this.label,
     required this.count,
+    this.selectedCount = 0,
     required this.icon,
     required this.isActive,
     required this.onTap,
@@ -1368,6 +1506,7 @@ class _CategoryChip extends StatelessWidget {
 
   final String label;
   final int count;
+  final int selectedCount;
   final IconData icon;
   final bool isActive;
   final VoidCallback onTap;
@@ -1380,20 +1519,26 @@ class _CategoryChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: const Duration(milliseconds: 250),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: isActive
-              ? colorScheme.primary.withAlpha(30)
-              : colorScheme.surfaceContainerHighest.withAlpha(80),
-          borderRadius: BorderRadius.circular(20),
+              ? colorScheme.primary
+              : colorScheme.surfaceContainerHighest.withAlpha(100),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: isActive 
+                ? colorScheme.primary 
+                : colorScheme.outlineVariant.withAlpha(80),
+            width: 1,
+          ),
           boxShadow: isActive
               ? [
                   BoxShadow(
-                    color: colorScheme.primary.withAlpha(40),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
+                    color: colorScheme.primary.withAlpha(60),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
                   ),
                 ]
               : null,
@@ -1403,40 +1548,45 @@ class _CategoryChip extends StatelessWidget {
           children: [
             Icon(
               icon,
-              size: 14,
+              size: 16,
               color: isActive
-                  ? colorScheme.primary
-                  : colorScheme.onSurfaceVariant,
+                  ? Colors.white
+                  : AppTheme.darkGreen.withAlpha(180),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 8),
             Text(
               label == 'All' ? 'All' : _shortLabel(label),
               style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 11,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                color: isActive
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
+                fontSize: 12,
+                fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                color: isActive ? Colors.white : AppTheme.darkGreen,
               ),
             ),
-            const SizedBox(width: 4),
+            
+            // Unified Count Badge
+            const SizedBox(width: 8),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: isActive
-                    ? colorScheme.primary.withAlpha(30)
-                    : colorScheme.onSurfaceVariant.withAlpha(20),
-                borderRadius: BorderRadius.circular(6),
+                    ? Colors.white.withAlpha(50)
+                    : (selectedCount > 0 
+                        ? AppTheme.softGreen.withAlpha(200) 
+                        : colorScheme.onSurfaceVariant.withAlpha(25)),
+                borderRadius: BorderRadius.circular(10),
+                border: selectedCount > 0 && !isActive
+                    ? Border.all(color: AppTheme.darkGreen.withAlpha(40), width: 1)
+                    : null,
               ),
               child: Text(
-                '$count',
+                selectedCount > 0 ? '$selectedCount/$count' : '$count',
                 style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 10,
+                  letterSpacing: 0.5,
+                  fontWeight: selectedCount > 0 || isActive ? FontWeight.w900 : FontWeight.w700,
                   color: isActive
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
+                      ? Colors.white
+                      : (selectedCount > 0 ? AppTheme.darkGreen : colorScheme.onSurfaceVariant),
                 ),
               ),
             ),
@@ -1453,237 +1603,428 @@ class _CategoryChip extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Place card — clean minimal design
+// Dynamic Selection Toggle (Animated + / -)
 // ---------------------------------------------------------------------------
-class _PlaceCard extends StatelessWidget {
-  const _PlaceCard({
-    required this.place,
-    required this.onToggle,
-    required this.onTap,
-  });
-
-  final DiscoveredPlace place;
-  final VoidCallback onToggle;
+class _SelectionToggle extends StatelessWidget {
+  const _SelectionToggle({required this.allSelected, required this.onTap});
+  final bool allSelected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final selected = place.isSelected;
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
+        duration: const Duration(milliseconds: 300),
         curve: Curves.easeOutCubic,
+        width: 40,
+        height: 40,
         decoration: BoxDecoration(
-          color: selected
-              ? colorScheme.primaryContainer.withAlpha(30)
-              : colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(16),
+          color: allSelected 
+              ? AppTheme.darkGreen.withAlpha(isDark ? 50 : 30) 
+              : (isDark ? cs.surfaceContainerHighest.withAlpha(80) : Colors.white),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: allSelected ? AppTheme.darkGreen : cs.outlineVariant.withAlpha(100),
+            width: 1.5,
+          ),
+          boxShadow: [
+            if (allSelected)
+              BoxShadow(
+                color: AppTheme.darkGreen.withAlpha(50),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+          ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              // Photo with selection overlay
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: SizedBox(
-                      width: 64,
-                      height: 64,
-                      child: place.photoReference != null
-                          ? CachedNetworkImage(
-                              imageUrl: PlacesService().getPlacePhotoUrl(
-                                photoReference: place.photoReference!,
-                                maxWidth: 120,
-                              ),
-                              fit: BoxFit.cover,
-                              memCacheWidth: 128,
-                              memCacheHeight: 128,
-                              placeholder: (_, __) => Container(
-                                color: colorScheme.surfaceContainerHighest,
-                              ),
-                              errorWidget: (_, __, ___) =>
-                                  _PhotoPlaceholder(colorScheme: colorScheme),
-                            )
-                          : _PhotoPlaceholder(colorScheme: colorScheme),
-                    ),
-                  ),
-                  // Selected check on image
-                  if (selected)
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: colorScheme.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check_rounded,
-                          size: 12,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-
-              const SizedBox(width: 10),
-
-              // Info
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // Name + must visit
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            place.name,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurface,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (place.isMustVisit) ...[
-                          const SizedBox(width: 5),
-                          Icon(Icons.auto_awesome_rounded,
-                              size: 12, color: AppTheme.mustard),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    // Rating + distance
-                    Row(
-                      children: [
-                        if (place.rating != null) ...[
-                          Icon(Icons.star_rounded,
-                              size: 12,
-                              color: const Color(0xFFFFC107)),
-                          const SizedBox(width: 2),
-                          Text(
-                            place.rating!.toStringAsFixed(1),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (place.userRatingsTotal != null) ...[
-                            const SizedBox(width: 1),
-                            Text(
-                              '(${_formatCount(place.userRatingsTotal!)})',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 9,
-                                color: colorScheme.onSurfaceVariant
-                                    .withAlpha(120),
-                              ),
-                            ),
-                          ],
-                          _dot(colorScheme),
-                        ],
-                        Text(
-                          '${place.distanceFromRouteKm.toStringAsFixed(0)} km away',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 10,
-                            color:
-                                colorScheme.onSurfaceVariant.withAlpha(160),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-
-              // Toggle — minimal pill
-              GestureDetector(
-                onTap: onToggle,
-                behavior: HitTestBehavior.opaque,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 4, vertical: 8),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? colorScheme.primary
-                          : colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      selected ? 'Added' : 'Add',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: selected
-                            ? Colors.white
-                            : colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          transitionBuilder: (child, anim) => ScaleTransition(
+            scale: anim,
+            child: RotationTransition(
+              turns: Tween<double>(begin: 0.5, end: 1.0).animate(anim),
+              child: child,
+            ),
+          ),
+          child: Icon(
+            allSelected ? Icons.remove_rounded : Icons.add_rounded,
+            key: ValueKey(allSelected),
+            size: 20,
+            color: allSelected ? AppTheme.darkGreen : cs.onSurfaceVariant,
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _dot(ColorScheme cs) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Container(
-        width: 3,
-        height: 3,
+// ---------------------------------------------------------------------------
+// Place card — premium full-width hero design
+// ---------------------------------------------------------------------------
+class _PlaceCard extends StatefulWidget {
+  const _PlaceCard({
+    required this.place,
+    required this.onToggle,
+    required this.onTap,
+    this.routeSummary,
+  });
+
+  final DiscoveredPlace place;
+  final VoidCallback onToggle;
+  final VoidCallback onTap;
+  final String? routeSummary;
+
+  @override
+  State<_PlaceCard> createState() => _PlaceCardState();
+}
+
+class _PlaceCardState extends State<_PlaceCard> {
+  Color? _extractedColor;
+
+  @override
+  void initState() {
+    super.initState();
+    _updatePalette();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlaceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.place.photoReference != widget.place.photoReference) {
+      _updatePalette();
+    }
+  }
+
+  Future<void> _updatePalette() async {
+    if (widget.place.photoReference == null) return;
+
+    final imageUrl = PlacesService().getPlacePhotoUrl(
+      photoReference: widget.place.photoReference!,
+      maxWidth: 100, // Small for fast processing
+    );
+
+    try {
+      final palette = await PaletteCacheService().getPalette(
+        NetworkImage(imageUrl),
+        widget.place.placeId,
+      );
+
+      if (mounted) {
+        setState(() {
+          // Choose the most vibrant color, fall back to dominant
+          _extractedColor = palette.vibrantColor?.color ?? 
+                           palette.darkVibrantColor?.color ?? 
+                           palette.dominantColor?.color;
+        });
+      }
+    } catch (_) {
+      // Fallback to category tint
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final selected = widget.place.isSelected;
+    final isDark = cs.brightness == Brightness.dark;
+
+    return GestureDetector(
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: cs.onSurfaceVariant.withAlpha(100),
-          shape: BoxShape.circle,
+          color: _getFinalTint(widget.place.category),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [
+            BoxShadow(
+              color: selected
+                  ? AppTheme.darkGreen.withAlpha(isDark ? 50 : 40)
+                  : cs.shadow.withAlpha(isDark ? 30 : 12),
+              blurRadius: selected ? 18 : 10,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Immersive Image Area ───────────────────────────────────────────
+            Stack(
+              children: [
+                Hero(
+                  tag: 'place_photo_${widget.place.placeId}',
+                  child: ClipRRect(
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                    child: SizedBox(
+                      height: 125,
+                      width: double.infinity,
+                      child: widget.place.photoReference != null
+                          ? CachedNetworkImage(
+                              imageUrl: PlacesService().getPlacePhotoUrl(
+                                photoReference: widget.place.photoReference ?? '',
+                                maxWidth: 600,
+                              ),
+                              fit: BoxFit.cover,
+                              memCacheWidth: 600,
+                              placeholder: (_, _) => _HeroPlaceholder(cs: cs),
+                              errorWidget: (_, _, _) => _HeroPlaceholder(cs: cs),
+                            )
+                          : _HeroPlaceholder(cs: cs),
+                    ),
+                  ),
+                ),
+                
+                // Top badges (floating over image)
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  right: 12,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _Badge(
+                        label: widget.place.displayCategory.toUpperCase(),
+                        bg: Colors.black.withAlpha(120),
+                        fg: Colors.white,
+                        fontSize: 8,
+                        letterSpacing: 0.5,
+                      ),
+                      if (widget.place.priceLevel != null && (widget.place.priceLevel ?? 0) > 0)
+                        _Badge(
+                          label: '₹' * (widget.place.priceLevel ?? 0),
+                          bg: const Color(0xFF2E7D32).withAlpha(200),
+                          fg: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                        ),
+                    ],
+                  ),
+                ),
+
+                // Selection Button (Floating over image corner)
+                Positioned(
+                  bottom: 10,
+                  right: 10,
+                  child: GestureDetector(
+                    onTap: widget.onToggle,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 300),
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: selected ? AppTheme.darkGreen : Colors.white.withAlpha(220),
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withAlpha(30),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        selected ? Icons.check_rounded : Icons.add_rounded,
+                        size: 20,
+                        color: selected ? Colors.white : AppTheme.darkGreen,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // ── Content Area ───────────────────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.place.name,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: cs.onSurface,
+                            fontSize: 16,
+                            height: 1.2,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (widget.place.rating != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _oldMustard.withAlpha(30),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.star_rounded, size: 12, color: _oldMustard),
+                              const SizedBox(width: 4),
+                              Text(
+                                (widget.place.rating ?? 0.0).toStringAsFixed(1),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: theme.brightness == Brightness.dark 
+                                      ? _oldMustard 
+                                      : const Color(0xFF7A5C00),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.near_me_rounded,
+                        size: 12,
+                        color: cs.onSurfaceVariant.withAlpha(150),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${widget.place.distanceFromRouteKm.toStringAsFixed(1)} km off route',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (widget.place.openNow != null)
+                        Text(
+                          (widget.place.openNow ?? false) ? 'OPEN NOW' : 'CLOSED',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: (widget.place.openNow ?? false)
+                                ? const Color(0xFF2E7D32)
+                                : const Color(0xFFC62828),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  String _formatCount(int count) {
-    if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}k';
-    return count.toString();
+  Color _getFinalTint(String? category) {
+    if (_extractedColor != null) {
+      return _extractedColor!.withValues(alpha: 0.1); // Using new withValues for premium smoothness
+    }
+    return _getCategoryTint(category);
+  }
+
+  Color _getCategoryTint(String? category) {
+    switch (category) {
+      case 'park':
+      case 'nature':
+        return AppTheme.softGreen.withAlpha(25);
+      case 'temple':
+        return const Color(0xFFD97B58).withAlpha(20);
+      case 'museum':
+        return const Color(0xFF8D7F7D).withAlpha(20);
+      case 'attraction':
+        return const Color(0xFF6A99A8).withAlpha(20);
+      case 'poi':
+        return const Color(0xFFE8B730).withAlpha(15);
+      default:
+        return Colors.white;
+    }
   }
 }
 
 // ---------------------------------------------------------------------------
-// Photo placeholder
+// Small pill badge used inside the place card
 // ---------------------------------------------------------------------------
-class _PhotoPlaceholder extends StatelessWidget {
-  const _PhotoPlaceholder({required this.colorScheme});
-  final ColorScheme colorScheme;
+class _Badge extends StatelessWidget {
+  const _Badge({
+    required this.label,
+    required this.bg,
+    required this.fg,
+    this.fontSize = 10,
+    this.fontWeight = FontWeight.w500,
+    this.letterSpacing = 0.0,
+  });
+
+  final String label;
+  final Color bg;
+  final Color fg;
+  final double fontSize;
+  final FontWeight fontWeight;
+  final double letterSpacing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: fontSize,
+              fontWeight: fontWeight,
+              color: fg,
+              letterSpacing: letterSpacing,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hero-sized photo placeholder
+// ---------------------------------------------------------------------------
+class _HeroPlaceholder extends StatelessWidget {
+  const _HeroPlaceholder({required this.cs});
+  final ColorScheme cs;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: colorScheme.surfaceContainerHighest,
+      color: cs.surfaceContainerHighest,
       child: Center(
         child: Icon(
           Icons.landscape_rounded,
-          size: 22,
-          color: colorScheme.onSurfaceVariant.withAlpha(60),
+          size: 48,
+          color: cs.onSurfaceVariant.withAlpha(50),
         ),
       ),
     );
   }
 }
+
+

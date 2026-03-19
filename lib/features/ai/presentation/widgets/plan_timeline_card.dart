@@ -230,11 +230,13 @@ class PlanTimelineCard extends StatelessWidget {
             children: [
               Icon(Icons.more_vert_rounded, size: 14, color: eventColor.withAlpha(120)),
               const SizedBox(width: 4),
-              Text(
-                title,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant.withAlpha(180),
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant.withAlpha(180),
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
