@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
+import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
@@ -57,17 +58,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   @override
   void initState() {
     super.initState();
-    _locateUser();
-  }
-
-  Future<void> _locateUser() async {
-    try {
-      final locationService = ref.read(locationServiceProvider);
-      final position = await locationService.getCurrentLocation();
-      setState(() {
-        _userLocation = LatLng(position.latitude, position.longitude);
-      });
-    } catch (_) {}
   }
 
   @override
@@ -78,6 +68,18 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Keep local _userLocation in sync with the shared position stream.
+    // Using ref.listen rather than watch so the rebuild only happens when
+    // setState flips, keeping marker rebuild work off the GPS hot path.
+    ref.listen(userPositionStreamProvider, (_, next) {
+      next.whenData((position) {
+        final latLng = LatLng(position.latitude, position.longitude);
+        if (_userLocation != latLng && mounted) {
+          setState(() => _userLocation = latLng);
+        }
+      });
+    });
+
     final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
     final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
     final mapType = ref.watch(mapTypeProvider);
@@ -521,13 +523,21 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   }
 
   Future<void> _goToUserLocation() async {
-    if (_userLocation != null && _mapController != null) {
-      _mapController!.animateCamera(
-        CameraUpdate.newLatLngZoom(_userLocation!, 15),
-      );
-      return;
+    // The shared stream keeps _userLocation updated in the background.
+    // If we don't have a fix yet, do a one-shot request as a fallback
+    // so the button still feels responsive on first tap.
+    if (_userLocation == null) {
+      try {
+        final service = ref.read(locationServiceProvider);
+        final position = await service.getCurrentLocation();
+        if (!mounted) return;
+        setState(() {
+          _userLocation = LatLng(position.latitude, position.longitude);
+        });
+      } catch (_) {
+        return;
+      }
     }
-    await _locateUser();
     if (_userLocation != null && _mapController != null) {
       _mapController!.animateCamera(
         CameraUpdate.newLatLngZoom(_userLocation!, 15),
