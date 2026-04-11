@@ -1,7 +1,29 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Places API client.
+///
+/// This wraps **Places API (New)** — `places.googleapis.com/v1` — using
+/// field masking so we only pay for the SKU tier we actually need. Field
+/// mask SKUs (as of 2026):
+///
+///   Essentials ($5/1k req)  - id, displayName, location, types, plusCode,
+///                             viewport, photos (reference only), attributions.
+///   Pro        ($20/1k req) - adds rating, userRatingCount, priceLevel,
+///                             formattedAddress, regularOpeningHours.
+///   Enterprise ($25–30/1k)  - adds phone, websiteUri, googleMapsUri, reviews.
+///
+/// We pick the cheapest tier that still satisfies the caller: nearby search
+/// + autocomplete stay on Pro, place details escalate to Enterprise only
+/// when the user actually opens a detail sheet.
+///
+/// Responses are transformed back to the **legacy shape** (`place_id`,
+/// `geometry.location`, `photo_reference`, `opening_hours.open_now`, etc.)
+/// so existing callers continue working without modification. This is a
+/// deliberate seam — all call sites can continue to read from the old
+/// JSON shape while internally we pay the cheaper (New) prices.
 class _CacheEntry<T> {
   _CacheEntry(this.data, this.expiresAt);
   final T data;
@@ -17,23 +39,32 @@ class PlacesService {
   final Dio _dio;
   final String _apiKey;
 
-  static const _baseUrl = 'https://maps.googleapis.com/maps/api/place';
+  static const _baseUrl = 'https://places.googleapis.com/v1';
 
   // --- In-memory caches with TTL ---
-  static final _nearbyCache = <String, _CacheEntry<List<Map<String, dynamic>>>>{};
+  static final _nearbyCache =
+      <String, _CacheEntry<List<Map<String, dynamic>>>>{};
   static final _detailsCache = <String, _CacheEntry<Map<String, dynamic>>>{};
-  static final _autocompleteCache = <String, _CacheEntry<List<Map<String, dynamic>>>>{};
+  static final _autocompleteCache =
+      <String, _CacheEntry<List<Map<String, dynamic>>>>{};
+  static final _inflightNearby =
+      <String, Future<List<Map<String, dynamic>>>>{};
+  static final _inflightDetails = <String, Future<Map<String, dynamic>>>{};
 
-  static const _nearbyTtl = Duration(minutes: 30);
-  static const _detailsTtl = Duration(hours: 2);
-  static const _autocompleteTtl = Duration(minutes: 5);
+  // TTLs bumped from the legacy service because the new API is more
+  // expensive per call — cache hits are now worth more.
+  static const _nearbyTtl = Duration(hours: 2);
+  static const _detailsTtl = Duration(hours: 6);
+  static const _autocompleteTtl = Duration(minutes: 10);
   static const _maxCacheSize = 200;
 
-  static const _categoryToGoogleType = <String, String>{
+  /// Maps the app's internal category slugs to Places API (New)
+  /// `includedPrimaryTypes` / `includedTypes` values.
+  static const _categoryToNewType = <String, String>{
     'temple': 'place_of_worship',
-    'mountain': 'natural_feature',
-    'beach': 'natural_feature',
-    'waterfall': 'natural_feature',
+    'mountain': 'park', // natural_feature is not a valid (New) type
+    'beach': 'beach',
+    'waterfall': 'park',
     'museum': 'museum',
     'restaurant': 'restaurant',
     'cafe': 'cafe',
@@ -41,75 +72,134 @@ class PlacesService {
     'petrol_station': 'gas_station',
     'ev_station': 'electric_vehicle_charging_station',
     'parking': 'parking',
-    'viewpoint': 'point_of_interest',
+    'viewpoint': 'tourist_attraction',
     'park': 'park',
-    'market': 'store',
+    'market': 'market',
   };
+
+  // ---------------------------------------------------------------------------
+  // Field masks
+  //
+  // Keep these tight — every extra field can bump the SKU tier and thus the
+  // per-request price. When you need a new field, add it to the lowest tier
+  // that still contains it.
+  // ---------------------------------------------------------------------------
+
+  /// Pro-tier fields for discovery. Gives us everything route discovery and
+  /// the place card needs (name, rating, reviews, photo, price).
+  static const _nearbyFieldMask =
+      'places.id,places.displayName,places.location,places.types,'
+      'places.primaryType,places.rating,places.userRatingCount,'
+      'places.priceLevel,places.photos.name,places.regularOpeningHours.openNow';
+
+  /// Full-fat details for the place detail sheet. Use sparingly.
+  static const _detailsFieldMask =
+      'id,displayName,formattedAddress,location,types,primaryType,'
+      'rating,userRatingCount,priceLevel,regularOpeningHours,photos.name,'
+      'websiteUri,internationalPhoneNumber,googleMapsUri';
+
+  // ---------------------------------------------------------------------------
+  // Nearby search
+  // ---------------------------------------------------------------------------
 
   Future<List<Map<String, dynamic>>> searchNearby({
     required double lat,
     required double lng,
     required double radius,
     String? category,
+    // Kept for API compatibility with the legacy service. The (New) API
+    // doesn't do pagination on searchNearby — it returns up to 20 results
+    // per request. If you need more, widen the radius or split the query.
     int maxPages = 1,
   }) async {
-    // Round coordinates to reduce cache misses for nearby points
+    // Round coordinates to 0.01 degrees (~1.1 km) so nearby calls from
+    // slightly different lat/lngs hit the same cache entry.
     final roundedLat = (lat * 100).round() / 100;
     final roundedLng = (lng * 100).round() / 100;
-    final cacheKey = 'nearby_${roundedLat}_${roundedLng}_${radius.round()}_${category ?? "all"}_$maxPages';
+    final cacheKey =
+        'nearby_${roundedLat}_${roundedLng}_${radius.round()}_${category ?? "all"}';
 
     final cached = _nearbyCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
 
-    final params = <String, dynamic>{
-      'location': '$lat,$lng',
-      'radius': radius,
-      'key': _apiKey,
+    // Request coalescing: if an identical request is already in flight,
+    // await its future instead of firing a duplicate request.
+    final inflight = _inflightNearby[cacheKey];
+    if (inflight != null) return inflight;
+
+    final future = _searchNearbyImpl(
+      lat: lat,
+      lng: lng,
+      radius: radius,
+      category: category,
+      cacheKey: cacheKey,
+      cached: cached,
+    );
+    _inflightNearby[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inflightNearby.remove(cacheKey);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchNearbyImpl({
+    required double lat,
+    required double lng,
+    required double radius,
+    required String? category,
+    required String cacheKey,
+    required _CacheEntry<List<Map<String, dynamic>>>? cached,
+  }) async {
+    final body = <String, dynamic>{
+      'maxResultCount': 20,
+      'locationRestriction': {
+        'circle': {
+          'center': {'latitude': lat, 'longitude': lng},
+          'radius': radius,
+        },
+      },
     };
+
     if (category != null && category.isNotEmpty && category != 'other') {
-      params['type'] = _categoryToGoogleType[category] ?? category;
+      final primary = _categoryToNewType[category] ?? category;
+      body['includedPrimaryTypes'] = [primary];
     }
 
     try {
-      final allResults = <Map<String, dynamic>>[];
-
-      final response = await _dio.get<Map<String, dynamic>>(
-        '$_baseUrl/nearbysearch/json',
-        queryParameters: params,
-      );
-
-      allResults.addAll(
-        (response.data?['results'] as List? ?? []).cast<Map<String, dynamic>>(),
-      );
-
-      var nextPageToken = response.data?['next_page_token'] as String?;
-      var page = 1;
-
-      while (nextPageToken != null && page < maxPages) {
-        await Future.delayed(const Duration(milliseconds: 2000));
-        final nextResponse = await _dio.get<Map<String, dynamic>>(
-          '$_baseUrl/nearbysearch/json',
-          queryParameters: {
-            'pagetoken': nextPageToken,
-            'key': _apiKey,
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_baseUrl/places:searchNearby',
+        data: body,
+        options: Options(
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': _apiKey,
+            'X-Goog-FieldMask': _nearbyFieldMask,
           },
-        );
-        allResults.addAll(
-          (nextResponse.data?['results'] as List? ?? []).cast<Map<String, dynamic>>(),
-        );
-        nextPageToken = nextResponse.data?['next_page_token'] as String?;
-        page++;
-      }
+        ),
+      );
+
+      final places =
+          (response.data?['places'] as List? ?? []).cast<Map<String, dynamic>>();
+      final transformed = places.map(_transformPlaceToLegacy).toList();
 
       _evictIfNeeded(_nearbyCache);
-      _nearbyCache[cacheKey] = _CacheEntry(allResults, DateTime.now().add(_nearbyTtl));
-      return allResults;
+      _nearbyCache[cacheKey] =
+          _CacheEntry(transformed, DateTime.now().add(_nearbyTtl));
+      return transformed;
     } on DioException catch (e) {
-      // Return stale cache if network fails
+      // On network failure, serve stale cache rather than blowing up — mobile
+      // driving scenarios often hit flaky towers and a slightly-stale place
+      // list is far better than an error state.
       if (cached != null) return cached.data;
+      debugPrint('[PlacesService] Nearby search failed: ${e.message}');
       throw PlacesException('Nearby search failed: ${e.message}');
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Place details
+  // ---------------------------------------------------------------------------
 
   Future<Map<String, dynamic>> getPlaceDetails({
     required String placeId,
@@ -117,21 +207,39 @@ class PlacesService {
     final cached = _detailsCache[placeId];
     if (cached != null && !cached.isExpired) return cached.data;
 
+    final inflight = _inflightDetails[placeId];
+    if (inflight != null) return inflight;
+
+    final future = _getPlaceDetailsImpl(placeId: placeId, cached: cached);
+    _inflightDetails[placeId] = future;
+    try {
+      return await future;
+    } finally {
+      _inflightDetails.remove(placeId);
+    }
+  }
+
+  Future<Map<String, dynamic>> _getPlaceDetailsImpl({
+    required String placeId,
+    required _CacheEntry<Map<String, dynamic>>? cached,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
-        '$_baseUrl/details/json',
-        queryParameters: {
-          'place_id': placeId,
-          'fields': 'name,formatted_address,geometry,rating,user_ratings_total,'
-              'reviews,photos,opening_hours,types,price_level,website,'
-              'formatted_phone_number,url',
-          'key': _apiKey,
-        },
+        '$_baseUrl/places/$placeId',
+        options: Options(
+          headers: {
+            'X-Goog-Api-Key': _apiKey,
+            'X-Goog-FieldMask': _detailsFieldMask,
+          },
+        ),
       );
 
-      final result = response.data?['result'] as Map<String, dynamic>? ?? {};
+      final data = response.data ?? {};
+      final result = _transformPlaceToLegacy(data);
+
       _evictIfNeeded(_detailsCache);
-      _detailsCache[placeId] = _CacheEntry(result, DateTime.now().add(_detailsTtl));
+      _detailsCache[placeId] =
+          _CacheEntry(result, DateTime.now().add(_detailsTtl));
       return result;
     } on DioException catch (e) {
       if (cached != null) return cached.data;
@@ -139,40 +247,79 @@ class PlacesService {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Autocomplete
+  // ---------------------------------------------------------------------------
+
   Future<List<Map<String, dynamic>>> autocomplete({
     required String query,
+    // sessionToken is accepted for API compatibility with the legacy service
+    // but the (New) Autocomplete endpoint doesn't use it the same way.
     String? sessionToken,
     double? locationLat,
     double? locationLng,
     double? radius,
   }) async {
-    final cacheKey = 'ac_${query.toLowerCase().trim()}_${locationLat?.toStringAsFixed(1)}_${locationLng?.toStringAsFixed(1)}';
+    final cacheKey =
+        'ac_${query.toLowerCase().trim()}_${locationLat?.toStringAsFixed(1)}_${locationLng?.toStringAsFixed(1)}';
 
     final cached = _autocompleteCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
 
-    final params = <String, dynamic>{
+    final body = <String, dynamic>{
       'input': query,
-      'key': _apiKey,
     };
-    if (sessionToken != null) {
-      params['sessiontoken'] = sessionToken;
-    }
     if (locationLat != null && locationLng != null) {
-      params['location'] = '$locationLat,$locationLng';
-      params['radius'] = radius ?? 500000;
+      body['locationBias'] = {
+        'circle': {
+          'center': {'latitude': locationLat, 'longitude': locationLng},
+          'radius': radius ?? 500000,
+        },
+      };
     }
 
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
-        '$_baseUrl/autocomplete/json',
-        queryParameters: params,
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_baseUrl/places:autocomplete',
+        data: body,
+        options: Options(
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': _apiKey,
+          },
+        ),
       );
 
-      final predictions = response.data?['predictions'] as List? ?? [];
-      final results = predictions.cast<Map<String, dynamic>>();
+      final suggestions =
+          (response.data?['suggestions'] as List? ?? []).cast<Map<String, dynamic>>();
+
+      // Flatten {placePrediction: {placeId, text.text, structuredFormat: ...}}
+      // into the legacy shape callers expect:
+      //   {place_id, description, structured_formatting: {main_text, secondary_text}}
+      final results = <Map<String, dynamic>>[];
+      for (final s in suggestions) {
+        final pp = s['placePrediction'] as Map<String, dynamic>?;
+        if (pp == null) continue;
+        final structured = pp['structuredFormat'] as Map<String, dynamic>?;
+        results.add({
+          'place_id': pp['placeId'] as String? ?? '',
+          'description':
+              (pp['text'] as Map<String, dynamic>?)?['text'] as String? ?? '',
+          'structured_formatting': {
+            'main_text':
+                (structured?['mainText'] as Map<String, dynamic>?)?['text'] as String? ??
+                    '',
+            'secondary_text':
+                (structured?['secondaryText'] as Map<String, dynamic>?)?['text'] as String? ??
+                    '',
+          },
+          'types': (pp['types'] as List?)?.cast<String>() ?? const [],
+        });
+      }
+
       _evictIfNeeded(_autocompleteCache);
-      _autocompleteCache[cacheKey] = _CacheEntry(results, DateTime.now().add(_autocompleteTtl));
+      _autocompleteCache[cacheKey] =
+          _CacheEntry(results, DateTime.now().add(_autocompleteTtl));
       return results;
     } on DioException catch (e) {
       if (cached != null) return cached.data;
@@ -180,22 +327,107 @@ class PlacesService {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Photos
+  // ---------------------------------------------------------------------------
+
+  /// Build a photo URL for a photo reference.
+  ///
+  /// In Places API (New), photos are addressed by their full resource name
+  /// (e.g. `places/{placeId}/photos/{photoId}`). The legacy service stored
+  /// only the `photo_reference` opaque string. During the migration window
+  /// we accept either form:
+  ///   - Full resource name starting with `places/` → new API photo media URL.
+  ///   - Anything else → assumed legacy and passed through to the old URL as
+  ///     a fallback. Once all cached references expire (2h), all paths go
+  ///     through the new API.
   String getPlacePhotoUrl({
     required String photoReference,
     int maxWidth = 400,
   }) {
-    return '$_baseUrl/photo'
+    if (photoReference.startsWith('places/')) {
+      // New API — returns an HTTP redirect to the CDN, which
+      // CachedNetworkImage follows transparently.
+      return '$_baseUrl/$photoReference/media'
+          '?maxWidthPx=$maxWidth'
+          '&maxHeightPx=$maxWidth'
+          '&key=$_apiKey';
+    }
+    // Legacy fallback for any leftover cached references.
+    return 'https://maps.googleapis.com/maps/api/place/photo'
         '?maxwidth=$maxWidth'
         '&photo_reference=$photoReference'
         '&key=$_apiKey';
   }
 
-  /// Evict oldest entries when cache exceeds max size.
+  // ---------------------------------------------------------------------------
+  // Transformation: (New) shape → legacy shape
+  // ---------------------------------------------------------------------------
+
+  /// Transforms a Places API (New) place JSON into the legacy shape so that
+  /// existing callers which read `place_id`, `geometry.location.lat/lng`,
+  /// `name`, `rating`, `user_ratings_total`, `photos[0].photo_reference`,
+  /// `types`, `price_level`, `opening_hours.open_now`, `formatted_address`
+  /// continue to work without modification.
+  Map<String, dynamic> _transformPlaceToLegacy(Map<String, dynamic> p) {
+    final displayName = p['displayName'] as Map<String, dynamic>?;
+    final location = p['location'] as Map<String, dynamic>?;
+    final photos = (p['photos'] as List?) ?? const [];
+    final openingHours = p['regularOpeningHours'] as Map<String, dynamic>?;
+
+    // Map (New) priceLevel enum strings to legacy integer 0..4.
+    int? priceLevelInt;
+    final priceLevelRaw = p['priceLevel'];
+    if (priceLevelRaw is String) {
+      priceLevelInt = const {
+        'PRICE_LEVEL_FREE': 0,
+        'PRICE_LEVEL_INEXPENSIVE': 1,
+        'PRICE_LEVEL_MODERATE': 2,
+        'PRICE_LEVEL_EXPENSIVE': 3,
+        'PRICE_LEVEL_VERY_EXPENSIVE': 4,
+      }[priceLevelRaw];
+    } else if (priceLevelRaw is int) {
+      priceLevelInt = priceLevelRaw;
+    }
+
+    return <String, dynamic>{
+      'place_id': p['id'] as String? ?? '',
+      'name': displayName?['text'] as String? ?? 'Unknown',
+      'types': (p['types'] as List?)?.cast<String>() ?? const [],
+      'geometry': {
+        'location': {
+          'lat': (location?['latitude'] as num?)?.toDouble() ?? 0.0,
+          'lng': (location?['longitude'] as num?)?.toDouble() ?? 0.0,
+        },
+      },
+      'rating': (p['rating'] as num?)?.toDouble(),
+      'user_ratings_total': p['userRatingCount'] as int?,
+      'price_level': priceLevelInt,
+      'formatted_address': p['formattedAddress'] as String?,
+      'website': p['websiteUri'] as String?,
+      'formatted_phone_number': p['internationalPhoneNumber'] as String?,
+      'url': p['googleMapsUri'] as String?,
+      // Photos — store the new-format resource name in the legacy
+      // `photo_reference` slot so callers can keep using getPlacePhotoUrl.
+      'photos': photos.map((photo) {
+        final m = photo as Map<String, dynamic>;
+        return {
+          'photo_reference': m['name'] as String? ?? '',
+        };
+      }).toList(),
+      'opening_hours': {
+        'open_now': openingHours?['openNow'] as bool?,
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cache housekeeping
+  // ---------------------------------------------------------------------------
+
   void _evictIfNeeded<T>(Map<String, _CacheEntry<T>> cache) {
     if (cache.length < _maxCacheSize) return;
-    // Remove expired entries first
     cache.removeWhere((_, v) => v.isExpired);
-    // If still too large, remove oldest quarter
     if (cache.length >= _maxCacheSize) {
       final keys = cache.keys.toList();
       for (var i = 0; i < keys.length ~/ 4; i++) {

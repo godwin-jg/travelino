@@ -41,13 +41,23 @@ class RouteDiscoveryService {
   static const _denseProbeIntervalKm = 30.0;
   static const _skipOriginRadiusKm = 10.0;
 
+  /// Maximum number of concurrent Places API requests in flight at once.
+  ///
+  /// Without this cap, long routes (500km+) could fire 40+ parallel probes
+  /// each fanning out to 6 search types — hitting API rate limits and
+  /// blowing past memory budgets. 5 in flight is a sweet spot that keeps
+  /// latency low while staying polite to the API.
+  static const _maxConcurrentRequests = 5;
+
+  /// Places API (New) accepts the following as valid primary types for
+  /// `includedPrimaryTypes` in a nearby search. These are different from
+  /// the legacy API type list — notably `natural_feature` and
+  /// `hindu_temple` are not valid (New) primary types.
   static const _searchTypes = [
     'tourist_attraction',
-    'hindu_temple',
-    'church',
     'place_of_worship',
-    'natural_feature',
-    'point_of_interest',
+    'park',
+    'museum',
   ];
 
   Future<RouteDiscoveryResult> discoverAlongRoute({
@@ -106,10 +116,13 @@ class RouteDiscoveryService {
         }
       }
 
-      // Fire ALL probes concurrently (each probe fans out to 6 types in parallel).
-      await Future.wait(
-        uniqueProbes.map((probe) async {
-          final typeFutures = _searchTypes.map((searchType) async {
+      // Build the full cross product of (probe × type) tasks, then execute
+      // them with bounded concurrency so we never have more than
+      // [_maxConcurrentRequests] Places API calls in flight at once.
+      final tasks = <Future<void> Function()>[];
+      for (final probe in uniqueProbes) {
+        for (final searchType in _searchTypes) {
+          tasks.add(() async {
             try {
               final results = await _places.searchNearby(
                 lat: probe.latitude,
@@ -125,9 +138,9 @@ class RouteDiscoveryService {
               // Non-fatal: skip failed probe/type
             }
           });
-          await Future.wait(typeFutures);
-        }),
-      );
+        }
+      }
+      await _runBounded(tasks, _maxConcurrentRequests);
     }
 
     final places = placeMap.values.toList()
@@ -332,6 +345,28 @@ class RouteDiscoveryService {
   }
 
   static double _toRad(double deg) => deg * pi / 180;
+
+  /// Runs [tasks] with at most [concurrency] executing at any given moment.
+  /// A classic semaphore-style bounded pool — keeps API load flat while
+  /// still working through the queue as fast as the slowest requests allow.
+  Future<void> _runBounded(
+    List<Future<void> Function()> tasks,
+    int concurrency,
+  ) async {
+    if (tasks.isEmpty) return;
+    final iterator = tasks.iterator;
+    final workers = List.generate(
+      concurrency.clamp(1, tasks.length),
+      (_) => _worker(iterator),
+    );
+    await Future.wait(workers);
+  }
+
+  Future<void> _worker(Iterator<Future<void> Function()> iterator) async {
+    while (iterator.moveNext()) {
+      await iterator.current();
+    }
+  }
 
   String? _inferCategory(List<String> types) {
     if (types.contains('museum')) return 'museum';
