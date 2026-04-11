@@ -3,7 +3,6 @@ import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:palette_generator/palette_generator.dart';
 import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +10,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/constants/map_styles.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
@@ -18,9 +18,6 @@ import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/shared/widgets/travel_button.dart';
-
-// Previous palette colors to maintain "Places to Visit" cards visual consistency
-const _oldMustard = Color(0xFFE8B730);
 
 class RouteDiscoveryScreen extends ConsumerStatefulWidget {
   const RouteDiscoveryScreen({
@@ -121,6 +118,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   }
 
   List<DiscoveredPlace> _existingStopsAsPlaces() {
+    // Waypoints the user already added on the previous screen are pre-selected
+    // — they explicitly chose those. Discovered suggestions start deselected.
     return widget.stops
         .where((s) => s.isSelected)
         .map(
@@ -143,15 +142,23 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   Set<Polyline> _buildPolylines(RouteDiscoveryResult result, int selectedIdx) {
     return result.routes.map((route) {
       final isSelected = route.index == selectedIdx;
+      final baseColor = _routeColors[route.index % _routeColors.length];
       return Polyline(
         polylineId: PolylineId('route_${route.index}'),
         points: route.polylinePoints,
-        color: isSelected
-            ? _routeColors[route.index % _routeColors.length]
-            : _routeColors[route.index % _routeColors.length].withAlpha(80),
-        width: isSelected ? 5 : 3,
+        color: isSelected ? baseColor : baseColor.withAlpha(110),
+        width: isSelected ? 7 : 4,
         patterns: isSelected ? [] : [PatternItem.dash(10), PatternItem.gap(6)],
         zIndex: isSelected ? 2 : 1,
+        // Tappable route: selecting a polyline mirrors tapping the
+        // top-right route selector pill — both paths update the same
+        // provider, so the UI stays in sync.
+        consumeTapEvents: true,
+        onTap: () {
+          if (route.index != selectedIdx) {
+            ref.read(selectedRouteIndexProvider.notifier).state = route.index;
+          }
+        },
       );
     }).toSet();
   }
@@ -192,6 +199,14 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         route.durationMinutes + (selectedCount * avgStopMinutes);
     final totalHours = totalMinutes / 60.0;
     return (totalHours / 10).ceil().clamp(1, 30);
+  }
+
+  /// "Temples & Worship" → "Temples", "Parks & Gardens" → "Parks".
+  /// Keeps filter pills compact without hiding info — the trailing count
+  /// still shows how many places match.
+  String _shortCategoryLabel(String full) {
+    if (full.contains('&')) return full.split('&').first.trim();
+    return full;
   }
 
   void _navigateToGenerator(
@@ -469,72 +484,47 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                           ),
                         ),
 
-                        // Section removed: Standalone "Select All / Deselect All" row
-
-
-                        // Category filter chips
+                        // Category filter chips — Google Maps-style `AppPill`.
+                        // Selected = checkmark appears inside the pill; no
+                        // separate +/- button. Tap on the active pill again
+                        // to clear the filter.
                         SliverToBoxAdapter(
                           child: SizedBox(
-                            height: 48,
+                            height: 44,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 4,
+                                horizontal: AppSpacing.lg,
+                                vertical: AppSpacing.xs,
                               ),
-                              itemCount: sortedCategoryNames.length + 2, // 1 for "All", N for categories, 1 for Toggle
+                              itemCount: sortedCategoryNames.length + 1,
                               separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: AppSpacing.sm),
                               itemBuilder: (context, i) {
-                                final allSelected = filteredPlaces.isNotEmpty && 
-                                    filteredPlaces.every((p) => p.isSelected);
-                                final toggle = _SelectionToggle(
-                                  allSelected: allSelected,
-                                  onTap: () {
-                                    final fpIds = filteredPlaces.map((e) => e.placeId).toSet();
-                                    ref.read(selectedPlacesProvider.notifier).setSelectionWhere(
-                                          (p) => fpIds.contains(p.placeId),
-                                          !allSelected,
-                                        );
-                                  },
-                                );
-
-                                // Pre-build the ordered sequence for this frame
-                                final widgets = <Widget>[];
-                                
-                                // 1. "All" chip
-                                final isAllActive = _activeCategory == null;
-                                widgets.add(_CategoryChip(
-                                  label: 'All',
-                                  count: allOnRoute.length,
-                                  icon: Icons.apps_rounded,
-                                  isActive: isAllActive,
-                                  onTap: () =>
-                                      setState(() => _activeCategory = null),
-                                ));
-                                if (isAllActive) widgets.add(toggle);
-
-                                // 2. Category chips
-                                for (final cat in sortedCategoryNames) {
-                                  final isActive = _activeCategory == cat;
-                                  final selectedInCategory =
-                                      categorySelectedCounts[cat] ?? 0;
-                                  
-                                  widgets.add(_CategoryChip(
-                                    label: cat,
-                                    count: categoryCounts[cat] ?? 0,
-                                    selectedCount: selectedInCategory,
-                                    icon: _categoryIcons[cat] ?? Icons.place_rounded,
-                                    isActive: isActive,
-                                    onTap: () => setState(
-                                      () => _activeCategory = isActive ? null : cat,
-                                    ),
-                                  ));
-                                  if (isActive) widgets.add(toggle);
+                                if (i == 0) {
+                                  final isAllActive = _activeCategory == null;
+                                  return AppPill(
+                                    label: 'All',
+                                    icon: Icons.apps_rounded,
+                                    selected: isAllActive,
+                                    trailingCount: allOnRoute.length,
+                                    dense: true,
+                                    onTap: () =>
+                                        setState(() => _activeCategory = null),
+                                  );
                                 }
-
-                                if (i < widgets.length) return widgets[i];
-                                return const SizedBox.shrink();
+                                final cat = sortedCategoryNames[i - 1];
+                                final isActive = _activeCategory == cat;
+                                return AppPill(
+                                  label: _shortCategoryLabel(cat),
+                                  icon: _categoryIcons[cat] ?? Icons.place_rounded,
+                                  selected: isActive,
+                                  trailingCount: categoryCounts[cat] ?? 0,
+                                  dense: true,
+                                  onTap: () => setState(
+                                    () => _activeCategory = isActive ? null : cat,
+                                  ),
+                                );
                               },
                             ),
                           ),
@@ -1492,177 +1482,6 @@ class _ToggleItem extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Category filter chip (Google Maps-style)
-// ---------------------------------------------------------------------------
-class _CategoryChip extends StatelessWidget {
-  const _CategoryChip({
-    required this.label,
-    required this.count,
-    this.selectedCount = 0,
-    required this.icon,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final int selectedCount;
-  final IconData icon;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive
-              ? colorScheme.primary
-              : colorScheme.surfaceContainerHighest.withAlpha(100),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: isActive 
-                ? colorScheme.primary 
-                : colorScheme.outlineVariant.withAlpha(80),
-            width: 1,
-          ),
-          boxShadow: isActive
-              ? [
-                  BoxShadow(
-                    color: colorScheme.primary.withAlpha(60),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: isActive
-                  ? Colors.white
-                  : AppTheme.darkGreen.withAlpha(180),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label == 'All' ? 'All' : _shortLabel(label),
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 12,
-                fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-                color: isActive ? Colors.white : AppTheme.darkGreen,
-              ),
-            ),
-            
-            // Unified Count Badge
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: isActive
-                    ? Colors.white.withAlpha(50)
-                    : (selectedCount > 0 
-                        ? AppTheme.softGreen.withAlpha(200) 
-                        : colorScheme.onSurfaceVariant.withAlpha(25)),
-                borderRadius: BorderRadius.circular(10),
-                border: selectedCount > 0 && !isActive
-                    ? Border.all(color: AppTheme.darkGreen.withAlpha(40), width: 1)
-                    : null,
-              ),
-              child: Text(
-                selectedCount > 0 ? '$selectedCount/$count' : '$count',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10,
-                  letterSpacing: 0.5,
-                  fontWeight: selectedCount > 0 || isActive ? FontWeight.w900 : FontWeight.w700,
-                  color: isActive
-                      ? Colors.white
-                      : (selectedCount > 0 ? AppTheme.darkGreen : colorScheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _shortLabel(String full) {
-    if (full.contains('&')) return full.split('&').first.trim();
-    return full;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Dynamic Selection Toggle (Animated + / -)
-// ---------------------------------------------------------------------------
-class _SelectionToggle extends StatelessWidget {
-  const _SelectionToggle({required this.allSelected, required this.onTap});
-  final bool allSelected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: allSelected 
-              ? AppTheme.darkGreen.withAlpha(isDark ? 50 : 30) 
-              : (isDark ? cs.surfaceContainerHighest.withAlpha(80) : Colors.white),
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: allSelected ? AppTheme.darkGreen : cs.outlineVariant.withAlpha(100),
-            width: 1.5,
-          ),
-          boxShadow: [
-            if (allSelected)
-              BoxShadow(
-                color: AppTheme.darkGreen.withAlpha(50),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-          ],
-        ),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          transitionBuilder: (child, anim) => ScaleTransition(
-            scale: anim,
-            child: RotationTransition(
-              turns: Tween<double>(begin: 0.5, end: 1.0).animate(anim),
-              child: child,
-            ),
-          ),
-          child: Icon(
-            allSelected ? Icons.remove_rounded : Icons.add_rounded,
-            key: ValueKey(allSelected),
-            size: 20,
-            color: allSelected ? AppTheme.darkGreen : cs.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Place card — premium full-width hero design
 // ---------------------------------------------------------------------------
 class _PlaceCard extends StatefulWidget {
@@ -1865,24 +1684,31 @@ class _PlaceCardState extends State<_PlaceCard> {
                       if (widget.place.rating != null) ...[
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm - 2,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
-                            color: _oldMustard.withAlpha(30),
-                            borderRadius: BorderRadius.circular(6),
+                            color: cs.primary.withValues(alpha: 0.14),
+                            borderRadius: AppRadii.brXs,
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.star_rounded, size: 12, color: _oldMustard),
+                              Icon(
+                                Icons.star_rounded,
+                                size: 12,
+                                color: AppTheme.darkGreen,
+                              ),
                               const SizedBox(width: 4),
                               Text(
                                 (widget.place.rating ?? 0.0).toStringAsFixed(1),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,
-                                  color: theme.brightness == Brightness.dark 
-                                      ? _oldMustard 
-                                      : const Color(0xFF7A5C00),
+                                  color: isDark
+                                      ? cs.primary
+                                      : AppTheme.darkGreen,
                                 ),
                               ),
                             ],
@@ -1951,7 +1777,7 @@ class _PlaceCardState extends State<_PlaceCard> {
       case 'attraction':
         return const Color(0xFF6A99A8).withAlpha(20);
       case 'poi':
-        return const Color(0xFFE8B730).withAlpha(15);
+        return AppTheme.softGreen.withAlpha(20);
       default:
         return Colors.white;
     }

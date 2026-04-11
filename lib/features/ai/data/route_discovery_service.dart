@@ -156,11 +156,9 @@ class RouteDiscoveryService {
       places.removeRange(maxPlaces, places.length);
     }
 
-    for (var i = 0; i < places.length; i++) {
-      if (places[i].isMustVisit) {
-        places[i] = places[i].copyWith(isSelected: true);
-      }
-    }
+    // Places start deselected — the user opts in by tapping each one.
+    // (We used to auto-select isMustVisit here, but it made the map feel
+    // pre-decided and fought the Google Maps-style "tap to add" mental model.)
 
     return RouteDiscoveryResult(routes: routes, places: places);
   }
