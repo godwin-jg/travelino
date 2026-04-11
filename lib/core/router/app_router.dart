@@ -16,6 +16,7 @@ import 'package:travelino/features/profile/presentation/screens/vehicle_list_scr
 import 'package:travelino/features/home/presentation/screens/home_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/new_trip_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/trip_detail_screen.dart';
+import 'package:travelino/features/trip/presentation/screens/trip_preferences_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/plan_view_screen.dart';
 import 'package:travelino/features/map/presentation/screens/map_view_screen.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
@@ -231,6 +232,23 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
           GoRoute(
+            path: 'preferences',
+            builder: (context, state) {
+              final extra = state.extra as Map<String, dynamic>? ?? {};
+              final tripData = extra['trip'];
+              final stopsData = extra['stops'] as List<dynamic>?;
+              final vehicleData = extra['vehicle'];
+
+              return TripPreferencesScreen(
+                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
+                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+                vehicle: vehicleData == null
+                  ? null
+                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+              );
+            },
+          ),
+          GoRoute(
             path: 'discover',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
@@ -241,8 +259,8 @@ final routerProvider = Provider<GoRouter>((ref) {
               return RouteDiscoveryScreen(
                 trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
                 stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
-                vehicle: vehicleData == null 
-                  ? null 
+                vehicle: vehicleData == null
+                  ? null
                   : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
               );
             },

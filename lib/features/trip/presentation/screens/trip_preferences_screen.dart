@@ -1,0 +1,560 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/shared/models/stop.dart';
+import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/models/vehicle.dart';
+
+/// Collects travel preferences (date/time, vibe, pace) before discovery.
+///
+/// Inserted between [NewTripScreen] and [RouteDiscoveryScreen] so that the
+/// discovery pass can use the user's mood and schedule to rank results.
+class TripPreferencesScreen extends StatefulWidget {
+  const TripPreferencesScreen({
+    super.key,
+    required this.trip,
+    required this.stops,
+    this.vehicle,
+  });
+
+  final Trip trip;
+  final List<Stop> stops;
+  final Vehicle? vehicle;
+
+  @override
+  State<TripPreferencesScreen> createState() => _TripPreferencesScreenState();
+}
+
+class _TripPreferencesScreenState extends State<TripPreferencesScreen> {
+  late DateTime _startDate;
+  TimeOfDay _departureTime = const TimeOfDay(hour: 7, minute: 0);
+
+  final _selectedVibes = <String>{};
+  String _selectedPace = 'Moderate';
+
+  static const _vibeOptions = <_VibeOption>[
+    _VibeOption('Adventure', Icons.terrain_rounded, 'Thrilling roads & trails'),
+    _VibeOption('Spiritual', Icons.temple_hindu_rounded, 'Temples & sacred sites'),
+    _VibeOption('Scenic', Icons.landscape_rounded, 'Views & photo stops'),
+    _VibeOption('Foodie', Icons.restaurant_rounded, 'Local food & markets'),
+    _VibeOption('Budget', Icons.savings_rounded, 'Free & low-cost spots'),
+    _VibeOption('Offbeat', Icons.explore_rounded, 'Hidden gems & less-known'),
+  ];
+
+  static const _paceDescriptions = {
+    'Relaxed': 'Fewer stops, longer stays',
+    'Moderate': 'Balanced sightseeing',
+    'Packed': 'See as much as possible',
+  };
+
+  static const _paceIcons = {
+    'Relaxed': Icons.self_improvement_rounded,
+    'Moderate': Icons.directions_walk_rounded,
+    'Packed': Icons.speed_rounded,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _startDate = DateTime.now().add(const Duration(days: 1));
+    // Pre-fill from trip if vibes were already set (e.g. re-visiting prefs)
+    _selectedVibes.addAll(widget.trip.vibeTags.where(
+      (v) => !v.startsWith('Pace:'),
+    ));
+    final existingPace = widget.trip.vibeTags
+        .where((v) => v.startsWith('Pace:'))
+        .map((v) => v.replaceFirst('Pace: ', ''))
+        .firstOrNull;
+    if (existingPace != null &&
+        _paceDescriptions.containsKey(existingPace)) {
+      _selectedPace = existingPace;
+    }
+  }
+
+  void _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _startDate,
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _startDate = picked);
+    }
+  }
+
+  void _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _departureTime,
+    );
+    if (picked != null && mounted) {
+      setState(() => _departureTime = picked);
+    }
+  }
+
+  void _continue() {
+    // Merge vibes + pace into the trip's vibeTags and pass forward
+    final vibeTags = [
+      ..._selectedVibes,
+      'Pace: $_selectedPace',
+    ];
+
+    final updatedTrip = widget.trip.copyWith(vibeTags: vibeTags);
+
+    context.push('/trip/${widget.trip.id}/discover', extra: {
+      'trip': updatedTrip,
+      'stops': widget.stops,
+      'vehicle': widget.vehicle,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Trip Preferences')),
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.lg,
+                AppSpacing.xl,
+              ),
+              children: [
+                // Route summary
+                _RouteBanner(trip: widget.trip),
+                const SizedBox(height: AppSpacing.xxl),
+
+                // ── Date & Time ────────────────────────────────────────────
+                _SectionLabel(
+                  icon: Icons.calendar_month_rounded,
+                  label: 'When do you start?',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _DateTimeCard(
+                        icon: Icons.event_rounded,
+                        label: _formatDate(_startDate),
+                        sublabel: 'Start date',
+                        onTap: _pickDate,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: _DateTimeCard(
+                        icon: Icons.schedule_rounded,
+                        label: _departureTime.format(context),
+                        sublabel: 'Departure',
+                        onTap: _pickTime,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xxxl),
+
+                // ── Pace ───────────────────────────────────────────────────
+                _SectionLabel(
+                  icon: Icons.speed_rounded,
+                  label: 'Travel pace',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: _paceDescriptions.entries.map((e) {
+                    final isActive = _selectedPace == e.key;
+                    return Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: e.key != _paceDescriptions.keys.last
+                              ? AppSpacing.sm
+                              : 0,
+                        ),
+                        child: _PaceCard(
+                          label: e.key,
+                          description: e.value,
+                          icon: _paceIcons[e.key]!,
+                          isActive: isActive,
+                          onTap: () =>
+                              setState(() => _selectedPace = e.key),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: AppSpacing.xxxl),
+
+                // ── Vibes ──────────────────────────────────────────────────
+                _SectionLabel(
+                  icon: Icons.auto_awesome_rounded,
+                  label: 'Trip vibes',
+                  trailing: _selectedVibes.isNotEmpty
+                      ? Text(
+                          '${_selectedVibes.length} selected',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Pick what matters — we\'ll prioritize matching places',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: _vibeOptions.map((vibe) {
+                    final isActive = _selectedVibes.contains(vibe.label);
+                    return AppPill(
+                      label: vibe.label,
+                      icon: vibe.icon,
+                      selected: isActive,
+                      onTap: () {
+                        setState(() {
+                          if (isActive) {
+                            _selectedVibes.remove(vibe.label);
+                          } else {
+                            _selectedVibes.add(vibe.label);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: AppSpacing.huge),
+              ],
+            ),
+          ),
+
+          // ── Bottom CTA ─────────────────────────────────────────────────
+          Container(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              AppSpacing.md,
+              AppSpacing.xl,
+              MediaQuery.of(context).padding.bottom + AppSpacing.md,
+            ),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(
+                top: BorderSide(color: cs.outlineVariant.withAlpha(60)),
+              ),
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: FilledButton.icon(
+                onPressed: _continue,
+                icon: const Icon(Icons.travel_explore_rounded, size: 20),
+                label: const Text(
+                  'Discover Places',
+                  style: TextStyle(fontSize: 16),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDate(DateTime d) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]}';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Private helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _VibeOption {
+  const _VibeOption(this.label, this.icon, this.description);
+  final String label;
+  final IconData icon;
+  final String description;
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel({
+    required this.icon,
+    required this.label,
+    this.trailing,
+  });
+  final IconData icon;
+  final String label;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: theme.colorScheme.primary),
+        const SizedBox(width: AppSpacing.sm),
+        Text(
+          label,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        if (trailing != null) ...[
+          const Spacer(),
+          trailing!,
+        ],
+      ],
+    );
+  }
+}
+
+class _RouteBanner extends StatelessWidget {
+  const _RouteBanner({required this.trip});
+  final Trip trip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Container(
+      padding: AppInsets.card,
+      decoration: BoxDecoration(
+        color: cs.secondary.withAlpha(15),
+        borderRadius: AppRadii.brLg,
+        border: Border.all(color: cs.secondary.withAlpha(30)),
+      ),
+      child: Row(
+        children: [
+          Column(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: cs.secondary,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              Container(
+                width: 1.5,
+                height: 24,
+                color: cs.secondary.withAlpha(60),
+              ),
+              Icon(
+                Icons.location_on_rounded,
+                size: 16,
+                color: cs.tertiary,
+              ),
+            ],
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  trip.startLocationName,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Text(
+                  trip.endLocationName,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: 0.12),
+                  borderRadius: AppRadii.brSm,
+                ),
+                child: Text(
+                  '${trip.durationDays ?? 1}d',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppTheme.darkGreen,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (trip.stayPreference == 'with') ...[
+                const SizedBox(height: AppSpacing.xs),
+                Icon(
+                  Icons.hotel_rounded,
+                  size: 14,
+                  color: cs.onSurfaceVariant,
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DateTimeCard extends StatelessWidget {
+  const _DateTimeCard({
+    required this.icon,
+    required this.label,
+    required this.sublabel,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String sublabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: AppInsets.card,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: AppRadii.brLg,
+          border: Border.all(color: cs.outline),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: cs.primary),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sublabel,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontSize: 10,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.edit_rounded,
+              size: 14,
+              color: cs.onSurfaceVariant.withAlpha(120),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaceCard extends StatelessWidget {
+  const _PaceCard({
+    required this.label,
+    required this.description,
+    required this.icon,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  final String label;
+  final String description;
+  final IconData icon;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: AppDurations.fast,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.lg,
+        ),
+        decoration: BoxDecoration(
+          color: isActive
+              ? cs.primary.withValues(alpha: 0.12)
+              : cs.surfaceContainerLow,
+          borderRadius: AppRadii.brLg,
+          border: Border.all(
+            color: isActive ? cs.primary : cs.outline,
+            width: isActive ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              icon,
+              size: 24,
+              color: isActive ? AppTheme.darkGreen : cs.onSurfaceVariant,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: isActive ? AppTheme.darkGreen : cs.onSurface,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              description,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+                fontSize: 10,
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 2,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

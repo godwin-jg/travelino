@@ -84,7 +84,7 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
           );
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              context.push('/trip/${trip.id}/discover', extra: {
+              context.push('/trip/${trip.id}/preferences', extra: {
                 'trip': trip,
                 'stops': stops,
                 'vehicle': vehicle,
@@ -567,7 +567,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: FilledButton.icon(
                 onPressed: () {
-                  context.push('/trip/${trip.id}/discover', extra: {
+                  context.push('/trip/${trip.id}/preferences', extra: {
                     'trip': trip,
                     'stops': stops,
                     'vehicle': vehicle,

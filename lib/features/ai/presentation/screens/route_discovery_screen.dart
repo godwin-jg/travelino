@@ -222,6 +222,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         'discoveryResult': result,
         'selectedPlaces': selectedPlaces,
         'selectedRouteIndex': selectedRouteIdx,
+        'vibeTags': widget.trip.vibeTags,
       });
     }
   }
