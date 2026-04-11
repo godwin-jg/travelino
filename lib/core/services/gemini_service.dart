@@ -126,6 +126,17 @@ class GeminiService {
       );
     }
 
+    // Multi-day place awareness
+    if (!isDayTrip && (durationDays ?? 1) > 1) {
+      prompt.writeln(
+        'MULTI-DAY PLACES: Some places (amusement parks, large temple complexes, national parks, hill stations) '
+        'need a full day or more. If a selected place is known to require 4+ hours, set duration_minutes accordingly '
+        'and DO NOT rush it into a packed day. If the trip is long enough, split the visit across two days '
+        '(e.g. morning + next morning) with a hotel stay nearby. Add a subtitle note like "Full day recommended" '
+        'or "Continue from yesterday" for such places.',
+      );
+    }
+
     if (vibeTags.isNotEmpty) {
       prompt.writeln('8. VIBE: ${vibeTags.join(", ")}');
     }
