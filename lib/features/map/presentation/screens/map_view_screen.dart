@@ -41,7 +41,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   static const _defaultCenter = LatLng(12.9716, 77.5946);
 
   Map<String, BitmapDescriptor> _customMarkerIcons = {};
-  bool _markersBuilding = false;
+
+  /// Monotonically increasing build ID — avoids the race condition where a
+  /// slow async marker build overwrites a newer one. Each call to
+  /// [_buildCustomMarkers] bumps this; the build only writes back to state
+  /// if its ID is still the latest when it finishes.
+  int _markerBuildId = 0;
 
   static const _routeColors = [
     AppTheme.limeGreen,
@@ -328,13 +333,15 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   }
 
   Future<void> _buildCustomMarkers(List<Stop> stops, bool showPriceTags, Map<String, DateTime> arrivalMap) async {
-    if (_markersBuilding) return;
-    _markersBuilding = true;
+    final buildId = ++_markerBuildId;
 
     final dpr = MediaQuery.of(context).devicePixelRatio;
     final newIcons = <String, BitmapDescriptor>{};
 
     for (final stop in stops) {
+      // Bail early if a newer build was kicked off while we were awaiting.
+      if (buildId != _markerBuildId) return;
+
       final isSelected = stop.id == _selectedStop?.id;
       final arrivalTime = arrivalMap[stop.id];
       final scale = _getMarkerScale(_currentZoom);
@@ -355,8 +362,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       );
     }
 
+    // Only apply this build if it's still the latest request.
+    if (buildId != _markerBuildId) return;
+
     _customMarkerIcons = newIcons;
-    _markersBuilding = false;
     if (mounted) setState(() {});
   }
 
@@ -667,7 +676,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   }
 
   Widget _buildDiscoverNearbyButton() {
-    final colorScheme = Theme.of(context).colorScheme;
     return FilledButton.tonal(
       onPressed: () => setState(() => _showNearbySheet = true),
       style: FilledButton.styleFrom(

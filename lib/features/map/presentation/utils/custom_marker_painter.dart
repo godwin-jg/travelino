@@ -115,7 +115,6 @@ class CustomMarkerPainter {
         : (subtitleTrimmed.length > 34
               ? '${subtitleTrimmed.substring(0, 31)}...'
               : subtitleTrimmed);
-    final bgColor = isSelected ? AppTheme.limeGreen : Colors.white;
     final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
     final accentColor = isSelected ? AppTheme.limeGreen : categoryColor(category);
 
