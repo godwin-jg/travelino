@@ -68,6 +68,7 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
     String stayPreference = 'without',
+    DateTime? travelDate,
   }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
     final hasVehicle =
@@ -94,6 +95,18 @@ class GeminiService {
       )
       ..writeln('5. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.');
     prompt.writeln('6. Start early (05:00-07:00), no driving after 22:00.');
+
+    // Crowd-aware duration context
+    if (travelDate != null) {
+      const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      final dayName = days[travelDate.weekday - 1];
+      final isWeekend = travelDate.weekday >= 6;
+      prompt.writeln(
+        'CROWD AWARENESS: Trip starts on $dayName ${travelDate.day}/${travelDate.month}/${travelDate.year}.'
+        '${isWeekend ? " It is a WEEKEND — temples, parks, and popular attractions will be significantly more crowded. Increase duration_minutes by 30-50% for these." : " Weekday — normal crowd levels."}'
+        ' Adjust duration_minutes per stop based on expected crowd patterns for the specific day of week.',
+      );
+    }
 
     if (hasVehicle) {
       prompt.writeln(
@@ -192,6 +205,7 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
     String stayPreference = 'without',
+    DateTime? travelDate,
   }) async* {
     final promptStr = _buildPlanPrompt(
       startLocation: startLocation,
@@ -203,6 +217,7 @@ class GeminiService {
       vehicle: vehicle,
       vibeTags: vibeTags,
       stayPreference: stayPreference,
+      travelDate: travelDate,
     );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
@@ -238,6 +253,7 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
     List<String> vibeTags = const [],
     String stayPreference = 'without',
+    DateTime? travelDate,
   }) async {
     final promptStr = _buildPlanPrompt(
       startLocation: startLocation,
@@ -249,6 +265,7 @@ class GeminiService {
       vehicle: vehicle,
       vibeTags: vibeTags,
       stayPreference: stayPreference,
+      travelDate: travelDate,
     );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);

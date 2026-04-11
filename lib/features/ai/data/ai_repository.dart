@@ -94,6 +94,7 @@ class AIRepository {
         vehicle: vehicleMap,
         vibeTags: vTags,
         stayPreference: trip.stayPreference,
+        travelDate: trip.startedAt ?? DateTime.now(),
       );
 
       await for (final chunk in rawStream) {
@@ -396,6 +397,7 @@ class AIRepository {
       vehicle: vehicleMap,
       vibeTags: vibeTags,
       stayPreference: trip.stayPreference,
+      travelDate: trip.startedAt ?? DateTime.now(),
     );
   }
 
@@ -428,6 +430,7 @@ class AIRepository {
       vehicle: vehicleMap,
       vibeTags: vibeTags.isNotEmpty ? vibeTags : trip.vibeTags,
       stayPreference: trip.stayPreference,
+      travelDate: trip.startedAt ?? DateTime.now(),
     );
 
     await _client
