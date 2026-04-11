@@ -49,23 +49,74 @@ class RouteDiscoveryService {
   /// latency low while staying polite to the API.
   static const _maxConcurrentRequests = 5;
 
-  /// Places API (New) accepts the following as valid primary types for
-  /// `includedPrimaryTypes` in a nearby search. These are different from
-  /// the legacy API type list — notably `natural_feature` and
-  /// `hindu_temple` are not valid (New) primary types.
-  static const _searchTypes = [
-    'tourist_attraction',
-    'place_of_worship',
-    'park',
-    'museum',
+  /// Base search groups for Places API (New). Each group is sent as a
+  /// single `includedTypes` request, matching places with ANY of the listed
+  /// types. Crucially, (New) `searchNearby` caps results at 20 PER CALL, so
+  /// each group effectively gets a 20-result budget per probe. High-density
+  /// types (`hindu_temple`, `tourist_attraction`) get dedicated groups so
+  /// they don't starve when co-mingled with other types.
+  static const _baseGroups = <List<String>>[
+    // Hindu temples dedicated — India-first: these dominate in most regions
+    // and would otherwise eat the worship group's budget.
+    ['hindu_temple'],
+    // Other worship — lower density, safe to combine.
+    ['buddhist_temple', 'church', 'mosque', 'synagogue', 'place_of_worship'],
+    // Landmarks & Heritage (forts, palaces, monuments)
+    ['cultural_landmark', 'historical_landmark', 'monument', 'castle'],
+    // Nature & Scenic (wildlife + landscapes)
+    ['national_park', 'nature_preserve', 'wildlife_park', 'botanical_garden'],
+    ['scenic_spot', 'beach', 'mountain_peak', 'hiking_area', 'lake'],
+    // Parks & Gardens
+    ['park'],
+    // Museums & Art
+    ['museum', 'art_gallery'],
+    // Generic tourist attraction — dedicated because this bucket is huge.
+    ['tourist_attraction'],
+    // Entertainment
+    ['amusement_park', 'zoo', 'aquarium', 'observation_deck'],
   ];
+
+  /// Vibe-specific boosts. When a vibe is active, the groups below are
+  /// ADDED to the base groups for that discovery run — giving the API extra
+  /// result budget for types the traveler actually cares about. Each entry
+  /// is an extra dedicated call, so a "Spiritual" trip effectively doubles
+  /// the worship-place budget instead of just re-sorting the same results.
+  static const _vibeGroups = <String, List<List<String>>>{
+    'Spiritual': [
+      ['hindu_temple'], // extra budget
+      ['church', 'mosque', 'buddhist_temple'],
+    ],
+    'Adventure': [
+      ['hiking_area', 'mountain_peak'],
+      ['adventure_sports_center', 'off_roading_area', 'campground'],
+    ],
+    'Scenic': [
+      ['scenic_spot', 'observation_deck'],
+      ['beach', 'lake', 'river'],
+    ],
+    'Foodie': [
+      ['market', 'farmers_market'],
+    ],
+    'Offbeat': [
+      ['cultural_landmark', 'historical_place'],
+    ],
+  };
 
   Future<RouteDiscoveryResult> discoverAlongRoute({
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? existingWaypoints,
     double? searchRadiusMeters,
+    List<String> vibeTags = const [],
   }) async {
+    // Assemble the effective search groups: base + any vibe-specific boosts.
+    // Each vibe adds dedicated calls so those types get their own 20-result
+    // budget instead of starving in a shared one.
+    final effectiveGroups = <List<String>>[
+      ..._baseGroups,
+      for (final tag in vibeTags)
+        ...?_vibeGroups[tag],
+    ];
     final directionsResult = await _directions.getDirections(
       origin: origin,
       destination: destination,
@@ -116,26 +167,26 @@ class RouteDiscoveryService {
         }
       }
 
-      // Build the full cross product of (probe × type) tasks, then execute
-      // them with bounded concurrency so we never have more than
+      // Build the full cross product of (probe × type-group) tasks, then
+      // execute with bounded concurrency so we never have more than
       // [_maxConcurrentRequests] Places API calls in flight at once.
       final tasks = <Future<void> Function()>[];
       for (final probe in uniqueProbes) {
-        for (final searchType in _searchTypes) {
+        for (final typeGroup in effectiveGroups) {
           tasks.add(() async {
             try {
               final results = await _places.searchNearby(
                 lat: probe.latitude,
                 lng: probe.longitude,
                 radius: radius,
-                category: searchType,
+                types: typeGroup,
                 maxPages: 1,
               );
               for (final place in results) {
                 _processPlace(place, route, placeMap);
               }
             } catch (_) {
-              // Non-fatal: skip failed probe/type
+              // Non-fatal: skip failed probe/type-group
             }
           });
         }
@@ -366,17 +417,30 @@ class RouteDiscoveryService {
     }
   }
 
+  static const _templeTypes = {
+    'hindu_temple', 'buddhist_temple', 'church', 'mosque',
+    'synagogue', 'place_of_worship',
+  };
+  static const _landmarkTypes = {
+    'cultural_landmark', 'historical_landmark', 'monument', 'castle',
+  };
+  static const _natureTypes = {
+    'scenic_spot', 'beach', 'nature_preserve', 'mountain_peak',
+    'hiking_area', 'lake', 'wildlife_park', 'botanical_garden',
+    'natural_feature', 'campground',
+  };
+  static const _museumTypes = {'museum', 'art_gallery'};
+  static const _entertainmentTypes = {
+    'amusement_park', 'zoo', 'aquarium', 'observation_deck',
+  };
+
   String? _inferCategory(List<String> types) {
-    if (types.contains('museum')) return 'museum';
+    if (types.any(_museumTypes.contains)) return 'museum';
     if (types.contains('park') || types.contains('national_park')) return 'park';
-    if (types.contains('hindu_temple') || types.contains('place_of_worship')) {
-      return 'temple';
-    }
-    if (types.contains('natural_feature')) return 'nature';
-    if (types.contains('campground')) return 'nature';
-    if (types.contains('amusement_park') || types.contains('zoo') || types.contains('aquarium')) {
-      return 'attraction';
-    }
+    if (types.any(_templeTypes.contains)) return 'temple';
+    if (types.any(_landmarkTypes.contains)) return 'landmark';
+    if (types.any(_natureTypes.contains)) return 'nature';
+    if (types.any(_entertainmentTypes.contains)) return 'attraction';
     if (types.contains('tourist_attraction')) return 'attraction';
     if (types.contains('point_of_interest')) return 'poi';
     return null;

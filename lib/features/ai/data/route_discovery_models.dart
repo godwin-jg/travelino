@@ -53,8 +53,10 @@ class DiscoveredPlace {
         return 'Parks & Gardens';
       case 'temple':
         return 'Temples & Worship';
+      case 'landmark':
+        return 'Heritage & Landmarks';
       case 'nature':
-        return 'Nature & Waterfalls';
+        return 'Nature & Scenic';
       case 'attraction':
         return 'Attractions';
       case 'poi':

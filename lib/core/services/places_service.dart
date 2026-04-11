@@ -107,6 +107,10 @@ class PlacesService {
     required double lng,
     required double radius,
     String? category,
+    /// When provided, sends `includedTypes` (matches ANY type in the place's
+    /// type list) instead of `includedPrimaryTypes`. Use this to search for
+    /// multiple related types in a single API call.
+    List<String>? types,
     // Kept for API compatibility with the legacy service. The (New) API
     // doesn't do pagination on searchNearby — it returns up to 20 results
     // per request. If you need more, widen the radius or split the query.
@@ -116,8 +120,9 @@ class PlacesService {
     // slightly different lat/lngs hit the same cache entry.
     final roundedLat = (lat * 100).round() / 100;
     final roundedLng = (lng * 100).round() / 100;
+    final typesKey = types != null ? types.join(',') : (category ?? 'all');
     final cacheKey =
-        'nearby_${roundedLat}_${roundedLng}_${radius.round()}_${category ?? "all"}';
+        'nearby_${roundedLat}_${roundedLng}_${radius.round()}_$typesKey';
 
     final cached = _nearbyCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
@@ -132,6 +137,7 @@ class PlacesService {
       lng: lng,
       radius: radius,
       category: category,
+      types: types,
       cacheKey: cacheKey,
       cached: cached,
     );
@@ -148,6 +154,7 @@ class PlacesService {
     required double lng,
     required double radius,
     required String? category,
+    required List<String>? types,
     required String cacheKey,
     required _CacheEntry<List<Map<String, dynamic>>>? cached,
   }) async {
@@ -161,7 +168,10 @@ class PlacesService {
       },
     };
 
-    if (category != null && category.isNotEmpty && category != 'other') {
+    if (types != null && types.isNotEmpty) {
+      // Multi-type search: matches places with ANY of these types.
+      body['includedTypes'] = types;
+    } else if (category != null && category.isNotEmpty && category != 'other') {
       final primary = _categoryToNewType[category] ?? category;
       body['includedPrimaryTypes'] = [primary];
     }

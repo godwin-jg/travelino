@@ -51,9 +51,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
   static const _categoryIcons = <String, IconData>{
     'Temples & Worship': Icons.temple_hindu_rounded,
+    'Heritage & Landmarks': Icons.fort_rounded,
     'Museums': Icons.museum_rounded,
     'Parks & Gardens': Icons.park_rounded,
-    'Nature & Waterfalls': Icons.landscape_rounded,
+    'Nature & Scenic': Icons.landscape_rounded,
     'Attractions': Icons.attractions_rounded,
     'Points of Interest': Icons.explore_rounded,
     'Other Places': Icons.place_rounded,
@@ -114,6 +115,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
               .where((s) => s.isSelected)
               .map((s) => LatLng(s.lat, s.lng))
               .toList(),
+          vibeTags: widget.trip.vibeTags,
         );
   }
 

@@ -13,6 +13,7 @@ class RouteDiscoveryNotifier
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? waypoints,
+    List<String> vibeTags = const [],
   }) async {
     state = const AsyncLoading();
     try {
@@ -20,6 +21,7 @@ class RouteDiscoveryNotifier
         origin: origin,
         destination: destination,
         existingWaypoints: waypoints,
+        vibeTags: vibeTags,
       );
       state = AsyncData(result);
     } catch (e, st) {
