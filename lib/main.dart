@@ -4,6 +4,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
+import 'core/services/notification_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'shared/widgets/offline_banner.dart';
@@ -23,6 +24,10 @@ Future<void> main() async {
   try {
     await dotenv.load(fileName: '.env');
     await SupabaseService.init();
+    // Plugin init only — no permission prompt yet. That happens the first
+    // time the user actually starts a trip, at which point a dialog in
+    // context makes sense instead of an ambush at app launch.
+    await NotificationService.instance.initialize();
 
     runApp(const ProviderScope(child: TravelinoApp()));
   } catch (e, st) {

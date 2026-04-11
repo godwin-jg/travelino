@@ -7,6 +7,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/notification_service.dart';
+import 'package:travelino/features/trip/presentation/widgets/meal_reminder_banner.dart';
+import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
@@ -48,6 +51,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   /// [_buildCustomMarkers] bumps this; the build only writes back to state
   /// if its ID is still the latest when it finishes.
   int _markerBuildId = 0;
+
+  /// Trip ID we've already scheduled meal notifications for in this screen
+  /// lifecycle. Prevents duplicate permission prompts / reschedules when
+  /// build runs multiple times.
+  String? _mealScheduledTripId;
 
   static const _routeColors = [
     AppTheme.limeGreen,
@@ -93,6 +101,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             if (trip == null) {
               return const Center(child: Text('Trip not found'));
             }
+            // Schedule meal reminders once per trip-open. Runs after the
+            // first frame so the permission dialog doesn't overlap with
+            // the initial map paint.
+            _maybeScheduleMeals(trip);
             final selectedStops = stops.where((s) => s.isSelected).toList()..sort((a,b) => a.orderIndex.compareTo(b.orderIndex));
             final arrivalTimes = ref.watch(estimatedArrivalTimesProvider((
               trip: trip,
@@ -330,6 +342,14 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             ],
           ),
         ),
+
+        // In-app meal banner — the Swiggy-style complement to scheduled
+        // OS notifications. Sits above any route summary card / bottom
+        // sheet so the reminder is visible while the user is using the map.
+        MealReminderBanner(
+          bottomOffset: _selectedStop != null ? 240 : 96,
+          onTap: () => setState(() => _showNearbySheet = true),
+        ),
       ],
     );
   }
@@ -520,6 +540,31 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     );
 
     _mapController!.animateCamera(CameraUpdate.newLatLngBounds(bounds, 40));
+  }
+
+  /// Schedule meal reminders for [trip] unless we've already done so for
+  /// this trip in this screen lifetime. Skips trips with no start date, or
+  /// that are already completed, so we don't fire alerts for old plans.
+  void _maybeScheduleMeals(Trip trip) {
+    if (_mealScheduledTripId == trip.id) return;
+    if (trip.startedAt == null || trip.completedAt != null) return;
+
+    _mealScheduledTripId = trip.id;
+    // Defer until after the frame so permission dialogs don't collide with
+    // the initial map paint / camera animation.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        await NotificationService.instance.requestPermissions();
+        await NotificationService.instance.scheduleMealReminders(
+          tripId: trip.id,
+          startDate: trip.startedAt!,
+          durationDays: trip.durationDays ?? 1,
+        );
+      } catch (e) {
+        debugPrint('[MapViewScreen] meal scheduling failed: $e');
+      }
+    });
   }
 
   Future<void> _goToUserLocation() async {
