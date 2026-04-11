@@ -122,9 +122,7 @@ class AIRepository {
         debugPrint(
           '[Perf][AIRepo] generatePlanStream:streamDone trip=${trip.id} streamMs=${streamStopwatch.elapsedMilliseconds} parseMs=${parseStopwatch.elapsedMilliseconds} responseChars=${raw.length} timelineEvents=$timelineLen partialEvents=$lastTimelineLen',
         );
-        if (_shouldEmitFinal(latestPartial, finalPlan)) {
-          yield finalPlan;
-        }
+        yield finalPlan;
         latestPartial = finalPlan;
       } on FormatException catch (e) {
         debugPrint(
@@ -191,17 +189,6 @@ class AIRepository {
     }
   }
 
-  bool _shouldEmitFinal(
-    Map<String, dynamic>? latestPartial,
-    Map<String, dynamic> finalPlan,
-  ) {
-    if (latestPartial == null) return true;
-    final latestLen = (latestPartial['timeline'] as List?)?.length ?? 0;
-    final finalLen = (finalPlan['timeline'] as List?)?.length ?? 0;
-    if (latestLen != finalLen) return true;
-    return (latestPartial['route_summary'] ?? '') !=
-        (finalPlan['route_summary'] ?? '');
-  }
 
   Map<String, dynamic>? _attemptPartialParse(String raw) {
     final cleaned = _extractJson(raw);
@@ -347,6 +334,11 @@ class AIRepository {
         'tolls': tolls,
         'total': total,
       },
+      'pros_cons': raw['pros_cons'] is Map<String, dynamic>
+          ? raw['pros_cons']
+          : raw['pros_cons'] is Map
+              ? (raw['pros_cons'] as Map).map((k, v) => MapEntry(k.toString(), v))
+              : null,
       'warnings':
           (raw['warnings'] as List<dynamic>?)
               ?.map((e) => e.toString())

@@ -9,10 +9,12 @@ class RouteSummaryCard extends ConsumerWidget {
     super.key,
     required this.routes,
     required this.selectedStops,
+    this.primaryAction,
   });
 
   final List<RouteInfo> routes;
   final List<Stop> selectedStops;
+  final Widget? primaryAction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -62,26 +64,25 @@ class RouteSummaryCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 _InfoChip(
                   icon: Icons.straighten,
                   label: currentRoute.distance,
                   color: colorScheme.primary,
                 ),
-                const SizedBox(width: 8),
                 _InfoChip(
                   icon: Icons.timer_outlined,
                   label: currentRoute.duration,
                   color: colorScheme.tertiary,
                 ),
-                const SizedBox(width: 8),
                 _InfoChip(
                   icon: Icons.place_outlined,
                   label: '${selectedStops.length} stops',
                   color: colorScheme.secondary,
                 ),
-                const SizedBox(width: 8),
                 _InfoChip(
                   icon: Icons.currency_rupee,
                   label: totalCost.toStringAsFixed(0),
@@ -90,13 +91,13 @@ class RouteSummaryCard extends ConsumerWidget {
               ],
             ),
             if (routes.length > 1) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               SizedBox(
-                height: 32,
+                height: 36,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: routes.length,
-                  separatorBuilder: (context, index) => const SizedBox(width: 6),
+                  separatorBuilder: (context, index) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final isActive = index == selectedIndex;
                     final routeColors = [
@@ -111,15 +112,16 @@ class RouteSummaryCard extends ConsumerWidget {
                         'Route ${index + 1}',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: isActive
-                              ? colorScheme.onPrimary
+                              ? Colors.white
                               : colorScheme.onSurfaceVariant,
+                          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
                       selected: isActive,
                       selectedColor: color,
-                      backgroundColor: colorScheme.surfaceContainerHighest,
+                      backgroundColor: colorScheme.surfaceContainerHighest.withAlpha(150),
                       side: BorderSide.none,
-                      padding: EdgeInsets.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
                       visualDensity: VisualDensity.compact,
                       onSelected: (_) {
                         ref.read(selectedRouteIndexProvider.notifier).state =
@@ -129,6 +131,10 @@ class RouteSummaryCard extends ConsumerWidget {
                   },
                 ),
               ),
+            ],
+            if (primaryAction != null) ...[
+              const SizedBox(height: 16),
+              primaryAction!,
             ],
           ],
         ),

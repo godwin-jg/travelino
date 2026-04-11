@@ -710,7 +710,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                         Text(
                                           selectedCount > 0
                                               ? '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected'
-                                              : 'Tap places to add',
+                                              : '+ places to add',
                                           style: theme.textTheme.labelLarge?.copyWith(
                                             fontWeight: FontWeight.w700,
                                           ),

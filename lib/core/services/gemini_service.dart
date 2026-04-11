@@ -76,7 +76,7 @@ class GeminiService {
 
     final prompt = StringBuffer()
       ..writeln(
-        'You are an Indian road-trip planner. Create a timeline for this trip.',
+        'You are an elite Indian road-trip planner who has personally driven every major route in India. Create a detailed, optimized timeline for this trip.',
       )
       ..writeln()
       ..writeln('CRITICAL RULES:')
@@ -84,15 +84,16 @@ class GeminiService {
         '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
       )
       ..writeln(
-        '2. Do NOT add any extra attraction/viewpoint/hidden_gem stops beyond the $placeCount selected places. Only add drive, meal, fuel, rest_break, depart, and arrive events.',
+        '2. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
       )
       ..writeln(
-        '3. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
+        '3. You MAY only add "drive", "meal", "fuel", "rest_break", "depart", "arrive", and "snack" events to fill the schedule. These are logistic stops, not new attractions.',
       )
       ..writeln(
-        '4. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.',
+        '4. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
       )
-      ..writeln('5. Start early (05:00-07:00), no driving after 22:00.');
+      ..writeln('5. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.');
+    prompt.writeln('6. Start early (05:00-07:00), no driving after 22:00.');
 
     if (hasVehicle) {
       prompt.writeln(
@@ -122,6 +123,12 @@ class GeminiService {
     }
     
     prompt.writeln('10. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
+    
+    prompt.writeln('11. PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route.');
+
+    prompt.writeln('12. WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
+
+    prompt.writeln('13. PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
 
     // Token-squeezed route data
     prompt
@@ -155,14 +162,12 @@ class GeminiService {
     }
 
     prompt.writeln();
-    if (placeCount > 12) {
-      prompt.writeln(
-        'IMPORTANT: Keep subtitles and tips very short (under 10 words each). Combine nearby drive segments. Minimize JSON size.',
-      );
-    }
+    prompt.writeln(
+      'IMPORTANT: Provide a rich, detailed timeline. Include "photo_op", "hidden_gem", and "snack" events ONLY IF relevant to the $placeCount selected places or necessary for logistics. Use "road_info" to mention scenic segments (e.g. "Scenic ghat road", "Coastal stretch") during "drive" events. Keep subtitles and tips concise but engaging.',
+    );
     prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
     prompt.writeln(
-      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|fuel|rest_break|attraction|viewpoint|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"warnings":[],"pro_tips":[]}',
+      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
     );
 
     return prompt.toString();

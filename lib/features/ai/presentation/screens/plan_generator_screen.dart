@@ -154,8 +154,6 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     try {
       final stopRepo = ref.read(stopRepositoryProvider);
 
-      final updated = widget.trip.copyWith(aiItinerary: plan);
-
       final timeline = plan['timeline'] as List<dynamic>? ?? [];
       const stoppableTypes = {
         'attraction',
@@ -759,11 +757,38 @@ class _PlanResult extends StatelessWidget {
         .toList();
     final warnings = (plan['warnings'] as List<dynamic>?) ?? [];
     final proTips = (plan['pro_tips'] as List<dynamic>?) ?? [];
+    final prosCons = plan['pros_cons'] as Map<String, dynamic>?;
     final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Celebrate completion
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: colorScheme.primary.withAlpha(20),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colorScheme.primary.withAlpha(40)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.check_circle_rounded, color: colorScheme.primary, size: 16),
+                const SizedBox(width: 8),
+                Text(
+                  'Expert Plan Created!',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
         if (summary.isNotEmpty) ...[
           Container(
             width: double.infinity,
@@ -801,6 +826,14 @@ class _PlanResult extends StatelessWidget {
           const SizedBox(height: 16),
         ],
 
+        if (prosCons != null) ...[
+          _ProsConsCard(
+            pros: (prosCons['pros'] as List<dynamic>?)?.cast<String>() ?? [],
+            cons: (prosCons['cons'] as List<dynamic>?)?.cast<String>() ?? [],
+          ),
+          const SizedBox(height: 20),
+        ],
+
         Row(
           children: [
             Expanded(
@@ -831,34 +864,34 @@ class _PlanResult extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            if (hasVehicle && fuelCost != null) ...[
-              Expanded(
-                child: _StatCard(
-                  icon: Icons.local_gas_station_rounded,
-                  value: '₹${fuelCost.toStringAsFixed(0)}',
-                  label: 'Fuel',
-                  color: const Color(0xFF607D8B),
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          if (hasVehicle && fuelCost != null) ...[
             Expanded(
-              flex: hasVehicle && fuelCost != null ? 2 : 1,
               child: _StatCard(
-                icon: Icons.account_balance_wallet_rounded,
-                value: '₹${totalCost.toStringAsFixed(0)}',
-                label: 'Est. Total Cost',
-                color: const Color(0xFFFF9800),
+                icon: Icons.local_gas_station_rounded,
+                value: '₹${fuelCost.toStringAsFixed(0)}',
+                label: 'Fuel',
+                color: const Color(0xFF607D8B),
               ),
             ),
+            const SizedBox(width: 8),
           ],
-        ),
+          Expanded(
+            flex: hasVehicle && fuelCost != null ? 2 : 1,
+            child: _StatCard(
+              icon: Icons.account_balance_wallet_rounded,
+              value: '₹${totalCost.toStringAsFixed(0)}',
+              label: 'Est. Total Cost',
+              color: const Color(0xFFFF9800),
+            ),
+          ),
+        ],
+      ),
 
-        if (timeline.isNotEmpty) ...[
-          const SizedBox(height: 28),
+      if (timeline.isNotEmpty) ...[
+        const SizedBox(height: 28),
           Row(
             children: [
               Text(
@@ -922,23 +955,91 @@ class _PlanResult extends StatelessWidget {
           _AnimatedTimelineList(timeline: timeline),
         ],
 
-        if (budgetBreakdown != null) ...[
+        if (warnings.isNotEmpty) ...[
           const SizedBox(height: 24),
-          _BudgetBreakdownCard(
-            breakdown: budgetBreakdown,
-            showFuel: hasVehicle,
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: colorScheme.errorContainer.withAlpha(40),
+              border: Border.all(color: colorScheme.error.withAlpha(60), width: 1.5),
+              boxShadow: [
+                BoxShadow(
+                  color: colorScheme.error.withAlpha(15),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: colorScheme.error,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.warning_amber_rounded,
+                        size: 14,
+                        color: colorScheme.onError,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Safety Warnings',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colorScheme.error,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ...warnings.map(
+                  (w) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Icon(Icons.error_outline_rounded, 
+                            size: 14, color: colorScheme.error.withAlpha(180)),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            w.toString(),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onErrorContainer,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
 
         if (proTips.isNotEmpty) ...[
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: colorScheme.primary.withAlpha(12),
-              border: Border.all(color: colorScheme.primary.withAlpha(40)),
+              borderRadius: BorderRadius.circular(16),
+              color: colorScheme.primary.withAlpha(10),
+              border: Border.all(color: colorScheme.primary.withAlpha(30)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -947,20 +1048,20 @@ class _PlanResult extends StatelessWidget {
                   children: [
                     Icon(
                       Icons.lightbulb_rounded,
-                      size: 18,
+                      size: 20,
                       color: colorScheme.primary,
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Pro Tips',
+                      'Expert Pro-Tips',
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: colorScheme.primary,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 ...proTips.map(
                   (t) => Padding(
                     padding: const EdgeInsets.only(bottom: 6),
@@ -971,13 +1072,13 @@ class _PlanResult extends StatelessWidget {
                           '• ',
                           style: TextStyle(
                             color: colorScheme.primary,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w900,
                           ),
                         ),
                         Expanded(
                           child: Text(
                             t.toString(),
-                            style: theme.textTheme.bodySmall?.copyWith(
+                            style: theme.textTheme.bodyMedium?.copyWith(
                               color: colorScheme.onSurface,
                             ),
                           ),
@@ -991,60 +1092,15 @@ class _PlanResult extends StatelessWidget {
           ),
         ],
 
-        if (warnings.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: colorScheme.errorContainer.withAlpha(60),
-              border: Border.all(color: colorScheme.error.withAlpha(40)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: 18,
-                      color: colorScheme.error,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Warnings',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: colorScheme.error,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ...warnings.map(
-                  (w) => Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('• ', style: TextStyle(color: colorScheme.error)),
-                        Expanded(
-                          child: Text(
-                            w.toString(),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onErrorContainer,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        if (budgetBreakdown != null) ...[
+          const SizedBox(height: 24),
+          _BudgetBreakdownCard(
+            breakdown: budgetBreakdown,
+            showFuel: hasVehicle,
           ),
         ],
+
+
 
         const SizedBox(height: 28),
         Row(
@@ -1534,6 +1590,102 @@ class _ElapsedTimerState extends State<_ElapsedTimer> {
         key: ValueKey(message),
         textAlign: TextAlign.center,
         style: theme.textTheme.bodySmall?.copyWith(color: color),
+      ),
+    );
+  }
+}
+
+class _ProsConsCard extends StatelessWidget {
+  const _ProsConsCard({required this.pros, required this.cons});
+  final List<String> pros;
+  final List<String> cons;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      width: double.infinity,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: colorScheme.surface,
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(50)),
+      ),
+      child: Column(
+        children: [
+          if (pros.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: Colors.green.withAlpha(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.thumb_up_alt_rounded, size: 16, color: Colors.green),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Why this plan works',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.green.shade800,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ...pros.map((p) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('• ', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                        Expanded(child: Text(p, style: theme.textTheme.bodySmall)),
+                      ],
+                    ),
+                  )),
+                ],
+              ),
+            ),
+          if (pros.isNotEmpty && cons.isNotEmpty)
+            Divider(height: 1, color: colorScheme.outlineVariant.withAlpha(50)),
+          if (cons.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: Colors.orange.withAlpha(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, size: 16, color: Colors.orange),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Keep in mind',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ...cons.map((c) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('• ', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
+                        Expanded(child: Text(c, style: theme.textTheme.bodySmall)),
+                      ],
+                    ),
+                  )),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

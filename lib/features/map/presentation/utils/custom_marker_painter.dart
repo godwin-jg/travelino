@@ -11,30 +11,33 @@ class CustomMarkerPainter {
     required String price,
     bool isSelected = false,
     double devicePixelRatio = 2.0,
+    double scale = 1.0,
   }) async {
     final bgColor = isSelected ? AppTheme.limeGreen : Colors.white;
     final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
     final borderColor = isSelected ? AppTheme.limeGreen : _borderDefault;
+
+    final fontSize = 13 * devicePixelRatio * scale;
 
     final textPainter = TextPainter(
       text: TextSpan(
         text: price,
         style: TextStyle(
           color: textColor,
-          fontSize: 13 * devicePixelRatio,
+          fontSize: fontSize,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.3 * devicePixelRatio,
+          letterSpacing: -0.3 * devicePixelRatio * scale,
         ),
       ),
       textDirection: TextDirection.ltr,
     );
     textPainter.layout();
 
-    final paddingH = 12.0 * devicePixelRatio;
-    final paddingV = 6.0 * devicePixelRatio;
-    final arrowHeight = 6.0 * devicePixelRatio;
-    final arrowWidth = 10.0 * devicePixelRatio;
-    final radius = 16.0 * devicePixelRatio;
+    final paddingH = 12.0 * devicePixelRatio * scale;
+    final paddingV = 6.0 * devicePixelRatio * scale;
+    final arrowHeight = 6.0 * devicePixelRatio * scale;
+    final arrowWidth = 10.0 * devicePixelRatio * scale;
+    final radius = 16.0 * devicePixelRatio * scale;
 
     final pillWidth = textPainter.width + paddingH * 2;
     final pillHeight = textPainter.height + paddingV * 2;
@@ -49,10 +52,10 @@ class CustomMarkerPainter {
 
     final shadowPaint = Paint()
       ..color = Colors.black.withAlpha(40)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3.0 * devicePixelRatio);
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3.0 * devicePixelRatio * scale);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(0, 2 * devicePixelRatio, pillWidth, pillHeight),
+        Rect.fromLTWH(0, 2 * devicePixelRatio * scale, pillWidth, pillHeight),
         Radius.circular(radius),
       ),
       shadowPaint,
@@ -68,7 +71,7 @@ class CustomMarkerPainter {
     final borderPaint = Paint()
       ..color = borderColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0 * devicePixelRatio;
+      ..strokeWidth = 1.0 * devicePixelRatio * scale;
     canvas.drawRRect(pillRect, borderPaint);
 
     final arrowPath = Path()
@@ -84,7 +87,7 @@ class CustomMarkerPainter {
       Offset(pillWidth / 2 + arrowWidth / 2 - 1, pillHeight),
       Paint()
         ..color = bgColor
-        ..strokeWidth = 1.5 * devicePixelRatio,
+        ..strokeWidth = 1.5 * devicePixelRatio * scale,
     );
 
     textPainter.paint(canvas, Offset(paddingH, paddingV));
@@ -103,6 +106,7 @@ class CustomMarkerPainter {
     String? subtitle,
     bool isSelected = false,
     double devicePixelRatio = 2.0,
+    double scale = 1.0,
   }) async {
     final label = name.length > 20 ? '${name.substring(0, 17)}...' : name;
     final subtitleTrimmed = subtitle?.trim();
@@ -115,26 +119,26 @@ class CustomMarkerPainter {
     final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
     final accentColor = isSelected ? AppTheme.limeGreen : categoryColor(category);
 
-    final dotSize = 8.0 * devicePixelRatio;
-    final dotGap = 6.0 * devicePixelRatio;
+    final dotSize = 8.0 * devicePixelRatio * scale;
+    final dotGap = 6.0 * devicePixelRatio * scale;
 
     final textPainter = TextPainter(
       text: TextSpan(
         text: label,
         style: TextStyle(
           color: textColor,
-          fontSize: 10 * devicePixelRatio,
+          fontSize: 10 * devicePixelRatio * scale,
           fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
           shadows: [
             Shadow(
               color: Colors.white.withAlpha(200),
               offset: Offset.zero,
-              blurRadius: 3.5 * devicePixelRatio,
+              blurRadius: 3.5 * devicePixelRatio * scale,
             ),
             Shadow(
               color: Colors.white,
               offset: Offset.zero,
-              blurRadius: 1.5 * devicePixelRatio,
+              blurRadius: 1.5 * devicePixelRatio * scale,
             ),
           ],
         ),
@@ -148,13 +152,13 @@ class CustomMarkerPainter {
         text: subtitleLabel ?? '',
         style: TextStyle(
           color: isSelected ? AppTheme.darkGreen : AppTheme.darkGreen.withAlpha(220),
-          fontSize: 8.5 * devicePixelRatio,
+          fontSize: 8.5 * devicePixelRatio * scale,
           fontWeight: FontWeight.w600,
           shadows: [
             Shadow(
               color: Colors.white.withAlpha(180),
               offset: Offset.zero,
-              blurRadius: 3.0 * devicePixelRatio,
+              blurRadius: 3.0 * devicePixelRatio * scale,
             ),
           ],
         ),
@@ -165,9 +169,9 @@ class CustomMarkerPainter {
       subtitlePainter.layout();
     }
 
-    final paddingH = 6.0 * devicePixelRatio;
-    final paddingV = 4.0 * devicePixelRatio;
-    final textGap = subtitleLabel != null ? 1.5 * devicePixelRatio : 0.0;
+    final paddingH = 6.0 * devicePixelRatio * scale;
+    final paddingV = 4.0 * devicePixelRatio * scale;
+    final textGap = subtitleLabel != null ? 1.5 * devicePixelRatio * scale : 0.0;
     
     // No box background, so we just calculate bounds for the text + dot
     final textWidth = subtitleLabel != null
@@ -201,8 +205,8 @@ class CustomMarkerPainter {
     if (isSelected) {
       canvas.drawCircle(
         dotCenter, 
-        dotSize / 2 + 2 * devicePixelRatio, 
-        Paint()..color = accentColor.withAlpha(100)..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.0 * devicePixelRatio)
+        dotSize / 2 + 2 * devicePixelRatio * scale, 
+        Paint()..color = accentColor.withAlpha(100)..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.0 * devicePixelRatio * scale)
       );
     }
     
