@@ -1221,6 +1221,9 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
               isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
               isFirst: index == 0,
               isLast: index == _items.length - 1,
+              day: event['day'] as int?,
+              isFirstInDay: index == 0 ||
+                  (event['day'] as int?) != (_items[index - 1]['day'] as int?),
             ),
           ),
         );

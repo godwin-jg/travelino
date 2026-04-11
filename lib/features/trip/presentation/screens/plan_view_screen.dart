@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:travelino/core/constants/app_constants.dart';
+import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -234,30 +235,12 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                   ),
                 ),
 
-              // Timeline list
+              // Timeline list — grouped by day
               Expanded(
                 child: timeline.isNotEmpty
-                    ? ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                        itemCount: timeline.length,
-                        itemBuilder: (context, index) {
-                          final event = timeline[index] as Map<String, dynamic>;
-                          return PlanTimelineCard(
-                            time: event['time'] as String? ?? '',
-                            endTime: event['end_time'] as String?,
-                            title: event['title'] as String? ?? '',
-                            subtitle: event['subtitle'] as String?,
-                            type: event['type'] as String? ?? '',
-                            durationMinutes: event['duration_minutes'] as num?,
-                            distanceKm: event['distance_km'] as num?,
-                            costEstimate: event['cost_estimate'] as num?,
-                            roadInfo: event['road_info'] as String?,
-                            tip: event['tip'] as String?,
-                            isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-                            isFirst: index == 0,
-                            isLast: index == timeline.length - 1,
-                          );
-                        },
+                    ? _DayGroupedTimeline(
+                        timeline: timeline.cast<Map<String, dynamic>>(),
+                        recommendedDays: itinerary['recommended_days'] as int? ?? 1,
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
@@ -647,6 +630,169 @@ class _BottomActions extends StatelessWidget {
                     )
                   : const Icon(Icons.check),
               label: Text(isApplying ? 'Applying...' : 'Apply Plan'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Day-grouped timeline — inserts prominent day dividers between groups
+// ---------------------------------------------------------------------------
+
+class _DayGroupedTimeline extends StatelessWidget {
+  const _DayGroupedTimeline({
+    required this.timeline,
+    required this.recommendedDays,
+  });
+
+  final List<Map<String, dynamic>> timeline;
+  final int recommendedDays;
+
+  @override
+  Widget build(BuildContext context) {
+    // Build a mixed list: day dividers interleaved with event cards.
+    // Each entry is tagged so the builder knows what to render.
+    final items = <_TimelineItem>[];
+    int? lastDay;
+
+    for (var i = 0; i < timeline.length; i++) {
+      final event = timeline[i];
+      final day = event['day'] as int? ?? 1;
+      final isNewDay = day != lastDay;
+
+      if (isNewDay && recommendedDays > 1) {
+        items.add(_TimelineItem.divider(day));
+      }
+
+      items.add(_TimelineItem.event(
+        event: event,
+        index: i,
+        isFirst: i == 0,
+        isLast: i == timeline.length - 1,
+        isFirstInDay: isNewDay,
+        day: day,
+      ));
+
+      lastDay = day;
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        100,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        if (item.isDivider) {
+          return _DayDivider(day: item.day);
+        }
+        final event = item.event!;
+        return PlanTimelineCard(
+          time: event['time'] as String? ?? '',
+          endTime: event['end_time'] as String?,
+          title: event['title'] as String? ?? '',
+          subtitle: event['subtitle'] as String?,
+          type: event['type'] as String? ?? '',
+          durationMinutes: event['duration_minutes'] as num?,
+          distanceKm: event['distance_km'] as num?,
+          costEstimate: event['cost_estimate'] as num?,
+          roadInfo: event['road_info'] as String?,
+          tip: event['tip'] as String?,
+          isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+          isFirst: item.isFirst,
+          isLast: item.isLast,
+          day: item.day,
+          isFirstInDay: item.isFirstInDay,
+        );
+      },
+    );
+  }
+}
+
+class _TimelineItem {
+  const _TimelineItem.divider(this.day)
+      : isDivider = true,
+        event = null,
+        isFirst = false,
+        isLast = false,
+        isFirstInDay = false;
+
+  const _TimelineItem.event({
+    required this.event,
+    required int index,
+    required this.isFirst,
+    required this.isLast,
+    required this.isFirstInDay,
+    required this.day,
+  }) : isDivider = false;
+
+  final bool isDivider;
+  final Map<String, dynamic>? event;
+  final int day;
+  final bool isFirst;
+  final bool isLast;
+  final bool isFirstInDay;
+}
+
+class _DayDivider extends StatelessWidget {
+  const _DayDivider({required this.day});
+  final int day;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: AppSpacing.lg,
+        bottom: AppSpacing.md,
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.12),
+              borderRadius: AppRadii.brPill,
+              border: Border.all(
+                color: cs.primary.withValues(alpha: 0.2),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.calendar_today_rounded,
+                  size: 14,
+                  color: cs.primary,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  'Day $day',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: cs.primary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Container(
+              height: 1,
+              color: cs.outlineVariant,
             ),
           ),
         ],

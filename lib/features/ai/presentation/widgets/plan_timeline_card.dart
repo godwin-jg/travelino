@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:travelino/core/ui/ui.dart';
 
 class PlanTimelineCard extends StatelessWidget {
   const PlanTimelineCard({
@@ -16,6 +17,8 @@ class PlanTimelineCard extends StatelessWidget {
     this.isHiddenGem = false,
     required this.isFirst,
     required this.isLast,
+    this.day,
+    this.isFirstInDay = false,
   });
 
   final String time;
@@ -31,6 +34,13 @@ class PlanTimelineCard extends StatelessWidget {
   final bool isHiddenGem;
   final bool isFirst;
   final bool isLast;
+
+  /// 1-indexed day number from the AI itinerary.
+  final int? day;
+
+  /// True for the first event of each new day — renders a day chip above the
+  /// time column so the user sees the day change at a glance.
+  final bool isFirstInDay;
 
   ({IconData icon, Color Function(ColorScheme) color}) get _typeVisuals {
     switch (type) {
@@ -89,16 +99,37 @@ class PlanTimelineCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Time column
+          // Time column (+ day chip when this event starts a new day)
           SizedBox(
             width: 52,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (time.isNotEmpty)
-                    Text(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (isFirstInDay && day != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primary.withValues(alpha: 0.14),
+                      borderRadius: AppRadii.brSm,
+                    ),
+                    child: Text(
+                      'Day $day',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 10,
+                        color: colorScheme.primary,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                if (time.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
                       time,
                       style: theme.textTheme.labelLarge?.copyWith(
                         fontWeight: FontWeight.w800,
@@ -106,16 +137,16 @@ class PlanTimelineCard extends StatelessWidget {
                         letterSpacing: -0.3,
                       ),
                     ),
-                  if (endTime != null && endTime!.isNotEmpty)
-                    Text(
-                      endTime!,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant.withAlpha(160),
-                        fontWeight: FontWeight.w500,
-                      ),
+                  ),
+                if (endTime != null && endTime!.isNotEmpty)
+                  Text(
+                    endTime!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant.withAlpha(160),
+                      fontWeight: FontWeight.w500,
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 10),
