@@ -39,6 +39,10 @@ class TripRepository {
     return Trip.fromJson(data);
   }
 
+  Future<void> deleteTrip(String tripId) async {
+    await _client.from('trips').delete().eq('id', tripId);
+  }
+
 }
 
 final tripRepositoryProvider = Provider<TripRepository>((ref) {

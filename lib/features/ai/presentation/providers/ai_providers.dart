@@ -11,13 +11,16 @@ import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
 /// Whether the plan is still streaming from Gemini.
-final isPlanStreamingProvider = StateProvider<bool>((ref) => false);
+final isPlanStreamingProvider =
+    StateProvider.family<bool, String>((ref, tripId) => false);
 
 class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic>?>> {
-  PlanGeneratorNotifier(this._repository, this._ref) : super(const AsyncData(null));
+  PlanGeneratorNotifier(this._repository, this._ref, this._tripId)
+      : super(const AsyncData(null));
 
   final AIRepository _repository;
   final Ref _ref;
+  final String _tripId;
   StreamSubscription<Map<String, dynamic>>? _streamSub;
 
   Future<void> generatePlan({
@@ -30,7 +33,7 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
   }) async {
     _streamSub?.cancel();
     state = const AsyncLoading();
-    _ref.read(isPlanStreamingProvider.notifier).state = true;
+    _ref.read(isPlanStreamingProvider(_tripId).notifier).state = true;
 
     try {
       final stream = _repository.generatePlanStream(
@@ -49,26 +52,26 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
           state = AsyncData(partialPlan);
         },
         onError: (Object e, StackTrace st) {
-          _ref.read(isPlanStreamingProvider.notifier).state = false;
+          _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
           state = AsyncError(e, st);
           if (!completer.isCompleted) completer.complete();
         },
         onDone: () {
-          _ref.read(isPlanStreamingProvider.notifier).state = false;
+          _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
           if (!completer.isCompleted) completer.complete();
         },
       );
 
       await completer.future;
     } catch (e, st) {
-      _ref.read(isPlanStreamingProvider.notifier).state = false;
+      _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
       state = AsyncError(e, st);
     }
   }
 
   void clearPlan() {
     _streamSub?.cancel();
-    _ref.read(isPlanStreamingProvider.notifier).state = false;
+    _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
     state = const AsyncData(null);
   }
 
@@ -79,9 +82,9 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
   }
 }
 
-final planGeneratorProvider = StateNotifierProvider<PlanGeneratorNotifier,
-    AsyncValue<Map<String, dynamic>?>>((ref) {
-  return PlanGeneratorNotifier(ref.watch(aiRepositoryProvider), ref);
+final planGeneratorProvider = StateNotifierProvider.family<PlanGeneratorNotifier,
+    AsyncValue<Map<String, dynamic>?>, String>((ref, tripId) {
+  return PlanGeneratorNotifier(ref.watch(aiRepositoryProvider), ref, tripId);
 });
 
 class VibeMatchNotifier extends StateNotifier<AsyncValue<List<Map<String, dynamic>>>> {

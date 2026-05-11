@@ -48,9 +48,12 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         );
       }
     } catch (e) {
+      debugPrint('Failed to apply saved plan for trip ${widget.tripId}: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to apply plan: $e')),
+          const SnackBar(
+            content: Text('Could not save this route. Please try again.'),
+          ),
         );
       }
     } finally {
@@ -98,7 +101,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
+        error: (_, __) => const Center(child: Text('Could not load plan. Please try again.')),
         data: (trip) {
           if (trip == null) {
             return const Center(child: Text('Trip not found'));
@@ -114,7 +117,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           final totalDist = itinerary['total_distance_km'] as num?;
           final totalTripHrs = itinerary['total_trip_hours'] as num?;
           final totalCost = itinerary['total_cost_estimate'] as num?;
-          final isPlanSaved = ref.read(planApplicationServiceProvider).isItineraryApplied(
+          final isPlanSaved = ref.watch(planApplicationServiceProvider).isItineraryApplied(
                 itinerary: itinerary,
                 stops: allStops,
               );

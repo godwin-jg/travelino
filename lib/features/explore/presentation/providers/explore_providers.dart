@@ -6,6 +6,11 @@ import 'package:travelino/core/services/places_service.dart';
 /// null = no filter, shows general tourist attractions.
 final selectedExploreVibeProvider = StateProvider<String?>((ref) => null);
 
+/// Pinned search location set when the user searches for a city.
+/// null = use the device's GPS location.
+final exploreSearchLocationProvider =
+    StateProvider<({double lat, double lng, String label})?>((ref) => null);
+
 /// Maps each vibe to Places API types that represent it.
 const vibeToPlaceTypes = <String, List<String>>{
   'Spiritual': ['hindu_temple', 'place_of_worship', 'buddhist_temple'],
@@ -16,14 +21,17 @@ const vibeToPlaceTypes = <String, List<String>>{
   'Nature': ['national_park', 'botanical_garden', 'wildlife_park'],
 };
 
-/// Nearby places based on user location and optional vibe filter.
+/// Nearby places based on user/searched location and optional vibe filter.
 final exploreNearbyProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final placesService = ref.watch(placesServiceProvider);
-  final location = ref.watch(userLocationProvider);
+  final gpsLocation = ref.watch(userLocationProvider);
+  final searchLocation = ref.watch(exploreSearchLocationProvider);
   final selectedVibe = ref.watch(selectedExploreVibeProvider);
 
-  if (location == null) return const [];
+  final lat = searchLocation?.lat ?? gpsLocation?.latitude;
+  final lng = searchLocation?.lng ?? gpsLocation?.longitude;
+  if (lat == null || lng == null) return const [];
 
   final types =
       selectedVibe != null && vibeToPlaceTypes.containsKey(selectedVibe)
@@ -31,8 +39,8 @@ final exploreNearbyProvider =
           : ['tourist_attraction'];
 
   return placesService.searchNearby(
-    lat: location.latitude,
-    lng: location.longitude,
+    lat: lat,
+    lng: lng,
     radius: 30000,
     types: types,
   );

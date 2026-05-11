@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/features/journal/presentation/widgets/journal_entry_tile.dart';
 import 'package:travelino/features/journal/presentation/widgets/photo_capture_button.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
@@ -101,6 +102,93 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
   }
 
+  Future<void> _editNote(JournalEntry entry) async {
+    final controller = TextEditingController(text: entry.content ?? '');
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Edit Note',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'What\'s happening on your trip?',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(ctx, controller.text.trim());
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && result.isNotEmpty) {
+      await ref.read(journalNotifierProvider.notifier).editNote(
+            tripId: widget.tripId,
+            entry: entry,
+            newContent: result,
+          );
+    }
+  }
+
+  Future<void> _deleteEntry(JournalEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete entry?'),
+        content: const Text('This cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await ref.read(journalNotifierProvider.notifier).deleteEntry(
+            tripId: widget.tripId,
+            entryId: entry.id,
+          );
+    }
+  }
+
   Future<String?> _findNearbyStopId() async {
     try {
       final location = ref.read(locationServiceProvider);
@@ -118,7 +206,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         );
         if (distance <= 0.2) return stop.id;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Could not resolve nearby journal stop: $e');
+    }
     return null;
   }
 
@@ -210,6 +300,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                                 entry: entry,
                               )
                           : null,
+                      onEdit: entry.entryType == 'note'
+                          ? () => _editNote(entry)
+                          : null,
+                      onDelete: () => _deleteEntry(entry),
                     );
                   },
                 ),

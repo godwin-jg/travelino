@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:travelino/core/router/main_shell.dart';
 import 'package:travelino/features/auth/presentation/screens/forgot_password_screen.dart';
+import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/login_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/signup_screen.dart';
 import 'package:travelino/features/explore/presentation/screens/explore_screen.dart';
@@ -85,7 +86,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.onDispose(() => authNotifier.dispose());
 
   return GoRouter(
-    initialLocation: '/login',
+    initialLocation: '/home',
     refreshListenable: authNotifier,
     redirect: (context, state) {
       final session = Supabase.instance.client.auth.currentSession;
@@ -123,6 +124,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/forgot-password',
         builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        builder: (context, state) => const OnboardingScreen(),
       ),
 
       // -----------------------------------------------------------------------

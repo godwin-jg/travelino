@@ -67,11 +67,15 @@ class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
 
   Future<TripCollaborator?> joinTrip(String tripId) async {
     state = const AsyncLoading();
-    TripCollaborator? collaborator;
-    state = await AsyncValue.guard(() async {
-      collaborator = await _repository.joinTrip(tripId);
-    });
-    return collaborator;
+    try {
+      final collaborator = await _repository.joinTrip(tripId);
+      state = const AsyncData(null);
+      _ref.invalidate(collaboratorsProvider(tripId));
+      return collaborator;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 }
 

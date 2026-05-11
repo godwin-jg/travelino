@@ -8,8 +8,8 @@ import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
-import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
@@ -50,7 +50,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // Do not auto-fill start: show "From where?" so user can type or tap location icon
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final seen = await hasSeenOnboarding();
+      if (!seen && mounted) context.push('/onboarding');
+    });
   }
 
   Future<void> _tryGetCurrentLocation() async {
@@ -124,17 +128,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             surfaceTintColor: Colors.transparent,
             title: Row(
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: colorScheme.secondary,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.explore_rounded,
-                    size: 18,
-                    color: Colors.white,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/logo/logo_transparent.png',
+                    width: 32,
+                    height: 32,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'Travelino logo',
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -147,7 +148,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
             ),
-            actions: const [SizedBox(width: 16)],
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.add_rounded),
+                tooltip: 'New trip',
+                onPressed: () => context.push('/trip/new'),
+              ),
+              const SizedBox(width: 4),
+            ],
           ),
 
           // Hero Search Section
@@ -157,21 +165,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Plan your next trip',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                      height: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Pick your start and destination to begin.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                  Builder(builder: (context) {
+                    final activeTrip = recentTrips.whenOrNull(
+                      data: (trips) => _pickActiveTrip(trips),
+                    );
+                    final headline = activeTrip != null
+                        ? 'Where to next?'
+                        : 'Plan your next trip';
+                    final subtitle = activeTrip != null
+                        ? 'Your trip is underway — or plan another one.'
+                        : 'Pick your start and destination to begin.';
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          headline,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            height: 1.1,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          subtitle,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    );
+                  }),
                   const SizedBox(height: 20),
                   _SearchCard(
                     startName: _startName,
@@ -294,8 +318,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
           ),
 
-          // Bottom padding for nav bar
-          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );
@@ -308,9 +331,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Trip? firstActive;
     Trip? firstPlanned;
     for (final t in trips) {
-      if (t.status == 'active' && t.aiItinerary != null) {
+      if (t.effectiveStatus == 'active' && t.aiItinerary != null) {
         firstActive ??= t;
-      } else if (t.status == 'planned' && t.aiItinerary != null) {
+      } else if (t.effectiveStatus == 'planned' && t.aiItinerary != null) {
         firstPlanned ??= t;
       }
     }
@@ -332,21 +355,16 @@ class ActiveTripHeroCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final coverAsync = ref.watch(tripCoverImageUrlProvider(trip.id));
-    final statusColor = tripStatusColor(trip.status);
+    final effectiveStatus = trip.effectiveStatus;
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
 
-    // Real trip progress derived from GPS + selected stops. When stops
-    // haven't loaded yet we fall back to [TripProgress.empty] so the card
-    // still renders without a flash of "0 of 0".
     final stopsAsync = ref.watch(tripStopsProvider(trip.id));
     final stops = stopsAsync.valueOrNull ?? const [];
     final progress = stops.isEmpty
         ? TripProgress.empty
         : ref.watch(tripProgressProvider((trip: trip, stops: stops)));
 
-    // Top-right status pill: prefer real live progress (N of M stops) when
-    // we have stops, otherwise fall back to Day X of Y from the trip dates.
     String? topLabel;
     if (progress.totalStops > 0) {
       topLabel = '${progress.visitedStops} of ${progress.totalStops} stops';
@@ -356,210 +374,270 @@ class ActiveTripHeroCard extends ConsumerWidget {
       topLabel = 'Day $clamped of ${trip.durationDays}';
     }
 
-    return GestureDetector(
-      onTap: () => context.push('/trip/${trip.id}/plan'),
-      child: Container(
-        height: 220,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: AppTheme.limeGreen.withValues(alpha: 0.2),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
+    Future<void> confirmComplete() async {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Complete this trip?'),
+          content: const Text(
+            'This will mark the trip as finished and open your summary.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Not yet'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Complete'),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Cover background
-              coverAsync.when(
-                data: (url) {
-                  if (url == null || url.isEmpty) {
-                    return _fallbackGradient(colorScheme);
-                  }
-                  return CachedNetworkImage(
-                    imageUrl: url,
-                    cacheManager: HomeImageCacheManager.instance,
-                    useOldImageOnUrlChange: true,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => _fallbackGradient(colorScheme),
-                    errorWidget: (_, __, ___) =>
-                        _fallbackGradient(colorScheme),
-                  );
-                },
-                loading: () => _fallbackGradient(colorScheme),
-                error: (_, __) => _fallbackGradient(colorScheme),
-              ),
+      );
+      if (confirmed == true && context.mounted) {
+        ref
+            .read(tripPlanningProvider(trip.id).notifier)
+            .updateTripStatus('completed');
+        context.go('/trip/${trip.id}/summary');
+      }
+    }
 
-              // Dark gradient for readable text
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black26,
-                      Colors.black87,
-                    ],
-                    stops: [0.0, 1.0],
-                  ),
-                ),
-              ),
+    const _kBtnH = 40.0;
 
-              // Top badges
-              Positioned(
-                top: 14,
-                left: 14,
-                right: 14,
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.limeGreen,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.auto_awesome_rounded,
-                              size: 12, color: Colors.black),
-                          const SizedBox(width: 4),
-                          Text(
-                            trip.status == 'active'
-                                ? 'On the road'
-                                : 'Ready to go',
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 11,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
-                    if (topLabel != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(130),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          topLabel,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-
-              // Bottom content
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                        shadows: const [
-                          Shadow(color: Colors.black54, blurRadius: 8),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(Icons.place_rounded,
-                            size: 13, color: statusColor.withAlpha(230)),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            progress.nextStop?.name ?? trip.endLocationName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: Colors.white70,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (progress.distanceToNextKm != null) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            _formatKm(progress.distanceToNextKm!),
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (progress.totalStops > 0) ...[
-                      const SizedBox(height: 10),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: progress.progressFraction,
-                          minHeight: 5,
-                          backgroundColor: Colors.white.withAlpha(60),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                              AppTheme.limeGreen),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _HeroActionButton(
-                            icon: Icons.auto_awesome,
-                            label: 'View Plan',
-                            filled: true,
-                            onTap: () =>
-                                context.push('/trip/${trip.id}/plan'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _HeroActionButton(
-                            icon: Icons.map_rounded,
-                            label: 'Open Map',
-                            filled: false,
-                            onTap: () =>
-                                context.push('/trip/${trip.id}/map'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withValues(alpha: 0.10),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
           ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // ── Photo strip ──────────────────────────────────────
+            GestureDetector(
+              onTap: () => context.push('/trip/${trip.id}/plan'),
+              child: SizedBox(
+                height: 138,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    coverAsync.when(
+                      data: (url) {
+                        if (url == null || url.isEmpty) {
+                          return _fallbackGradient(colorScheme);
+                        }
+                        return CachedNetworkImage(
+                          imageUrl: url,
+                          cacheManager: HomeImageCacheManager.instance,
+                          useOldImageOnUrlChange: true,
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => _fallbackGradient(colorScheme),
+                          errorWidget: (_, __, ___) => _fallbackGradient(colorScheme),
+                        );
+                      },
+                      loading: () => _fallbackGradient(colorScheme),
+                      error: (_, __) => _fallbackGradient(colorScheme),
+                    ),
+                    // Light top scrim only — just enough for badge contrast
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.black54, Colors.transparent],
+                          stops: [0.0, 0.65],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 12,
+                      left: 14,
+                      right: 14,
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: AppTheme.limeGreen,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.auto_awesome_rounded,
+                                    size: 12, color: Colors.white),
+                                const SizedBox(width: 4),
+                                Text(
+                                  effectiveStatus == 'active'
+                                      ? 'On the road'
+                                      : 'Ready to go',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 11,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          if (topLabel != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withAlpha(130),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                topLabel,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // ── Info panel ───────────────────────────────────────
+            Container(
+              color: colorScheme.surface,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Title + next stop
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Icon(Icons.place_rounded,
+                          size: 12, color: colorScheme.primary),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          progress.nextStop?.name ?? trip.endLocationName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (progress.distanceToNextKm != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          _formatKm(progress.distanceToNextKm!),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (progress.totalStops > 0) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: progress.progressFraction,
+                        minHeight: 6,
+                        backgroundColor: colorScheme.surfaceContainerHighest,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                            AppTheme.limeGreen),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  // Action buttons
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () =>
+                              context.push('/trip/${trip.id}/plan'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, _kBtnH),
+                            maximumSize:
+                                const Size(double.infinity, _kBtnH),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Icons.auto_awesome, size: 16),
+                          label: const Text('View Plan',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              context.push('/trip/${trip.id}/map'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, _kBtnH),
+                            maximumSize:
+                                const Size(double.infinity, _kBtnH),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Icons.map_rounded, size: 16),
+                          label: const Text('Open Map',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      // Complete trip — small icon button, intentional tap needed
+                      if (effectiveStatus == 'active') ...[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: _kBtnH,
+                          width: _kBtnH,
+                          child: OutlinedButton(
+                            onPressed: confirmComplete,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(_kBtnH, _kBtnH),
+                              maximumSize: const Size(_kBtnH, _kBtnH),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Icon(Icons.check_rounded, size: 18),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -571,64 +649,7 @@ class ActiveTripHeroCard extends ConsumerWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppTheme.darkGreen,
-            colorScheme.tertiaryContainer,
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeroActionButton extends StatelessWidget {
-  const _HeroActionButton({
-    required this.icon,
-    required this.label,
-    required this.filled,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool filled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: filled ? AppTheme.limeGreen : Colors.white.withAlpha(40),
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: filled
-                ? null
-                : Border.all(color: Colors.white.withAlpha(120), width: 1),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: filled ? Colors.black : Colors.white,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: filled ? Colors.black : Colors.white,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
+          colors: [AppTheme.darkGreen, colorScheme.tertiaryContainer],
         ),
       ),
     );
@@ -858,9 +879,26 @@ class _SearchCardState extends State<_SearchCard> {
             width: double.infinity,
             height: 50,
             child: FilledButton.icon(
-              onPressed: widget.canPlanTrip ? widget.onPlanTrip : null,
-              icon: const Icon(Icons.travel_explore_rounded, size: 20),
-              label: const Text('Find Places on Route'),
+              onPressed: widget.canPlanTrip
+                  ? widget.onPlanTrip
+                  : widget.isStartResolvingLocation
+                      ? () => ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Getting your location… try again in a moment.'),
+                            ),
+                          )
+                      : null,
+              icon: widget.isStartResolvingLocation
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.travel_explore_rounded, size: 20),
+              label: Text(widget.isStartResolvingLocation
+                  ? 'Getting location…'
+                  : 'Find Places on Route'),
             ),
           ),
         ],
@@ -975,7 +1013,7 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
   }
 
   void _startAutoScroll() {
-    _autoScrollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _autoScrollTimer = Timer.periodic(const Duration(seconds: 7), (_) {
       if (!mounted || widget.photos.isEmpty) return;
       _currentPage = (_currentPage + 1) % widget.photos.length;
       _pageController.animateToPage(

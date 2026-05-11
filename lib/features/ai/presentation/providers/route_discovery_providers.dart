@@ -35,14 +35,16 @@ class RouteDiscoveryNotifier
 }
 
 final routeDiscoveryProvider =
-    StateNotifierProvider<
+    StateNotifierProvider.family<
       RouteDiscoveryNotifier,
-      AsyncValue<RouteDiscoveryResult?>
-    >((ref) {
+      AsyncValue<RouteDiscoveryResult?>,
+      String
+    >((ref, tripId) {
       return RouteDiscoveryNotifier(ref.watch(routeDiscoveryServiceProvider));
     });
 
-final selectedRouteIndexProvider = StateProvider<int>((ref) => 0);
+final selectedRouteIndexProvider =
+    StateProvider.family<int, String>((ref, tripId) => 0);
 
 class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
   SelectedPlacesNotifier() : super([]);
@@ -81,6 +83,6 @@ class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
 }
 
 final selectedPlacesProvider =
-    StateNotifierProvider<SelectedPlacesNotifier, List<DiscoveredPlace>>((ref) {
+    StateNotifierProvider.family<SelectedPlacesNotifier, List<DiscoveredPlace>, String>((ref, tripId) {
       return SelectedPlacesNotifier();
     });

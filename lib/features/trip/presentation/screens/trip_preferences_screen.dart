@@ -50,13 +50,13 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   static const _paceDescriptions = {
     'Relaxed': 'Fewer stops, longer stays',
     'Moderate': 'Balanced sightseeing',
-    'Packed': 'See as much as possible',
+    'Full': 'See as much as possible',
   };
 
   static const _paceIcons = {
     'Relaxed': Icons.self_improvement_rounded,
     'Moderate': Icons.directions_walk_rounded,
-    'Packed': Icons.speed_rounded,
+    'Full': Icons.speed_rounded,
   };
 
   @override
@@ -133,8 +133,16 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
       await ref
           .read(tripDetailRepositoryProvider)
           .updateTrip(updatedTrip);
-    } catch (_) {
-      // Non-fatal — plan generation still works with the in-memory value.
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save trip preferences. Please try again.'),
+        ),
+      );
+      debugPrint('Failed to save trip preferences: $e');
+      return;
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -175,6 +183,25 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
                   label: 'When do you start?',
                 ),
                 const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    _DateShortcutChip(
+                      label: 'Today',
+                      selected: _isSameDay(_startDate, DateTime.now()),
+                      onTap: () => setState(
+                          () => _startDate = DateTime.now()),
+                    ),
+                    const SizedBox(width: 8),
+                    _DateShortcutChip(
+                      label: 'Tomorrow',
+                      selected: _isSameDay(_startDate,
+                          DateTime.now().add(const Duration(days: 1))),
+                      onTap: () => setState(() => _startDate =
+                          DateTime.now().add(const Duration(days: 1))),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
@@ -310,6 +337,9 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
       ),
     );
   }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
 
   String _formatDate(DateTime d) {
     const months = [
@@ -596,6 +626,47 @@ class _PaceCard extends StatelessWidget {
               maxLines: 2,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DateShortcutChip extends StatelessWidget {
+  const _DateShortcutChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? cs.primary.withAlpha(20)
+              : cs.surfaceContainerHighest.withAlpha(40),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? cs.primary : cs.outlineVariant,
+          ),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: selected ? cs.primary : cs.onSurfaceVariant,
+                fontWeight:
+                    selected ? FontWeight.w700 : FontWeight.w500,
+              ),
         ),
       ),
     );

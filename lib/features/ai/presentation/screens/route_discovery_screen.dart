@@ -71,8 +71,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   void dispose() {
     PaintingBinding.instance.imageCache.clear();
     PlacesService.clearAllCaches();
-    ref.read(selectedPlacesProvider.notifier).setPlaces([]);
-    ref.read(routeDiscoveryProvider.notifier).clear();
+    ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
+    ref.read(routeDiscoveryProvider(widget.trip.id).notifier).clear();
     _mapController?.dispose();
     super.dispose();
   }
@@ -105,10 +105,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   }
 
   void _startDiscovery() {
-    ref.read(selectedPlacesProvider.notifier).setPlaces([]);
-    ref.read(selectedRouteIndexProvider.notifier).state = 0;
+    ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
+    ref.read(selectedRouteIndexProvider(widget.trip.id).notifier).state = 0;
     ref
-        .read(routeDiscoveryProvider.notifier)
+        .read(routeDiscoveryProvider(widget.trip.id).notifier)
         .discover(
           origin: LatLng(widget.trip.startLat, widget.trip.startLng),
           destination: LatLng(widget.trip.endLat, widget.trip.endLng),
@@ -159,7 +159,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         consumeTapEvents: true,
         onTap: () {
           if (route.index != selectedIdx) {
-            ref.read(selectedRouteIndexProvider.notifier).state = route.index;
+            ref.read(selectedRouteIndexProvider(widget.trip.id).notifier).state = route.index;
           }
         },
       );
@@ -254,9 +254,9 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final discoveryState = ref.watch(routeDiscoveryProvider);
-    final selectedRouteIdx = ref.watch(selectedRouteIndexProvider);
-    final places = ref.watch(selectedPlacesProvider);
+    final discoveryState = ref.watch(routeDiscoveryProvider(widget.trip.id));
+    final selectedRouteIdx = ref.watch(selectedRouteIndexProvider(widget.trip.id));
+    final places = ref.watch(selectedPlacesProvider(widget.trip.id));
 
     return Scaffold(
       body: discoveryState.when(
@@ -288,7 +288,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
               if (!mounted) return;
               final existingPlaces = _existingStopsAsPlaces();
               final combined = [...existingPlaces, ...result.places];
-              ref.read(selectedPlacesProvider.notifier).setPlaces(combined);
+              ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces(combined);
             });
           }
 
@@ -390,7 +390,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                     routes: result.routes,
                     selectedIndex: selectedRouteIdx,
                     onSelected: (i) =>
-                        ref.read(selectedRouteIndexProvider.notifier).state = i,
+                        ref.read(selectedRouteIndexProvider(widget.trip.id).notifier).state = i,
                   ),
                 ),
 
@@ -562,7 +562,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                     final allSelected = filteredPlaces
                                         .every((p) => p.isSelected);
                                     ref
-                                        .read(selectedPlacesProvider.notifier)
+                                        .read(selectedPlacesProvider(widget.trip.id).notifier)
                                         .setSelectionWhere(
                                           (p) => ids.contains(p.placeId),
                                           !allSelected,
@@ -647,7 +647,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                         place: place,
                                         routeSummary: selectedRoute?.summary,
                                         onToggle: () => ref
-                                            .read(selectedPlacesProvider.notifier)
+                                            .read(selectedPlacesProvider(widget.trip.id).notifier)
                                             .togglePlace(place.placeId),
                                         onTap: () {
                                           showModalBottomSheet(
@@ -763,7 +763,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             onPressed: selectedCount > 0
                                 ? () {
                                     final selected = ref
-                                        .read(selectedPlacesProvider)
+                                        .read(selectedPlacesProvider(widget.trip.id))
                                         .where(
                                           (p) =>
                                               p.isSelected &&

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -27,6 +29,20 @@ class ProfileRepository {
         .select()
         .single();
     return Profile.fromJson(data);
+  }
+
+  Future<String> uploadAvatar(
+    String userId,
+    Uint8List bytes,
+    String ext,
+  ) async {
+    final path = '$userId/avatar.$ext';
+    await _client.storage.from('avatars').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(upsert: true),
+        );
+    return _client.storage.from('avatars').getPublicUrl(path);
   }
 
   Future<void> updatePreferredVehicle(String vehicleId) async {

@@ -64,9 +64,10 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
         context.go('/trip/${trip.id}');
       }
     } catch (e) {
+      debugPrint('Failed to join trip ${trip.id}: $e');
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          _error = 'Could not join this trip. Please try again.';
           _joining = false;
         });
       }
@@ -137,7 +138,9 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
       ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => _ErrorBody(message: 'Something went wrong: $e'),
+        error: (e, _) => const _ErrorBody(
+          message: 'Could not load this invite. Please check the link and try again.',
+        ),
         data: (trip) {
           if (trip == null) {
             return const _ErrorBody(
@@ -322,7 +325,7 @@ class _TripPreview extends StatelessWidget {
                           ),
                         )
                       : const Icon(Icons.group_add),
-                  label: Text(joining ? 'Joining...' : 'Join as Viewer'),
+                  label: Text(joining ? 'Joining...' : 'Join Trip'),
                 ),
               ),
           ],

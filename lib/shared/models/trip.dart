@@ -49,6 +49,19 @@ class Trip extends Equatable {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  bool get hasAiPlan {
+    final timeline = aiItinerary?['timeline'];
+    return aiItinerary != null && (timeline is! List || timeline.isNotEmpty);
+  }
+
+  /// UI-safe status. A trip with a persisted AI plan is ready even if older
+  /// rows still have the raw DB status `draft`.
+  String get effectiveStatus =>
+      status == 'draft' && hasAiPlan ? 'planned' : status;
+
+  bool get isReadyToDrive =>
+      effectiveStatus == 'planned' || effectiveStatus == 'active';
+
   factory Trip.fromJson(Map<String, dynamic> json) {
     return Trip(
       id: json['id'] as String,

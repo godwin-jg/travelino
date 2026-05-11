@@ -1,7 +1,11 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'core/router/app_router.dart';
 import 'core/services/notification_service.dart';
@@ -91,10 +95,53 @@ class TravelinoApp extends ConsumerWidget {
         return Column(
           children: [
             const OfflineBanner(),
-            Expanded(child: child ?? const SizedBox.shrink()),
+            Expanded(child: _DeepLinkHandler(child: child ?? const SizedBox.shrink())),
           ],
         );
       },
     );
   }
+}
+
+class _DeepLinkHandler extends StatefulWidget {
+  const _DeepLinkHandler({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DeepLinkHandler> createState() => _DeepLinkHandlerState();
+}
+
+class _DeepLinkHandlerState extends State<_DeepLinkHandler> {
+  final _appLinks = AppLinks();
+  StreamSubscription<Uri>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _handleInitialLink();
+    _sub = _appLinks.uriLinkStream.listen(_openUri);
+  }
+
+  Future<void> _handleInitialLink() async {
+    final uri = await _appLinks.getInitialLink();
+    if (uri != null) _openUri(uri);
+  }
+
+  void _openUri(Uri uri) {
+    if (uri.scheme != 'travelino' || uri.host != 'trip') return;
+    if (uri.pathSegments.length >= 2 && uri.pathSegments.first == 'join') {
+      final code = uri.pathSegments[1];
+      if (mounted) context.go('/trip/join/$code');
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -63,7 +63,12 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
   }
 
   Future<void> _createTrip() async {
-    if (widget.startName == null || widget.endName == null) {
+    if (widget.startName == null ||
+        widget.endName == null ||
+        widget.startLat == null ||
+        widget.startLng == null ||
+        widget.endLat == null ||
+        widget.endLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Start and end locations are required')),
       );
@@ -134,7 +139,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       ref.invalidate(recentTripsProvider);
       if (mounted) {
         final vehicle = ref.read(vehiclesProvider).valueOrNull?.where((v) => v.id == _selectedVehicleId).firstOrNull;
-        context.push('/trip/${created.id}/preferences', extra: {
+        context.go('/trip/${created.id}/preferences', extra: {
           'trip': created,
           'stops': stopsToAdd,
           'vehicle': vehicle,
@@ -143,7 +148,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to create trip: $e')),
+          const SnackBar(content: Text('Could not create trip. Please try again.')),
         );
       }
     } finally {
@@ -157,7 +162,9 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
     final colorScheme = theme.colorScheme;
     final vehiclesAsync = ref.watch(vehiclesProvider);
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isCreating,
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('Trip Details'),
       ),
@@ -223,7 +230,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      ...[1, 2, 3, 5, 7].map((days) {
+                      ...[1, 2, 3, 4, 5, 7].map((days) {
                         final isSelected = _durationDays == days;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -317,12 +324,6 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                           ),
                         ),
                         const Spacer(),
-                        Text(
-                          'Budget, Vehicle',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant.withAlpha(150),
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -444,6 +445,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

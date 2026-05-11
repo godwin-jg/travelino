@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 class BudgetTracker extends StatelessWidget {
   const BudgetTracker({
@@ -137,7 +138,7 @@ class _AmountLabel extends StatelessWidget {
     return Column(
       children: [
         Text(
-          '₹${amount.toStringAsFixed(0)}',
+          '₹${NumberFormat('#,##,##0', 'en_IN').format(amount.toInt())}',
           style: theme.textTheme.titleMedium?.copyWith(
             color: color,
             fontWeight: FontWeight.bold,

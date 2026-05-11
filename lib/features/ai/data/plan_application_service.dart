@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 
@@ -46,9 +47,10 @@ class _PlannedStopDraft {
 }
 
 class PlanApplicationService {
-  PlanApplicationService(this._stopRepo);
+  PlanApplicationService(this._stopRepo, this._tripRepo);
 
   final StopRepository _stopRepo;
+  final TripDetailRepository _tripRepo;
 
   Future<PlanApplyResult> applyItinerary({
     required Trip trip,
@@ -120,6 +122,9 @@ class PlanApplicationService {
     }
 
     await optimizeSelectedStopOrder(trip);
+    if (trip.status == 'draft') {
+      await _tripRepo.updateTripStatus(trip.id, 'planned');
+    }
 
     return PlanApplyResult(
       totalPlannedStops: plannedStops.length,
@@ -448,5 +453,8 @@ class PlanApplicationService {
 }
 
 final planApplicationServiceProvider = Provider<PlanApplicationService>((ref) {
-  return PlanApplicationService(ref.watch(stopRepositoryProvider));
+  return PlanApplicationService(
+    ref.watch(stopRepositoryProvider),
+    ref.watch(tripDetailRepositoryProvider),
+  );
 });

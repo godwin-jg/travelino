@@ -85,7 +85,7 @@ class AIRepository {
         '[Perf][AIRepo] generatePlanStream:emit trip=${trip.id} totalMs=${totalStopwatch.elapsedMilliseconds}',
       );
       yield directPlan;
-      unawaited(_persistItinerary(trip.id, directPlan));
+      unawaited(_persistItinerary(trip, directPlan));
       return;
     }
 
@@ -173,30 +173,34 @@ class AIRepository {
     debugPrint(
       '[Perf][AIRepo] generatePlanStream:emit trip=${trip.id} totalMs=${totalStopwatch.elapsedMilliseconds}',
     );
-    unawaited(_persistItinerary(trip.id, latestPartial));
+    unawaited(_persistItinerary(trip, latestPartial));
   }
 
   Future<void> _persistItinerary(
-    String tripId,
+    Trip trip,
     Map<String, dynamic> plan,
   ) async {
     final stopwatch = Stopwatch()..start();
     try {
+      final updates = <String, dynamic>{
+        'ai_itinerary': plan,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+      if (trip.status == 'draft') {
+        updates['status'] = 'planned';
+      }
       await _client
           .from('trips')
-          .update({
-            'ai_itinerary': plan,
-            'updated_at': DateTime.now().toIso8601String(),
-          })
-          .eq('id', tripId);
+          .update(updates)
+          .eq('id', trip.id);
       stopwatch.stop();
       debugPrint(
-        '[Perf][AIRepo] persistItinerary:done trip=$tripId elapsedMs=${stopwatch.elapsedMilliseconds}',
+        '[Perf][AIRepo] persistItinerary:done trip=${trip.id} elapsedMs=${stopwatch.elapsedMilliseconds}',
       );
     } catch (e) {
       stopwatch.stop();
       debugPrint(
-        '[Perf][AIRepo] persistItinerary:failed trip=$tripId elapsedMs=${stopwatch.elapsedMilliseconds} error=$e',
+        '[Perf][AIRepo] persistItinerary:failed trip=${trip.id} elapsedMs=${stopwatch.elapsedMilliseconds} error=$e',
       );
     }
   }
@@ -513,7 +517,7 @@ class AIRepository {
     }
 
     if (latestPartial != null) {
-      unawaited(_persistItinerary(trip.id, latestPartial));
+      unawaited(_persistItinerary(trip, latestPartial));
     }
   }
 
@@ -555,13 +559,14 @@ class AIRepository {
       travelDate: _effectiveDepartureTime(trip),
     );
 
-    await _client
-        .from('trips')
-        .update({
-          'ai_itinerary': plan,
-          'updated_at': DateTime.now().toIso8601String(),
-        })
-        .eq('id', trip.id);
+    final updates = <String, dynamic>{
+      'ai_itinerary': plan,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    if (trip.status == 'draft') {
+      updates['status'] = 'planned';
+    }
+    await _client.from('trips').update(updates).eq('id', trip.id);
 
     return plan;
   }

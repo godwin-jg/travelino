@@ -58,18 +58,12 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                 children: [
                   const SizedBox(height: 40),
 
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Icon(
-                      Icons.person_add_rounded,
-                      size: 32,
-                      color: colorScheme.onPrimary,
-                    ),
+                  Image.asset(
+                    'assets/logo/logo_transparent.png',
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'Travelino logo',
                   ),
                   const SizedBox(height: 28),
 
@@ -182,7 +176,33 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                     },
                   ),
 
-                  if (authState.hasError) ...[
+                  if (authState.needsEmailConfirmation) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.green.withAlpha(25),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.green.withAlpha(80)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.mark_email_read_outlined,
+                              color: Colors.green, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Account created! Check your inbox to confirm your email before signing in.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: Colors.green.shade700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else if (authState.hasError) ...[
                     const SizedBox(height: 14),
                     Container(
                       width: double.infinity,

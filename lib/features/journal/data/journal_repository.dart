@@ -50,6 +50,10 @@ class JournalRepository {
     return JournalEntry.fromJson(response);
   }
 
+  Future<void> deleteEntry(String id) async {
+    await _client.from(_table).delete().eq('id', id);
+  }
+
   Future<String> uploadPhoto(
     String tripId,
     Uint8List bytes,

@@ -192,7 +192,8 @@ class _TripDetailView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final statusColor = tripStatusColor(trip.status);
+    final effectiveStatus = trip.effectiveStatus;
+    final statusColor = tripStatusColor(effectiveStatus);
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
     final selectedStops = stops.where((s) => s.isSelected).toList();
@@ -216,7 +217,7 @@ class _TripDetailView extends StatelessWidget {
               ),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (trip.status != 'completed')
+          if (effectiveStatus != 'completed')
             IconButton(
               onPressed: () => context.push('/trip/${trip.id}/collaborate'),
               icon: const Icon(Icons.share_outlined, size: 22),
@@ -318,7 +319,7 @@ class _TripDetailView extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                            tripStatusLabel(trip.status),
+                            tripStatusLabel(effectiveStatus),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: statusColor,
                               fontWeight: FontWeight.w600,
@@ -470,10 +471,13 @@ class _TripDetailView extends StatelessWidget {
           // Category filter bar — only shown when there are 2+ distinct categories
           if (stops.length > 1 &&
               stops.map((s) => s.category).toSet().length > 1)
-            SliverToBoxAdapter(
-              child: _CategoryFilterBar(
-                stops: stops,
-                onToggle: onBulkToggleCategory,
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _FilterBarDelegate(
+                child: _CategoryFilterBar(
+                  stops: stops,
+                  onToggle: onBulkToggleCategory,
+                ),
               ),
             ),
 
@@ -560,30 +564,28 @@ class _ActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveStatus = trip.effectiveStatus;
+
+    const _kBtnHeight = 48.0;
+    const _filledStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(0, _kBtnHeight)),
+      maximumSize: WidgetStatePropertyAll(Size(double.infinity, _kBtnHeight)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    const _outlinedStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(0, _kBtnHeight)),
+      maximumSize: WidgetStatePropertyAll(Size(double.infinity, _kBtnHeight)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+
     return BottomActionBar(
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (trip.aiItinerary != null) ...[
+          if (effectiveStatus == 'draft' && trip.aiItinerary == null)
             Expanded(
               child: FilledButton.icon(
-                onPressed: () => context.push('/trip/${trip.id}/plan'),
-                icon: const Icon(Icons.auto_awesome, size: 18),
-                label: const Text('View Plan'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => context.push('/trip/${trip.id}/map'),
-                icon: const Icon(Icons.map_outlined, size: 18),
-                label: const Text('Map'),
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
-          if (trip.status == 'draft' && trip.aiItinerary == null)
-            Expanded(
-              child: FilledButton.icon(
+                style: _filledStyle,
                 onPressed: () {
                   context.push('/trip/${trip.id}/preferences', extra: {
                     'trip': trip,
@@ -592,47 +594,62 @@ class _ActionBar extends StatelessWidget {
                   });
                 },
                 icon: const Icon(Icons.travel_explore_rounded, size: 20),
-                label: const Text('Discover Places'),
+                label: const Text('Discover Places', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
             ),
-          if (trip.status == 'planned' || trip.status == 'active')
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () {
-                  if (trip.status == 'planned') {
-                    onStatusChange('active');
-                    context.push('/trip/${trip.id}/drive');
-                  } else {
-                    onStatusChange('completed');
-                    context.go('/trip/${trip.id}/summary');
-                  }
-                },
-                icon: Icon(
-                  trip.status == 'active'
-                      ? Icons.check_circle_outline
-                      : Icons.play_arrow_rounded,
-                  size: 20,
-                ),
-                label: Text(trip.status == 'active' ? 'Complete' : 'Start'),
-              ),
-            ),
-          if (trip.status == 'completed') ...[
+          if (trip.aiItinerary != null && effectiveStatus != 'completed') ...[
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => context.push('/trip/${trip.id}/journal'),
-                icon: const Icon(Icons.book_outlined, size: 18),
-                label: const Text('Journal'),
+                style: _outlinedStyle,
+                onPressed: () => context.push('/trip/${trip.id}/plan'),
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: const Text('View Plan', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: FilledButton.icon(
+                style: _filledStyle,
+                onPressed: () {
+                  if (effectiveStatus == 'planned') onStatusChange('active');
+                  context.push('/trip/${trip.id}/drive');
+                },
+                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                label: const Text('Start Trip', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ),
+            ),
+          ],
+          if (trip.aiItinerary == null && effectiveStatus == 'planned')
+            Expanded(
+              child: FilledButton.icon(
+                style: _filledStyle,
+                onPressed: () {
+                  onStatusChange('active');
+                  context.push('/trip/${trip.id}/drive');
+                },
+                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                label: const Text('Start Trip', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ),
+            ),
+          if (effectiveStatus == 'completed') ...[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: _outlinedStyle,
+                onPressed: () => context.push('/trip/${trip.id}/journal'),
+                icon: const Icon(Icons.book_outlined, size: 18),
+                label: const Text('Journal', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                style: _filledStyle,
                 onPressed: () => context.push(
                   '/trip/${trip.id}/reel',
                   extra: {'trip': trip},
                 ),
                 icon: const Icon(Icons.auto_stories, size: 18),
-                label: const Text('Story'),
+                label: const Text('Story', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
             ),
           ],
@@ -643,6 +660,34 @@ class _ActionBar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
+// Sticky header delegate for the category filter bar
+// ---------------------------------------------------------------------------
+
+class _FilterBarDelegate extends SliverPersistentHeaderDelegate {
+  const _FilterBarDelegate({required this.child});
+
+  final Widget child;
+
+  static const _height = 50.0;
+
+  @override
+  double get minExtent => _height;
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: child,
+    );
+  }
+
+  @override
+  bool shouldRebuild(_FilterBarDelegate old) => old.child != child;
+}
+
 // Category filter bar — Google Maps-style horizontal chip row
 // ---------------------------------------------------------------------------
 
@@ -701,10 +746,10 @@ class _CategoryFilterBar extends StatelessWidget {
     final allSelectedCount = stops.where((s) => s.isSelected).length;
 
     return SizedBox(
-      height: 38,
+      height: 50,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
         children: [
           // "All" chip
           _CategoryChip(

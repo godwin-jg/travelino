@@ -133,7 +133,7 @@ class AppTheme {
       useMaterial3: true,
       colorScheme: cs,
       brightness: cs.brightness,
-      scaffoldBackgroundColor: cs.surface,
+      scaffoldBackgroundColor: cs.surfaceDim,
 
       appBarTheme: AppBarTheme(
         centerTitle: false,

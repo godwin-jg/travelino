@@ -91,19 +91,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 children: [
                   const SizedBox(height: 60),
 
-                  // Logo
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Icon(
-                      Icons.explore_rounded,
-                      size: 32,
-                      color: colorScheme.onPrimary,
-                    ),
+                  Image.asset(
+                    'assets/logo/logo_transparent.png',
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'Travelino logo',
                   ),
                   const SizedBox(height: 28),
 

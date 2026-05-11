@@ -1,21 +1,65 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/profile/presentation/widgets/vehicle_card.dart';
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _uploadingAvatar = false;
+
+  Future<void> _pickAndUploadAvatar() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 512,
+      maxHeight: 512,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+
+    final bytes = await picked.readAsBytes();
+    final ext = picked.name.split('.').last.toLowerCase();
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      await ref
+          .read(profileNotifierProvider.notifier)
+          .uploadAvatar(bytes, ext);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Photo updated')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not upload photo')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final profileAsync = ref.watch(currentProfileProvider);
     final vehiclesAsync = ref.watch(vehiclesProvider);
     final themeMode = ref.watch(themeProvider);
+    final tripsAsync = ref.watch(recentTripsProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -41,6 +85,11 @@ class ProfileScreen extends ConsumerWidget {
           final initial =
               displayName.isNotEmpty ? displayName[0].toUpperCase() : '?';
 
+          final trips = tripsAsync.valueOrNull ?? [];
+          final totalTrips = trips.length;
+          final completedTrips =
+              trips.where((t) => t.status == 'completed').length;
+
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
@@ -65,14 +114,40 @@ class ProfileScreen extends ConsumerWidget {
                           backgroundImage: profile?.avatarUrl != null
                               ? NetworkImage(profile!.avatarUrl!)
                               : null,
-                          child: profile?.avatarUrl == null
-                              ? Text(
-                                  initial,
-                                  style: theme.textTheme.headlineMedium?.copyWith(
-                                    color: colorScheme.onPrimaryContainer,
-                                  ),
-                                )
-                              : null,
+                          child: _uploadingAvatar
+                              ? const CircularProgressIndicator(strokeWidth: 2)
+                              : profile?.avatarUrl == null
+                                  ? Text(
+                                      initial,
+                                      style: theme.textTheme.headlineMedium?.copyWith(
+                                        color: colorScheme.onPrimaryContainer,
+                                      ),
+                                    )
+                                  : null,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: GestureDetector(
+                        onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: colorScheme.surface,
+                              width: 2,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.camera_alt,
+                            size: 13,
+                            color: colorScheme.onPrimary,
+                          ),
                         ),
                       ),
                     ),
@@ -105,6 +180,28 @@ class ProfileScreen extends ConsumerWidget {
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+
+              // Stats row
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatCard(
+                      label: 'Trips',
+                      value: '$totalTrips',
+                      icon: Icons.map_outlined,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _StatCard(
+                      label: 'Completed',
+                      value: '$completedTrips',
+                      icon: Icons.check_circle_outline_rounded,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 28),
 
@@ -244,6 +341,56 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
     ).then((_) => controller.dispose());
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withAlpha(50),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: colorScheme.primary),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                value,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                label,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 

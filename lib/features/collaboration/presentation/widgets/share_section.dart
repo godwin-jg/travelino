@@ -38,7 +38,7 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
     }
   }
 
-  String get _shareUrl => 'travelino://trip/join/$_code';
+  String? get _shareUrl => _code == null ? null : 'travelino://trip/join/$_code';
 
   Future<void> _generateCode() async {
     setState(() => _generating = true);
@@ -54,7 +54,9 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
   }
 
   Future<void> _copyLink() async {
-    await Clipboard.setData(ClipboardData(text: _shareUrl));
+    final url = _shareUrl;
+    if (url == null) return;
+    await Clipboard.setData(ClipboardData(text: url));
     setState(() => _copied = true);
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
@@ -62,7 +64,9 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
   }
 
   Future<void> _shareLink() async {
-    await Share.share('Join my trip on Travelino! $_shareUrl');
+    final url = _shareUrl;
+    if (url == null) return;
+    await Share.share('Join my trip on Travelino! $url');
   }
 
   @override
@@ -110,7 +114,7 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
                   children: [
                     Expanded(
                       child: Text(
-                        _shareUrl,
+                        _shareUrl ?? '',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontFamily: 'monospace',
                         ),

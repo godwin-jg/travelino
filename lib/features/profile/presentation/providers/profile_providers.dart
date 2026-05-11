@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
@@ -35,6 +37,24 @@ class ProfileNotifier extends StateNotifier<AsyncValue<void>> {
               updatedAt: DateTime.now(),
             ),
           );
+      _ref.invalidate(currentProfileProvider);
+    });
+  }
+
+  Future<void> uploadAvatar(Uint8List bytes, String ext) async {
+    final user = _ref.read(currentUserProvider);
+    if (user == null) return;
+
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      final repo = _ref.read(profileRepositoryProvider);
+      final avatarUrl = await repo.uploadAvatar(user.id, bytes, ext);
+      final profile = await repo.getProfile(user.id);
+      if (profile == null) return;
+      await repo.updateProfile(profile.copyWith(
+        avatarUrl: avatarUrl,
+        updatedAt: DateTime.now(),
+      ));
       _ref.invalidate(currentProfileProvider);
     });
   }

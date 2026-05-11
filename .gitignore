@@ -67,3 +67,6 @@ run_migration.sh
 *.hive
 *.lock.hive
 .kotlin/
+
+# Supabase CLI local cache (version pin file; not app source)
+supabase/.temp/

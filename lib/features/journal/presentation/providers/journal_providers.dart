@@ -182,6 +182,30 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     });
   }
 
+  Future<void> deleteEntry({
+    required String tripId,
+    required String entryId,
+  }) async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      await _repo.deleteEntry(entryId);
+      _ref.invalidate(journalEntriesProvider(tripId));
+    });
+  }
+
+  Future<void> editNote({
+    required String tripId,
+    required JournalEntry entry,
+    required String newContent,
+  }) async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      final updated = entry.copyWith(content: newContent);
+      await _repo.updateEntry(updated);
+      _ref.invalidate(journalEntriesProvider(tripId));
+    });
+  }
+
   Future<void> checkProximityAndLog({
     required String tripId,
   }) async {

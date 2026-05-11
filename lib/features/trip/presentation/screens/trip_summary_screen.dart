@@ -2,8 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
+
+final _visitedStopsProvider =
+    FutureProvider.family<Set<String>, String>((ref, tripId) async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getStringList('visited_stops_$tripId')?.toSet() ?? {};
+});
 
 /// Post-trip summary screen — shown immediately after the user marks a trip
 /// as complete. Celebrates the journey and surfaces key stats before sending
@@ -28,7 +36,7 @@ class TripSummaryScreen extends ConsumerWidget {
     return Scaffold(
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (_, __) => const Center(child: Text('Could not load trip summary.')),
         data: (trip) {
           if (trip == null) {
             return const Center(child: Text('Trip not found'));
@@ -36,6 +44,12 @@ class TripSummaryScreen extends ConsumerWidget {
 
           final stops = stopsAsync.valueOrNull ?? const [];
           final selected = stops.where((s) => s.isSelected).toList();
+          // Prefer drive-mode visited set; fall back to selected count.
+          final visitedIds =
+              ref.watch(_visitedStopsProvider(tripId)).valueOrNull;
+          final visitedCount = (visitedIds != null && visitedIds.isNotEmpty)
+              ? stops.where((s) => visitedIds.contains(s.id)).length
+              : selected.length;
 
           // Duration: prefer DB-stamped completedAt, fall back to now.
           final endTime = trip.completedAt ?? DateTime.now();
@@ -77,7 +91,7 @@ class TripSummaryScreen extends ConsumerWidget {
                     _StatCard(
                       icon: Icons.place_rounded,
                       label: 'Stops visited',
-                      value: selected.length.toString(),
+                      value: visitedCount.toString(),
                       color: colorScheme.primaryContainer,
                       onColor: colorScheme.onPrimaryContainer,
                     ),
@@ -101,7 +115,7 @@ class TripSummaryScreen extends ConsumerWidget {
                       _StatCard(
                         icon: Icons.account_balance_wallet_rounded,
                         label: 'Budget used',
-                        value: '₹${spent.toStringAsFixed(0)} / ₹${budget.toStringAsFixed(0)}',
+                        value: '₹${_fmtInr(spent)} / ₹${_fmtInr(budget)}',
                         color: spent <= budget
                             ? AppTheme.limeGreen.withAlpha(40)
                             : colorScheme.errorContainer,
@@ -183,22 +197,53 @@ class TripSummaryScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      FilledButton.icon(
-                        onPressed: () => context.go('/home'),
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => context.go('/home'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.home_rounded),
+                              label: const Text(
+                                'Back Home',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        icon: const Icon(Icons.home_rounded),
-                        label: const Text(
-                          'Back Home',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 16,
+                          const SizedBox(width: 12),
+                          OutlinedButton(
+                            onPressed: () {
+                              final parts = <String>['🗺️ Just completed $title!'];
+                              if (distanceKm != null) {
+                                parts.add('📍 ${distanceKm.toStringAsFixed(0)} km covered');
+                              }
+                              if (elapsed != null) {
+                                parts.add('⏱️ ${_formatDuration(elapsed)} on the road');
+                              }
+                              if (visitedCount > 0) {
+                                parts.add('✅ $visitedCount stops explored');
+                              }
+                              parts.add('\nPlanned with Travelino 🚗');
+                              Share.share(parts.join('\n'));
+                            },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 16, horizontal: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: const Icon(Icons.share_rounded),
                           ),
-                        ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -249,6 +294,9 @@ class TripSummaryScreen extends ConsumerWidget {
       ),
     );
   }
+
+  static String _fmtInr(double v) =>
+      NumberFormat('#,##,##0', 'en_IN').format(v.toInt());
 
   String _formatDuration(Duration d) {
     final h = d.inHours;

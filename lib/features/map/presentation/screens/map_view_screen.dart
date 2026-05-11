@@ -15,7 +15,6 @@ import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
-import 'package:travelino/features/map/presentation/widgets/emergency_stops_sheet.dart';
 import 'package:travelino/features/map/presentation/widgets/nearby_places_sheet.dart';
 import 'package:travelino/features/map/presentation/widgets/route_summary_card.dart';
 import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart';
@@ -38,12 +37,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   GoogleMapController? _mapController;
   Stop? _selectedStop;
   bool _showNearbySheet = false;
-  bool _showEmergencySheet = false;
   LatLng? _userLocation;
   DirectionsResult? _directionsResult;
+  List<Stop>? _optimizedRouteStops;
   bool _loadingDirections = false;
   double _currentZoom = 14.5;
   int _lastBuiltZoomLevel = 14;
+  Timer? _zoomDebounce;
 
   static const _defaultCenter = LatLng(12.9716, 77.5946);
 
@@ -73,6 +73,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   @override
   void dispose() {
+    _zoomDebounce?.cancel();
     _mapController?.dispose();
     super.dispose();
   }
@@ -124,7 +125,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(child: Text('Failed to load trip: $e')),
+          error: (e, _) => _MapErrorBody(
+            message: 'Could not load this trip.',
+            onRetry: () => ref.invalidate(tripDetailProvider(widget.tripId)),
+          ),
         ),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(
@@ -135,7 +139,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               children: [
                 const Icon(Icons.error_outline, size: 48),
                 const SizedBox(height: 12),
-                Text('Failed to load stops: $e', textAlign: TextAlign.center),
+                const Text(
+                  'Could not load route stops.',
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: () =>
@@ -192,16 +199,17 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             compassEnabled: true,
             onTap: (_) => setState(() => _selectedStop = null),
             onCameraMove: (position) {
-              final newZoom = position.zoom;
-              final newZoomInt = newZoom.floor();
-              if (newZoomInt != _lastBuiltZoomLevel && (newZoomInt >= 10 && newZoomInt <= 16)) {
-                setState(() {
-                  _currentZoom = newZoom;
-                  _lastBuiltZoomLevel = newZoomInt;
-                  // This will trigger a marker rebuild via _buildMarkers in build()
+              _currentZoom = position.zoom;
+              final newZoomInt = _currentZoom.floor();
+              if (newZoomInt != _lastBuiltZoomLevel &&
+                  newZoomInt >= 10 &&
+                  newZoomInt <= 16) {
+                _zoomDebounce?.cancel();
+                _zoomDebounce = Timer(const Duration(milliseconds: 150), () {
+                  if (mounted) {
+                    setState(() => _lastBuiltZoomLevel = newZoomInt);
+                  }
                 });
-              } else {
-                _currentZoom = newZoom;
               }
             },
           ),
@@ -234,13 +242,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       ),
                       const SizedBox(width: 8),
                     ],
-                    _SOSButton(
-                      onPressed: () => setState(() {
-                        _showEmergencySheet = !_showEmergencySheet;
-                        if (_showEmergencySheet) _showNearbySheet = false;
-                      }),
-                    ),
-                    const SizedBox(width: 8),
                     _CircleButton(
                       icon: _mapTypeIcon(mapType),
                       onPressed: _cycleMapType,
@@ -260,82 +261,129 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
 
-          if (!_showNearbySheet && !_showEmergencySheet) ...[
-            if (_selectedStop != null)
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: StopInfoCard(
-                  stop: _selectedStop!,
-                  isInRoute: _selectedStop!.isSelected,
-                  onToggleRoute: () => _toggleStopRoute(_selectedStop!),
-                  onGetDetails: () {
-                    context.push(
-                      '/trip/${widget.tripId}/landmark-qa',
-                      extra: {'stop': _selectedStop!},
-                    );
-                  },
-                  onToggleFavorite: () async {
-                    final stop = _selectedStop!;
-                    final newFav = !stop.isFavorite;
-                    await ref
-                        .read(stopRepositoryProvider)
-                        .toggleStopFavorite(stop.id, newFav);
-                    ref.invalidate(tripStopsProvider(widget.tripId));
-                    if (mounted) {
-                      setState(() {
-                        _selectedStop = stop.copyWith(isFavorite: newFav);
-                      });
-                    }
-                  },
-                  onDismiss: () => setState(() => _selectedStop = null),
-                ),
-              )
-            else if (_directionsResult != null && _directionsResult!.hasRoutes)
-              Positioned.fill(
-                child: RouteSummaryCard(
-                  routes: _directionsResult!.routes,
-                  selectedStops: selectedStops,
-                  primaryAction: _buildPrimaryNavigationButton(selectedStops),
-                ),
-              )
-            else
-              Positioned(
-                bottom: 30,
-                left: 16,
-                right: 16,
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: _buildDiscoverNearbyButton(),
-                    ),
-                    if (selectedStops.length >= 2 && !_loadingDirections) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 3,
-                        child: _buildGetRouteButton(trip, selectedStops),
+          // ── Action buttons (Explore Nearby + Get Route) ──────────────────
+          // Fade out when route summary is visible or nearby sheet is open.
+          if (!_showNearbySheet && _selectedStop == null)
+            Positioned(
+              bottom: 30,
+              left: 16,
+              right: 16,
+              child: AnimatedOpacity(
+                opacity: (_directionsResult?.hasRoutes == true) ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                child: IgnorePointer(
+                  ignoring: _directionsResult?.hasRoutes == true,
+                  child: Row(
+                    children: [
+                      Expanded(child: _buildDiscoverNearbyButton()),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        child: (selectedStops.length >= 2)
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(width: 8),
+                                  AnimatedSwitcher(
+                                    duration:
+                                        const Duration(milliseconds: 200),
+                                    child: _loadingDirections
+                                        ? const SizedBox(
+                                            key: ValueKey('loading'),
+                                            width: 44,
+                                            height: 44,
+                                            child: Center(
+                                              child: SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 2.5),
+                                              ),
+                                            ),
+                                          )
+                                        : SizedBox(
+                                            key: const ValueKey('route'),
+                                            width: 150,
+                                            child: _buildGetRouteButton(
+                                                trip, selectedStops),
+                                          ),
+                                  ),
+                                ],
+                              )
+                            : const SizedBox.shrink(),
                       ),
                     ],
-                    if (_loadingDirections) ...[
-                      const SizedBox(width: 12),
-                      const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.5),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
-          ],
+            ),
+
+          // ── Route summary sheet (fades in over action buttons) ────────────
+          if (!_showNearbySheet && _selectedStop == null)
+            Positioned.fill(
+              child: AnimatedOpacity(
+                opacity: (_directionsResult?.hasRoutes == true) ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOut,
+                child: IgnorePointer(
+                  ignoring: _directionsResult?.hasRoutes != true,
+                  child: (_directionsResult != null &&
+                          _directionsResult!.hasRoutes)
+                      ? RouteSummaryCard(
+                          routes: _directionsResult!.routes,
+                          selectedStops:
+                              _optimizedRouteStops ?? selectedStops,
+                          primaryAction:
+                              _buildPrimaryNavigationButton(selectedStops),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+
+          // ── Stop info card (slides in from bottom) ────────────────────────
+          if (!_showNearbySheet && _selectedStop != null)
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: StopInfoCard(
+                stop: _selectedStop!,
+                isInRoute: _selectedStop!.isSelected,
+                onToggleRoute: () => _toggleStopRoute(_selectedStop!),
+                onGetDetails: () {
+                  context.push(
+                    '/trip/${widget.tripId}/landmark-qa',
+                    extra: {'stop': _selectedStop!},
+                  );
+                },
+                onToggleFavorite: () async {
+                  final stop = _selectedStop!;
+                  final newFav = !stop.isFavorite;
+                  await ref
+                      .read(stopRepositoryProvider)
+                      .toggleStopFavorite(stop.id, newFav);
+                  ref.invalidate(tripStopsProvider(widget.tripId));
+                  if (mounted) {
+                    setState(() {
+                      _selectedStop = stop.copyWith(isFavorite: newFav);
+                    });
+                  }
+                },
+                onDismiss: () => setState(() => _selectedStop = null),
+              ),
+            ),
 
         // Meal banner before bottom sheets so SOS / Explore sheets are not
         // covered by the banner when it is visible.
         MealReminderBanner(
           bottomOffset: _selectedStop != null ? 240 : 96,
-          onTap: () => setState(() => _showNearbySheet = true),
+          onTap: () => setState(() {
+            _showNearbySheet = true;
+            _selectedStop = null;
+          }),
         ),
 
         if (_showNearbySheet)
@@ -349,19 +397,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             ),
           ),
 
-        if (_showEmergencySheet)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: EmergencyStopsSheet(
-              userLat: _userLocation?.latitude ?? (stops.isNotEmpty ? stops.first.lat : _defaultCenter.latitude),
-              userLng: _userLocation?.longitude ?? (stops.isNotEmpty ? stops.first.lng : _defaultCenter.longitude),
-              onAddPlace: _addPlaceAsStop,
-              onClose: () => setState(() => _showEmergencySheet = false),
-            ),
-          ),
-
         Positioned(
           bottom: _selectedStop != null ? 280 : 140,
           right: 16,
@@ -371,30 +406,30 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               if (_showNearbySheet)
                 _CircleButton(
                   icon: Icons.close,
-                  onPressed: () => setState(() => _showNearbySheet = false),
+                  onPressed: () => setState(() {
+                    _showNearbySheet = false;
+                    _selectedStop = null;
+                  }),
                 ),
-              if (_showEmergencySheet)
-                _CircleButton(
-                  icon: Icons.close,
-                  onPressed: () => setState(() => _showEmergencySheet = false),
-                ),
-              if (_showNearbySheet) const SizedBox(height: 8),
-              FloatingActionButton.small(
-                heroTag: 'locate',
-                backgroundColor: colorScheme.primaryContainer,
-                foregroundColor: colorScheme.onPrimaryContainer,
-                onPressed: _goToUserLocation,
-                child: const Icon(Icons.my_location),
-              ),
-              const SizedBox(height: 8),
-              if (selectedStops.length >= 2)
+              // Hide locate + zoom-out when nearby sheet or route summary covers the map
+              if (!_showNearbySheet && !(_directionsResult != null && _directionsResult!.hasRoutes)) ...[
                 FloatingActionButton.small(
-                  heroTag: 'fit_route',
-                  backgroundColor: colorScheme.secondaryContainer,
-                  foregroundColor: colorScheme.onSecondaryContainer,
-                  onPressed: () => _fitBounds(selectedStops),
-                  child: const Icon(Icons.zoom_out_map_rounded),
+                  heroTag: 'locate',
+                  backgroundColor: colorScheme.primaryContainer,
+                  foregroundColor: colorScheme.onPrimaryContainer,
+                  onPressed: _goToUserLocation,
+                  child: const Icon(Icons.my_location),
                 ),
+                const SizedBox(height: 8),
+                if (stops.isNotEmpty)
+                  FloatingActionButton.small(
+                    heroTag: 'fit_route',
+                    backgroundColor: colorScheme.secondaryContainer,
+                    foregroundColor: colorScheme.onSecondaryContainer,
+                    onPressed: () => _fitBounds(selectedStops.isNotEmpty ? selectedStops : stops),
+                    child: const Icon(Icons.zoom_out_map_rounded),
+                  ),
+              ],
             ],
           ),
         ),
@@ -686,32 +721,48 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     ref.invalidate(tripStopsProvider(widget.tripId));
     setState(() {
       _selectedStop = stop.copyWith(isSelected: newSelected);
+      _directionsResult = null;
+      _optimizedRouteStops = null;
     });
   }
 
   Future<void> _fetchDirections(Trip trip, List<Stop> selectedStops) async {
     if (selectedStops.isEmpty) return;
 
-    setState(() => _loadingDirections = true);
+    setState(() {
+      _loadingDirections = true;
+      _optimizedRouteStops = null;
+    });
 
     try {
       final service = ref.read(directionsServiceProvider);
       
       // If trip start coordinates are strictly 0.0, use the first stop as origin.
-      final origin = (trip.startLat == 0.0 && trip.startLng == 0.0) 
-          ? LatLng(selectedStops.first.lat, selectedStops.first.lng) 
+      final useFirstStopAsOrigin = trip.startLat == 0.0 && trip.startLng == 0.0;
+      final useLastStopAsDestination = trip.endLat == 0.0 && trip.endLng == 0.0;
+      final origin = useFirstStopAsOrigin
+          ? LatLng(selectedStops.first.lat, selectedStops.first.lng)
           : LatLng(trip.startLat, trip.startLng);
           
-      final dest = (trip.endLat == 0.0 && trip.endLng == 0.0)
+      final dest = useLastStopAsDestination
           ? LatLng(selectedStops.last.lat, selectedStops.last.lng)
           : LatLng(trip.endLat, trip.endLng);
           
-      var waypoints = selectedStops.map((s) => LatLng(s.lat, s.lng)).toList();
+      var waypointStops = selectedStops.toList();
+      if (useFirstStopAsOrigin && waypointStops.isNotEmpty) {
+        waypointStops = waypointStops.sublist(1);
+      }
+      if (useLastStopAsDestination && waypointStops.isNotEmpty) {
+        waypointStops = waypointStops.sublist(0, waypointStops.length - 1);
+      }
+      var waypoints = waypointStops.map((s) => LatLng(s.lat, s.lng)).toList();
       
       // Keep within max 25 limits by evenly sampling if over limit
       if (waypoints.length > 25) {
         final step = waypoints.length / 25.0;
-        waypoints = List.generate(25, (i) => waypoints[(i * step).floor()]);
+        final sampledIndexes = List.generate(25, (i) => (i * step).floor());
+        waypoints = sampledIndexes.map((i) => waypoints[i]).toList();
+        waypointStops = sampledIndexes.map((i) => waypointStops[i]).toList();
       }
 
       final result = await service.getDirections(
@@ -719,9 +770,20 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         destination: dest,
         waypoints: waypoints,
       );
+      final optimizedStops = _optimizedStopsFromDirections(
+        result,
+        selectedStops: selectedStops,
+        waypointStops: waypointStops,
+        useFirstStopAsOrigin: useFirstStopAsOrigin,
+        useLastStopAsDestination: useLastStopAsDestination,
+      );
+      if (optimizedStops != null) {
+        unawaited(_persistOptimizedStopOrder(optimizedStops));
+      }
 
       setState(() {
         _directionsResult = result;
+        _optimizedRouteStops = optimizedStops;
         _loadingDirections = false;
       });
 
@@ -738,6 +800,57 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           )
         );
       }
+    }
+  }
+
+  List<Stop>? _optimizedStopsFromDirections(
+    DirectionsResult result, {
+    required List<Stop> selectedStops,
+    required List<Stop> waypointStops,
+    required bool useFirstStopAsOrigin,
+    required bool useLastStopAsDestination,
+  }) {
+    if (!result.hasRoutes) return null;
+    final order = result.routes.first.waypointOrder;
+    if (order.isEmpty || waypointStops.isEmpty) return null;
+
+    final optimized = <Stop>[];
+    if (useFirstStopAsOrigin && selectedStops.isNotEmpty) {
+      optimized.add(selectedStops.first);
+    }
+    for (final index in order) {
+      if (index >= 0 && index < waypointStops.length) {
+        optimized.add(waypointStops[index]);
+      }
+    }
+    if (useLastStopAsDestination && selectedStops.length > 1) {
+      optimized.add(selectedStops.last);
+    }
+    return optimized.length == selectedStops.length ? optimized : null;
+  }
+
+  Future<void> _persistOptimizedStopOrder(List<Stop> optimizedStops) async {
+    try {
+      final repo = ref.read(stopRepositoryProvider);
+      final allStops = await repo.getStopsForTrip(widget.tripId);
+      final optimizedById = {
+        for (final stop in optimizedStops) stop.id: stop,
+      };
+      final selectedIds = optimizedById.keys.toSet();
+      final reordered = <Stop>[];
+      var cursor = 0;
+      for (final stop in allStops) {
+        if (!selectedIds.contains(stop.id)) {
+          reordered.add(stop);
+          continue;
+        }
+        reordered.add(optimizedStops[cursor]);
+        cursor++;
+      }
+      await repo.reorderStops(widget.tripId, reordered);
+      ref.invalidate(tripStopsProvider(widget.tripId));
+    } catch (_) {
+      // Non-fatal: the visible route still follows the optimized order.
     }
   }
 
@@ -834,9 +947,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   Widget _buildDiscoverNearbyButton() {
     return FilledButton.tonal(
       onPressed: () => setState(() {
-        _showNearbySheet = true;
-        _showEmergencySheet = false;
-      }),
+              _showNearbySheet = true;
+              _selectedStop = null;
+            }),
       style: FilledButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -868,15 +981,25 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     return Row(
       children: [
-        if (!_showNearbySheet)
-          _CircleButton(
-            icon: Icons.explore_rounded,
-            onPressed: () => setState(() {
-              _showNearbySheet = true;
-              _showEmergencySheet = false;
-            }),
-          ),
-        if (!_showNearbySheet) const SizedBox(width: 12),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: _showNearbySheet
+              ? const SizedBox.shrink()
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _CircleButton(
+                      icon: Icons.explore_rounded,
+                      onPressed: () => setState(() {
+                        _showNearbySheet = true;
+                        _selectedStop = null;
+                      }),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                ),
+        ),
         Expanded(
           child: FilledButton.icon(
             onPressed: _startNavigation,
@@ -895,6 +1018,35 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _MapErrorBody extends StatelessWidget {
+  const _MapErrorBody({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, size: 48),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -918,35 +1070,6 @@ class _CircleButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Icon(icon, size: 22, color: colorScheme.onSurface),
-        ),
-      ),
-    );
-  }
-}
-
-/// Red SOS button for emergency stops — visually distinct from the neutral
-/// circle buttons so it stands out in driving conditions.
-class _SOSButton extends StatelessWidget {
-  const _SOSButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message:
-          'Find nearby fuel, hospitals, mechanics, and pharmacies from your location',
-      child: Material(
-        elevation: 4,
-        shape: const CircleBorder(),
-        color: const Color(0xFFB71C1C),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          child: const Padding(
-            padding: EdgeInsets.all(10),
-            child: Icon(Icons.sos_rounded, size: 22, color: Colors.white),
-          ),
         ),
       ),
     );

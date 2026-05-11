@@ -78,11 +78,32 @@ class AuthNotifier extends StateNotifier<AuthState> {
           error: 'Please confirm your email before signing in. '
               'Check your inbox (and spam folder) for the confirmation link.',
         );
+      } else if (msg.contains('invalid login') ||
+          msg.contains('invalid credentials') ||
+          msg.contains('wrong password') ||
+          msg.contains('user not found') ||
+          e.statusCode == '400' ||
+          e.statusCode == '422') {
+        state = const AuthState(
+          status: AuthStatus.error,
+          error: 'Incorrect email or password.',
+        );
+      } else if (msg.contains('too many') || msg.contains('rate limit')) {
+        state = const AuthState(
+          status: AuthStatus.error,
+          error: 'Too many attempts. Please wait a moment and try again.',
+        );
       } else {
-        state = AuthState(status: AuthStatus.error, error: e.message);
+        state = const AuthState(
+          status: AuthStatus.error,
+          error: 'Sign-in failed. Please try again.',
+        );
       }
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      state = const AuthState(
+        status: AuthStatus.error,
+        error: 'Something went wrong. Please check your connection.',
+      );
     }
   }
 
@@ -93,16 +114,29 @@ class AuthNotifier extends StateNotifier<AuthState> {
   ) async {
     state = const AuthState(status: AuthStatus.loading);
     try {
-      await _repository
+      final response = await _repository
           .signUp(email, password, displayName)
           .timeout(const Duration(seconds: 25));
-      // With email confirmation disabled, signup returns a session
-      // and the auth stream fires, so the router redirects to /home.
-      state = const AuthState(status: AuthStatus.success);
+      if (response.session == null) {
+        // Email confirmation required — no session yet.
+        state = const AuthState(
+          status: AuthStatus.emailConfirmationRequired,
+        );
+      } else {
+        // Session returned immediately; auth stream fires → router redirects.
+        state = const AuthState(status: AuthStatus.success);
+      }
     } on AuthException catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.message);
+      final msg = e.message.toLowerCase();
+      if (msg.contains('already registered') || msg.contains('already exists') || msg.contains('duplicate')) {
+        state = const AuthState(status: AuthStatus.error, error: 'An account with this email already exists.');
+      } else if (msg.contains('password') && (msg.contains('weak') || msg.contains('short') || msg.contains('length'))) {
+        state = const AuthState(status: AuthStatus.error, error: 'Password is too weak. Use at least 6 characters.');
+      } else {
+        state = const AuthState(status: AuthStatus.error, error: 'Could not create account. Please try again.');
+      }
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      state = const AuthState(status: AuthStatus.error, error: 'Something went wrong. Please check your connection.');
     }
   }
 
@@ -136,7 +170,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await _repository.resetPassword(email);
       state = const AuthState(status: AuthStatus.success);
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      state = const AuthState(
+        status: AuthStatus.error,
+        error: 'Could not send reset email. Please check your address and try again.',
+      );
     }
   }
 
@@ -149,7 +186,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = const AuthState(status: AuthStatus.emailConfirmationRequired);
       return true;
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      state = const AuthState(
+        status: AuthStatus.error,
+        error: 'Could not resend email. Please try again.',
+      );
       return false;
     }
   }

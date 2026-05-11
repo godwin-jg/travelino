@@ -7,16 +7,70 @@ import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
 
-class ExploreScreen extends ConsumerWidget {
+class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ExploreScreen> createState() => _ExploreScreenState();
+}
+
+class _ExploreScreenState extends ConsumerState<ExploreScreen> {
+  final _searchController = TextEditingController();
+  bool _isSearching = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _searchCity(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    setState(() => _isSearching = true);
+    try {
+      final placesService = ref.read(placesServiceProvider);
+      final suggestions = await placesService.autocomplete(
+        query: q,
+      );
+      if (suggestions.isEmpty || !mounted) return;
+
+      final placeId = suggestions.first['place_id'] as String?;
+      if (placeId == null) return;
+
+      final details = await placesService.getPlaceDetails(placeId: placeId);
+      final geometry = details['geometry'] as Map<String, dynamic>?;
+      final location = geometry?['location'] as Map<String, dynamic>?;
+      if (location == null) return;
+
+      final lat = (location['lat'] as num).toDouble();
+      final lng = (location['lng'] as num).toDouble();
+      final label = details['name'] as String? ??
+          suggestions.first['structured_formatting']?['main_text'] as String? ??
+          q;
+
+      ref.read(exploreSearchLocationProvider.notifier).state =
+          (lat: lat, lng: lng, label: label);
+      ref.invalidate(exploreNearbyProvider);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not find that location.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSearching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final selectedVibe = ref.watch(selectedExploreVibeProvider);
     final nearbyAsync = ref.watch(exploreNearbyProvider);
     final hasLocation = ref.watch(userLocationProvider) != null;
+    final searchLocation = ref.watch(exploreSearchLocationProvider);
 
     return Scaffold(
       body: CustomScrollView(
@@ -36,18 +90,64 @@ class ExploreScreen extends ConsumerWidget {
             ),
           ),
 
-          // Hero text
+          // Search bar
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Text(
-                'Discover places around you.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: TextField(
+                controller: _searchController,
+                textInputAction: TextInputAction.search,
+                onSubmitted: _searchCity,
+                decoration: InputDecoration(
+                  hintText: 'Search a city or place…',
+                  prefixIcon: _isSearching
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: searchLocation != null
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            ref
+                                .read(exploreSearchLocationProvider.notifier)
+                                .state = null;
+                            ref.invalidate(exploreNearbyProvider);
+                          },
+                        )
+                      : null,
                 ),
               ),
             ),
           ),
+
+          // Active search location chip
+          if (searchLocation != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.location_on_rounded,
+                        size: 14, color: colorScheme.primary),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Showing results near ${searchLocation.label}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
           // Vibe cards
           SliverToBoxAdapter(

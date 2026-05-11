@@ -10,12 +10,14 @@ class RouteInfo {
     required this.duration,
     required this.distance,
     required this.summary,
+    this.waypointOrder = const [],
   });
 
   final List<LatLng> polylinePoints;
   final String duration;
   final String distance;
   final String summary;
+  final List<int> waypointOrder;
 }
 
 class TravelEstimate {
@@ -138,12 +140,16 @@ class DirectionsService {
       final duration = _formatDuration(totalDurationSec);
       final distance = _formatDistance(totalDistanceM);
       final summary = routeMap['summary'] as String? ?? '';
+      final waypointOrder = (routeMap['waypoint_order'] as List? ?? const [])
+          .map((i) => (i as num).toInt())
+          .toList(growable: false);
 
       routes.add(RouteInfo(
         polylinePoints: points,
         duration: duration,
         distance: distance,
         summary: summary,
+        waypointOrder: waypointOrder,
       ));
     }
 

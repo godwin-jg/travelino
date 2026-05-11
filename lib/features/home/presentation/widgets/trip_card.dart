@@ -11,7 +11,6 @@ import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
 
-/// Fallback when trip has no stop photos — consistent per trip.
 String _placeholderImageUrl(Trip trip) {
   final seed = trip.id.hashCode.abs() % 100000;
   return 'https://picsum.photos/seed/$seed/800/320';
@@ -40,8 +39,7 @@ class _TripCardState extends ConsumerState<TripCard> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final coverAsync = ref.watch(tripCoverImageUrlProvider(widget.trip.id));
-    
-    // Trigger palette update when image URL changes
+
     coverAsync.whenData((url) {
       final imageUrl = (url != null && url.isNotEmpty) ? url : _placeholderImageUrl(widget.trip);
       if (imageUrl != _lastImageUrl) {
@@ -53,7 +51,21 @@ class _TripCardState extends ConsumerState<TripCard> {
     final countsAsync = ref.watch(tripStopCountsProvider(widget.trip.id));
     final title = widget.trip.title ?? '${widget.trip.startLocationName} → ${widget.trip.endLocationName}';
     final date = DateFormat('MMM d, y').format(widget.trip.createdAt);
-    final statusColor = tripStatusColor(widget.trip.status);
+    final status = widget.trip.effectiveStatus;
+    final statusColor = tripStatusColor(status);
+    final accentColor = _extractedColor ?? colorScheme.primary;
+
+    // Build metadata string for the image overlay
+    final metaParts = <String>[date];
+    if (widget.trip.durationDays != null) {
+      metaParts.add('${widget.trip.durationDays} day${widget.trip.durationDays! > 1 ? 's' : ''}');
+    }
+    if (widget.trip.budget != null) {
+      metaParts.add('₹${widget.trip.budget!.toStringAsFixed(0)}');
+    }
+    final metaLine = metaParts.join('  ·  ');
+
+    final hasTags = widget.trip.vibeTags.isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -63,32 +75,34 @@ class _TripCardState extends ConsumerState<TripCard> {
           duration: const Duration(milliseconds: 400),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: _extractedColor?.withValues(alpha: 0.08) ?? colorScheme.surface,
-            borderRadius: BorderRadius.circular(20),
+            color: _extractedColor?.withValues(alpha: 0.06) ?? colorScheme.surface,
+            borderRadius: BorderRadius.circular(22),
             border: Border.all(
-              color: _extractedColor?.withValues(alpha: 0.15) ?? colorScheme.outlineVariant.withAlpha(50),
+              color: _extractedColor?.withValues(alpha: 0.14) ??
+                  colorScheme.outlineVariant.withAlpha(50),
               width: 1,
             ),
             boxShadow: [
               BoxShadow(
-                color: (_extractedColor ?? colorScheme.shadow).withAlpha(15),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
+                color: (_extractedColor ?? colorScheme.shadow).withAlpha(18),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
               ),
             ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // ── Cover image with title overlay ──────────────────────────
               SizedBox(
-                height: 172,
+                height: 195,
                 width: double.infinity,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _buildImage(coverAsync, colorScheme),
 
-                    // Warm gradient overlay
+                    // Gradient — light vignette top, strong fade at bottom
                     Positioned.fill(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -96,41 +110,40 @@ class _TripCardState extends ConsumerState<TripCard> {
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             colors: [
+                              Colors.black.withAlpha(25),
                               Colors.transparent,
-                              Colors.transparent,
-                              Colors.black.withAlpha(60),
+                              Colors.black.withAlpha(170),
                             ],
-                            stops: const [0.0, 0.5, 1.0],
+                            stops: const [0.0, 0.38, 1.0],
                           ),
                         ),
                       ),
                     ),
 
-                    // Status chip
+                    // Status badge — top right
                     Positioned(
-                      top: 10,
-                      right: 10,
+                      top: 12,
+                      right: 12,
                       child: _FrostedBadge(
-                        color: statusColor.withAlpha(140),
-                        icon: _statusIcon(widget.trip.status),
-                        label: _statusLabel(widget.trip.status),
+                        color: statusColor.withAlpha(210),
+                        icon: _statusIcon(status),
+                        label: _statusLabel(status),
                       ),
                     ),
 
-                    // Stop count chip + Plan ready badge
+                    // Stop count + plan-ready badges — top left
                     Positioned(
-                      top: 10,
-                      left: 10,
+                      top: 12,
+                      left: 12,
                       child: Row(
                         children: [
                           countsAsync.when(
                             data: (counts) {
                               if (counts.total == 0) return const SizedBox.shrink();
                               return _FrostedBadge(
-                                color: Colors.black.withAlpha(80),
+                                color: Colors.black.withAlpha(140),
                                 icon: Icons.place_rounded,
-                                label:
-                                    '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
+                                label: '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
                               );
                             },
                             loading: () => const SizedBox.shrink(),
@@ -139,7 +152,17 @@ class _TripCardState extends ConsumerState<TripCard> {
                           if (widget.trip.aiItinerary != null) ...[
                             const SizedBox(width: 6),
                             _FrostedBadge(
-                              color: AppTheme.darkGreen.withAlpha(210),
+                              color: Colors.transparent,
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.58),
+                                  colorScheme.primaryContainer.withValues(alpha: 0.72),
+                                ],
+                              ),
+                              borderColor: Colors.white.withValues(alpha: 0.72),
+                              foregroundColor: colorScheme.onPrimaryContainer.withValues(alpha: 0.94),
                               icon: Icons.auto_awesome_rounded,
                               label: 'Plan ready',
                             ),
@@ -147,88 +170,113 @@ class _TripCardState extends ConsumerState<TripCard> {
                         ],
                       ),
                     ),
+
+                    // Title + metadata overlaid at bottom of image
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 14,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              shadows: const [
+                                Shadow(color: Colors.black54, blurRadius: 10),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            metaLine,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.1,
+                              shadows: const [
+                                Shadow(color: Colors.black45, blurRadius: 6),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
 
+              // ── Bottom section — tags + CTA ─────────────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                padding: EdgeInsets.fromLTRB(14, 12, 14, hasTags ? 10 : 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: colorScheme.onSurface,
-                        letterSpacing: -0.2,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(Icons.calendar_today_rounded,
-                            size: 12,
-                            color: colorScheme.onSurfaceVariant),
-                        const SizedBox(width: 4),
-                        Text(
-                          date,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (widget.trip.durationDays != null) ...[
-                          _infoDot(colorScheme),
-                          Text(
-                            '${widget.trip.durationDays} day${widget.trip.durationDays! > 1 ? 's' : ''}',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                        if (widget.trip.budget != null) ...[
-                          _infoDot(colorScheme),
-                          Text(
-                            '₹${widget.trip.budget!.toStringAsFixed(0)}',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (widget.trip.vibeTags.isNotEmpty) ...[
-                      const SizedBox(height: 10),
+                    if (hasTags) ...[
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
-                        children: widget.trip.vibeTags.take(3).map(
-                          (tag) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: (_extractedColor ?? AppTheme.limeGreen).withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
+                        children: widget.trip.vibeTags.take(3).map((tag) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: accentColor.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              tag,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: accentColor.withValues(alpha: 0.85),
+                                letterSpacing: 0.1,
                               ),
-                              child: Text(
-                                tag,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: _extractedColor?.withValues(alpha: 0.8) ?? AppTheme.darkGreen,
-                                ),
-                              ),
-                            );
-                          },
-                        ).toList(),
+                            ),
+                          );
+                        }).toList(),
                       ),
+                      const SizedBox(height: 10),
                     ],
+
+                    // CTA row
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _nextActionIcon(widget.trip),
+                            size: 16,
+                            color: accentColor,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              _nextActionLabel(widget.trip),
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: accentColor,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.1,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 16,
+                            color: accentColor.withValues(alpha: 0.6),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -247,9 +295,9 @@ class _TripCardState extends ConsumerState<TripCard> {
       );
       if (mounted) {
         setState(() {
-          _extractedColor = palette.vibrantColor?.color ?? 
-                           palette.dominantColor?.color ?? 
-                           palette.lightVibrantColor?.color;
+          _extractedColor = palette.vibrantColor?.color ??
+              palette.dominantColor?.color ??
+              palette.lightVibrantColor?.color;
         });
       }
     } catch (_) {}
@@ -264,42 +312,23 @@ class _TripCardState extends ConsumerState<TripCard> {
           cacheManager: HomeImageCacheManager.instance,
           useOldImageOnUrlChange: true,
           fit: BoxFit.cover,
-          placeholder: (_, __) => Container(
-            color: colorScheme.surfaceContainerHighest,
-            child: const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          ),
+          placeholder: (_, __) => _loadingPlaceholder(colorScheme),
           errorWidget: (_, __, ___) => _gradientFallback(colorScheme),
         );
       },
-      loading: () => Container(
-        color: colorScheme.surfaceContainerHighest,
-        child: const Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      ),
+      loading: () => _loadingPlaceholder(colorScheme),
       error: (_, __) => _gradientFallback(colorScheme),
     );
   }
 
-  Widget _infoDot(ColorScheme colorScheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Container(
-        width: 3,
-        height: 3,
-        decoration: BoxDecoration(
-          color: colorScheme.onSurfaceVariant.withAlpha(100),
-          shape: BoxShape.circle,
+  Widget _loadingPlaceholder(ColorScheme colorScheme) {
+    return Container(
+      color: colorScheme.surfaceContainerHighest,
+      child: const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(strokeWidth: 2),
         ),
       ),
     );
@@ -307,6 +336,24 @@ class _TripCardState extends ConsumerState<TripCard> {
 
   static IconData _statusIcon(String status) => tripStatusIcon(status);
   static String _statusLabel(String status) => tripStatusLabel(status);
+
+  static String _nextActionLabel(Trip trip) {
+    return switch (trip.effectiveStatus) {
+      'completed' => 'Open journal',
+      'active' => 'Continue drive',
+      'planned' => 'View plan',
+      _ => trip.aiItinerary == null ? 'Continue planning' : 'View plan',
+    };
+  }
+
+  static IconData _nextActionIcon(Trip trip) {
+    return switch (trip.effectiveStatus) {
+      'completed' => Icons.auto_stories_rounded,
+      'active' => Icons.navigation_rounded,
+      'planned' => Icons.route_rounded,
+      _ => Icons.arrow_forward_rounded,
+    };
+  }
 
   Widget _gradientFallback(ColorScheme colorScheme) {
     return Container(
@@ -336,35 +383,52 @@ class _FrostedBadge extends StatelessWidget {
     required this.color,
     required this.icon,
     required this.label,
+    this.gradient,
+    this.foregroundColor,
+    this.borderColor,
   });
 
   final Color color;
   final IconData icon;
   final String label;
+  final Gradient? gradient;
+  final Color? foregroundColor;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
+    final onBadge = foregroundColor ?? Colors.white;
+    final iconColor = foregroundColor != null
+        ? onBadge.withValues(alpha: 0.92)
+        : onBadge.withAlpha(230);
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: color,
+            color: gradient == null ? color : null,
+            gradient: gradient,
             borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: borderColor ?? Colors.white.withAlpha(60),
+              width: 0.8,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 12, color: Colors.white),
-              const SizedBox(width: 6),
+              Icon(icon, size: 11, color: iconColor),
+              const SizedBox(width: 5),
               Text(
                 label,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: onBadge,
                   fontWeight: FontWeight.w700,
                   fontSize: 11,
+                  letterSpacing: 0.1,
                 ),
               ),
             ],

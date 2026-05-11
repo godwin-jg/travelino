@@ -9,11 +9,15 @@ class JournalEntryTile extends StatefulWidget {
     required this.entry,
     required this.isLast,
     this.onGenerateSummary,
+    this.onEdit,
+    this.onDelete,
   });
 
   final JournalEntry entry;
   final bool isLast;
   final VoidCallback? onGenerateSummary;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   @override
   State<JournalEntryTile> createState() => _JournalEntryTileState();
@@ -133,6 +137,39 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                               ),
                             ),
                           ),
+                          if (widget.onEdit != null || widget.onDelete != null)
+                            PopupMenuButton<String>(
+                              iconSize: 16,
+                              padding: EdgeInsets.zero,
+                              onSelected: (value) {
+                                if (value == 'edit') widget.onEdit?.call();
+                                if (value == 'delete') widget.onDelete?.call();
+                              },
+                              itemBuilder: (_) => [
+                                if (widget.onEdit != null)
+                                  const PopupMenuItem(
+                                    value: 'edit',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.edit_outlined, size: 16),
+                                        SizedBox(width: 8),
+                                        Text('Edit'),
+                                      ],
+                                    ),
+                                  ),
+                                if (widget.onDelete != null)
+                                  const PopupMenuItem(
+                                    value: 'delete',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                                        SizedBox(width: 8),
+                                        Text('Delete', style: TextStyle(color: Colors.red)),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
                         ],
                       ),
                       const SizedBox(height: 8),

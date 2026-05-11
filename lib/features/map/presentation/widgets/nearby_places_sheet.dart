@@ -6,7 +6,6 @@ import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/map/data/hidden_gem_service.dart';
 import 'package:travelino/features/map/presentation/providers/discovery_providers.dart';
-import 'package:travelino/features/map/presentation/widgets/discovery_mode_toggle.dart';
 
 class NearbyPlacesSheet extends ConsumerStatefulWidget {
   const NearbyPlacesSheet({
@@ -125,10 +124,6 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                     ),
                   ],
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: DiscoveryModeToggle(),
               ),
               SizedBox(
                 height: 40,

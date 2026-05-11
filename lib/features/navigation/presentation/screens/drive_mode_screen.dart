@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
@@ -17,10 +18,86 @@ class DriveModeScreen extends ConsumerStatefulWidget {
 }
 
 class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
-  final _visitedStops = <String>{};
+  Set<String> _visitedStops = {};
   int _activeLegIndex = 0;
   int _lastLaunchedLegIndex = -1;
   static const int _maxWaypointsPerLeg = 9;
+
+  late final AppLifecycleListener _lifecycleListener;
+
+  // Segments cached from the last build so the lifecycle callback can access
+  // them without needing a build context.
+  List<_NavigationLeg> _cachedLegs = [];
+
+  String get _prefsKey => 'visited_stops_${widget.tripId}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVisited();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: _onAppResumed,
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadVisited() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(_prefsKey) ?? [];
+    if (mounted) setState(() => _visitedStops = saved.toSet());
+  }
+
+  Future<void> _saveVisited() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_prefsKey, _visitedStops.toList());
+  }
+
+  void _toggleVisited(String stopId) {
+    setState(() {
+      if (_visitedStops.contains(stopId)) {
+        _visitedStops.remove(stopId);
+      } else {
+        _visitedStops.add(stopId);
+      }
+    });
+    _saveVisited();
+  }
+
+  void _onAppResumed() {
+    // Only prompt if user actually left to navigate somewhere.
+    if (_lastLaunchedLegIndex < 0 || _cachedLegs.isEmpty) return;
+    if (!mounted) return;
+
+    final leg = _cachedLegs[_lastLaunchedLegIndex];
+    final segmentStopIds = leg.allPoints
+        .where((p) => p.stopId != null)
+        .map((p) => p.stopId!)
+        .toSet();
+
+    final allMarked = segmentStopIds.every(_visitedStops.contains);
+    if (allMarked) return; // nothing to prompt
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => _ReturnSheet(
+        onMarkAll: () {
+          setState(() => _visitedStops.addAll(segmentStopIds));
+          _saveVisited();
+          // Auto-advance to the next segment if one exists.
+          if (_activeLegIndex < _cachedLegs.length - 1) {
+            setState(() => _activeLegIndex = _lastLaunchedLegIndex + 1);
+          }
+          Navigator.of(ctx).pop();
+        },
+        onSkip: () => Navigator.of(ctx).pop(),
+      ),
+    );
+  }
 
   Future<void> _launchGoogleMapsSegment(
     _NavigationLeg leg, {
@@ -52,40 +129,33 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     }
   }
 
-  List<_NavigationLeg> _buildNavigationLegs(Trip trip, List<Stop> selectedStops) {
+  List<_NavigationLeg> _buildNavigationLegs(
+      Trip trip, List<Stop> selectedStops) {
     final points = <_RoutePoint>[];
     final hasTripStart = trip.startLat != 0.0 || trip.startLng != 0.0;
     final hasTripEnd = trip.endLat != 0.0 || trip.endLng != 0.0;
 
     if (hasTripStart) {
-      points.add(
-        _RoutePoint(
-          lat: trip.startLat,
-          lng: trip.startLng,
-          label: trip.startLocationName,
-        ),
-      );
+      points.add(_RoutePoint(
+        lat: trip.startLat,
+        lng: trip.startLng,
+        label: trip.startLocationName,
+      ));
     }
 
-    points.addAll(
-      selectedStops.map(
-        (s) => _RoutePoint(
+    points.addAll(selectedStops.map((s) => _RoutePoint(
           lat: s.lat,
           lng: s.lng,
           label: s.name,
           stopId: s.id,
-        ),
-      ),
-    );
+        )));
 
     if (hasTripEnd) {
-      points.add(
-        _RoutePoint(
-          lat: trip.endLat,
-          lng: trip.endLng,
-          label: trip.endLocationName,
-        ),
-      );
+      points.add(_RoutePoint(
+        lat: trip.endLat,
+        lng: trip.endLng,
+        label: trip.endLocationName,
+      ));
     }
 
     final dedupedPoints = _dedupeConsecutivePoints(points);
@@ -96,22 +166,21 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     var startIdx = 0;
 
     while (startIdx < dedupedPoints.length - 1) {
-      final endIdx = (startIdx + maxPointsPerLeg - 1 < dedupedPoints.length)
-          ? startIdx + maxPointsPerLeg - 1
-          : dedupedPoints.length - 1;
+      final endIdx =
+          (startIdx + maxPointsPerLeg - 1 < dedupedPoints.length)
+              ? startIdx + maxPointsPerLeg - 1
+              : dedupedPoints.length - 1;
       final legPoints = dedupedPoints.sublist(startIdx, endIdx + 1);
       final waypoints = legPoints.length > 2
           ? legPoints.sublist(1, legPoints.length - 1)
           : const <_RoutePoint>[];
 
-      legs.add(
-        _NavigationLeg(
-          origin: legPoints.first,
-          destination: legPoints.last,
-          waypoints: waypoints,
-          allPoints: legPoints,
-        ),
-      );
+      legs.add(_NavigationLeg(
+        origin: legPoints.first,
+        destination: legPoints.last,
+        waypoints: waypoints,
+        allPoints: legPoints,
+      ));
       startIdx = endIdx;
     }
 
@@ -150,7 +219,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
       ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (_, __) =>
+            const Center(child: Text('Could not load trip. Please try again.')),
         data: (trip) {
           if (trip == null) {
             return const Center(child: Text('Trip not found'));
@@ -158,27 +228,35 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
 
           return stopsAsync.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(child: Text('Error loading stops: $e')),
+            error: (_, __) => const Center(
+                child: Text('Could not load stops. Please try again.')),
             data: (stops) {
               final selectedStops = stops
                   .where((s) => s.isSelected)
                   .toList()
                 ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+
               final legs = _buildNavigationLegs(trip, selectedStops);
+              _cachedLegs = legs; // keep in sync for lifecycle callback
+
               final hasLegs = legs.isNotEmpty;
-              final activeLegIndex = hasLegs
-                  ? _activeLegIndex.clamp(0, legs.length - 1)
-                  : 0;
+              final activeLegIndex =
+                  hasLegs ? _activeLegIndex.clamp(0, legs.length - 1) : 0;
               final activeLeg = hasLegs ? legs[activeLegIndex] : null;
+
               final segmentStopIds = activeLeg == null
                   ? const <String>{}
                   : activeLeg.allPoints
                       .where((p) => p.stopId != null)
                       .map((p) => p.stopId!)
                       .toSet();
+
               final visibleStops = legs.length > 1
-                  ? selectedStops.where((s) => segmentStopIds.contains(s.id)).toList()
+                  ? selectedStops
+                      .where((s) => segmentStopIds.contains(s.id))
+                      .toList()
                   : selectedStops;
+
               final waypointsInLeg = activeLeg?.waypoints.length ?? 0;
 
               return Column(
@@ -190,7 +268,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(16),
                       color: colorScheme.surfaceContainerLow,
-                      border: Border.all(color: colorScheme.outlineVariant.withAlpha(60)),
+                      border: Border.all(
+                          color: colorScheme.outlineVariant.withAlpha(60)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -198,17 +277,20 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         Row(
                           children: [
                             Container(
-                              width: 10, height: 10,
-                              decoration: BoxDecoration(
+                              width: 10,
+                              height: 10,
+                              decoration: const BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(0xFF4CAF50),
+                                color: Color(0xFF4CAF50),
                               ),
                             ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                activeLeg?.origin.label ?? trip.startLocationName,
-                                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                                activeLeg?.origin.label ??
+                                    trip.startLocationName,
+                                style: theme.textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -217,18 +299,21 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         Padding(
                           padding: const EdgeInsets.only(left: 4),
                           child: Container(
-                            width: 2, height: 20,
-                            color: colorScheme.outlineVariant,
-                          ),
+                              width: 2,
+                              height: 20,
+                              color: colorScheme.outlineVariant),
                         ),
                         Row(
                           children: [
-                            Icon(Icons.location_on_rounded, size: 10, color: const Color(0xFFE53935)),
+                            const Icon(Icons.location_on_rounded,
+                                size: 10, color: Color(0xFFE53935)),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                activeLeg?.destination.label ?? trip.endLocationName,
-                                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                                activeLeg?.destination.label ??
+                                    trip.endLocationName,
+                                style: theme.textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -237,7 +322,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         if (legs.length > 1) ...[
                           const SizedBox(height: 12),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
                             decoration: BoxDecoration(
                               color: colorScheme.primaryContainer.withAlpha(45),
                               borderRadius: BorderRadius.circular(999),
@@ -254,7 +340,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         if (selectedStops.isNotEmpty || waypointsInLeg > 0) ...[
                           const SizedBox(height: 12),
                           Text(
-                            '${waypointsInLeg > 0 ? waypointsInLeg : selectedStops.length} waypoint${(waypointsInLeg > 0 ? waypointsInLeg : selectedStops.length) > 1 ? 's' : ''}',
+                            '${waypointsInLeg > 0 ? waypointsInLeg : selectedStops.length} waypoint${(waypointsInLeg > 0 ? waypointsInLeg : selectedStops.length) != 1 ? 's' : ''}',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -273,16 +359,21 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.route_rounded, size: 48, color: colorScheme.primary.withAlpha(120)),
+                                  Icon(Icons.route_rounded,
+                                      size: 48,
+                                      color: colorScheme.primary.withAlpha(120)),
                                   const SizedBox(height: 16),
                                   Text(
                                     'No waypoints added',
-                                    style: theme.textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
+                                    style: theme.textTheme.bodyLarge?.copyWith(
+                                        color: colorScheme.onSurfaceVariant),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     'Google Maps will navigate directly to your destination',
-                                    style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant.withAlpha(150)),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                        color: colorScheme.onSurfaceVariant
+                                            .withAlpha(150)),
                                     textAlign: TextAlign.center,
                                   ),
                                 ],
@@ -302,75 +393,89 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                                   ),
                                 ),
                               )
-                        : ListView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            itemCount: visibleStops.length,
-                            itemBuilder: (context, index) {
-                              final stop = visibleStops[index];
-                              final visited = _visitedStops.contains(stop.id);
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(12),
-                                  color: visited
-                                      ? colorScheme.primaryContainer.withAlpha(40)
-                                      : colorScheme.surfaceContainerLow,
-                                  border: Border.all(
-                                    color: visited
-                                        ? colorScheme.primary.withAlpha(60)
-                                        : colorScheme.outlineVariant.withAlpha(60),
-                                  ),
-                                ),
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                                  leading: Container(
-                                    width: 32, height: 32,
+                            : ListView.builder(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20),
+                                itemCount: visibleStops.length,
+                                itemBuilder: (context, index) {
+                                  final stop = visibleStops[index];
+                                  final visited =
+                                      _visitedStops.contains(stop.id);
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
                                     decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: visited ? colorScheme.primary : colorScheme.primaryContainer,
+                                      borderRadius: BorderRadius.circular(12),
+                                      color: visited
+                                          ? colorScheme.primaryContainer
+                                              .withAlpha(40)
+                                          : colorScheme.surfaceContainerLow,
+                                      border: Border.all(
+                                        color: visited
+                                            ? colorScheme.primary.withAlpha(60)
+                                            : colorScheme.outlineVariant
+                                                .withAlpha(60),
+                                      ),
                                     ),
-                                    child: Center(
-                                      child: visited
-                                          ? Icon(Icons.check_rounded, size: 16, color: colorScheme.onPrimary)
-                                          : Text(
-                                              '${index + 1}',
-                                              style: theme.textTheme.labelMedium?.copyWith(
-                                                fontWeight: FontWeight.w700,
-                                                color: colorScheme.primary,
-                                              ),
-                                            ),
+                                    child: ListTile(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 14, vertical: 2),
+                                      leading: Container(
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: visited
+                                              ? colorScheme.primary
+                                              : colorScheme.primaryContainer,
+                                        ),
+                                        child: Center(
+                                          child: visited
+                                              ? Icon(Icons.check_rounded,
+                                                  size: 16,
+                                                  color: colorScheme.onPrimary)
+                                              : Text(
+                                                  '${index + 1}',
+                                                  style: theme
+                                                      .textTheme.labelMedium
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                    color: colorScheme.primary,
+                                                  ),
+                                                ),
+                                        ),
+                                      ),
+                                      title: Text(
+                                        stop.name,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          decoration: visited
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
+                                      ),
+                                      subtitle: stop.category != null
+                                          ? Text(stop.category!,
+                                              style: theme.textTheme.bodySmall)
+                                          : null,
+                                      trailing: IconButton(
+                                        icon: Icon(
+                                          visited
+                                              ? Icons.undo_rounded
+                                              : Icons.check_circle_outline_rounded,
+                                          color: visited
+                                              ? colorScheme.onSurfaceVariant
+                                              : colorScheme.primary,
+                                          size: 22,
+                                        ),
+                                        onPressed: () =>
+                                            _toggleVisited(stop.id),
+                                      ),
                                     ),
-                                  ),
-                                  title: Text(
-                                    stop.name,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      decoration: visited ? TextDecoration.lineThrough : null,
-                                    ),
-                                  ),
-                                  subtitle: stop.category != null
-                                      ? Text(stop.category!, style: theme.textTheme.bodySmall)
-                                      : null,
-                                  trailing: IconButton(
-                                    icon: Icon(
-                                      visited ? Icons.undo_rounded : Icons.check_circle_outline_rounded,
-                                      color: visited ? colorScheme.onSurfaceVariant : colorScheme.primary,
-                                      size: 22,
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        if (visited) {
-                                          _visitedStops.remove(stop.id);
-                                        } else {
-                                          _visitedStops.add(stop.id);
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
+                                  );
+                                },
+                              ),
                   ),
 
                   // Launch Google Maps button
@@ -393,9 +498,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         ),
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
-                          textStyle: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                          textStyle: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -426,15 +530,15 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                       ),
                     ),
                   ],
-                  if (legs.length > 1 && _lastLaunchedLegIndex < activeLegIndex)
+                  if (legs.length > 1 &&
+                      _lastLaunchedLegIndex < activeLegIndex)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
                         'Start this segment in Google Maps to unlock the next one.',
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: colorScheme.onSurfaceVariant),
                       ),
                     ),
                   if (legs.length > 1 && activeLegIndex > 0)
@@ -443,8 +547,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
-                          onPressed: () =>
-                              setState(() => _activeLegIndex = activeLegIndex - 1),
+                          onPressed: () => setState(
+                              () => _activeLegIndex = activeLegIndex - 1),
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
                           label: const Text('Previous segment'),
                         ),
@@ -459,6 +563,103 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Bottom sheet shown when user returns from Google Maps
+// ---------------------------------------------------------------------------
+
+class _ReturnSheet extends StatelessWidget {
+  const _ReturnSheet({required this.onMarkAll, required this.onSkip});
+
+  final VoidCallback onMarkAll;
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.navigation_rounded,
+                      color: colorScheme.primary, size: 22),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Back from navigation?',
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Mark your stops as visited to keep your progress.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onMarkAll,
+                icon: const Icon(Icons.check_circle_rounded, size: 18),
+                label: const Text('Yes, mark stops visited'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: onSkip,
+                child: const Text("I'll mark them manually"),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data models
+// ---------------------------------------------------------------------------
 
 class _RoutePoint {
   const _RoutePoint({

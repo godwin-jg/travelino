@@ -46,12 +46,14 @@ dependencies:
   url_launcher: ^6.3.1
 
   # Utilities
+  shared_preferences: ^2.3.0
   uuid: ^4.5.1
   intl: ^0.19.0
   equatable: ^2.0.7
   flutter_local_notifications: ^21.0.0
   timezone: ^0.11.0
   flutter_cache_manager: ^3.4.1
+  app_links: ^7.0.0
 
 dev_dependencies:
   flutter_test:
@@ -62,7 +64,7 @@ dev_dependencies:
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/logo.png"
+  image_path: "assets/logo/logo_transparent.png"
   min_sdk_android: 21
 
 flutter:
@@ -71,3 +73,4 @@ flutter:
     - .env
     - assets/images/
     - assets/explore/
+    - assets/logo/

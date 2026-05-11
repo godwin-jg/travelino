@@ -55,7 +55,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     'Foodie', 'Budget', 'Offbeat',
   ];
 
-  static const _paceOptions = ['Relaxed', 'Moderate', 'Packed'];
+  static const _paceOptions = ['Relaxed', 'Moderate', 'Full'];
 
   @override
   void initState() {
@@ -66,7 +66,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
       duration: const Duration(seconds: 2),
     )..repeat();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(planGeneratorProvider.notifier).clearPlan();
+      if (mounted) {
+        ref.read(planGeneratorProvider(widget.trip.id).notifier).clearPlan();
+      }
     });
   }
 
@@ -123,7 +125,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     });
 
     await ref
-        .read(planGeneratorProvider.notifier)
+        .read(planGeneratorProvider(widget.trip.id).notifier)
         .generatePlan(
           trip: widget.trip,
           stops: widget.stops,
@@ -134,7 +136,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
         );
 
     stopwatch.stop();
-    final plan = ref.read(planGeneratorProvider).valueOrNull;
+    final plan = ref.read(planGeneratorProvider(widget.trip.id)).valueOrNull;
     final timelineLen = (plan?['timeline'] as List?)?.length ?? 0;
     debugPrint(
       '[Perf][PlanGenerate] done trip=${widget.trip.id} elapsedMs=${stopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
@@ -208,7 +210,11 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Failed to apply: $e')));
+        ).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save this route. Please try again.'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isApplying = false);
@@ -287,7 +293,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final planState = ref.watch(planGeneratorProvider);
+    final planState = ref.watch(planGeneratorProvider(widget.trip.id));
 
     return Scaffold(
       body: CustomScrollView(
@@ -368,7 +374,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                         );
                       }
 
-                      final isStreaming = ref.watch(isPlanStreamingProvider);
+                      final isStreaming = ref.watch(isPlanStreamingProvider(widget.trip.id));
 
                       return Column(
                         children: [
@@ -388,7 +394,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                               startTime: _generateStartTime,
                               onCancel: () {
                                 ref
-                                    .read(planGeneratorProvider.notifier)
+                                    .read(planGeneratorProvider(widget.trip.id).notifier)
                                     .clearPlan();
                                 setState(() {});
                               },
@@ -426,7 +432,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                               TextButton(
                                 onPressed: () {
                                   ref
-                                      .read(planGeneratorProvider.notifier)
+                                      .read(planGeneratorProvider(widget.trip.id).notifier)
                                       .clearPlan();
                                   setState(() {});
                                 },
