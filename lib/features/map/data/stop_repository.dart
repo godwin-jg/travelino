@@ -92,6 +92,18 @@ class StopRepository {
         .eq('id', id);
   }
 
+  /// Sets `is_selected` on all [ids] in one round-trip.
+  Future<void> bulkSetSelection(List<String> ids, {required bool isSelected}) async {
+    if (ids.isEmpty) return;
+    await _client
+        .from(_table)
+        .update({
+          'is_selected': isSelected,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .inFilter('id', ids);
+  }
+
   Future<void> toggleStopFavorite(String stopId, bool isFavorite) async {
     await _client
         .from(_table)

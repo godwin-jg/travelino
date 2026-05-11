@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -406,6 +407,117 @@ class AIRepository {
     final fenceMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```').firstMatch(text);
     if (fenceMatch != null) return fenceMatch.group(1)!.trim();
     return text;
+  }
+
+  /// Regenerates the AI itinerary starting from the user's current GPS
+  /// position, visiting only [remainingStops] on the way to the trip's
+  /// original end point.
+  ///
+  /// Yields partial plans as Gemini streams them, then persists the final
+  /// plan to `trips.ai_itinerary` automatically — callers only need to
+  /// invalidate [tripDetailProvider] after the stream completes.
+  Stream<Map<String, dynamic>> replanFromPositionStream({
+    required Trip trip,
+    required List<Stop> remainingStops,
+    required double currentLat,
+    required double currentLng,
+    Vehicle? vehicle,
+  }) async* {
+    if (remainingStops.isEmpty) return;
+
+    final vehicleMap = _buildVehicleMap(vehicle);
+    final now = DateTime.now();
+
+    final start = 'Current location ($currentLat, $currentLng)';
+    final end = '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})';
+
+    // Straight-line estimate: haversine to trip end, assume ~55 km/h avg.
+    final distKm = _haversineKm(
+        currentLat, currentLng, trip.endLat, trip.endLng);
+    final durationMin = (distKm / 55 * 60).round();
+
+    final routeJson = {
+      'route_index': 0,
+      'summary': 'Replan from current position',
+      'distance': '${distKm.round()} km',
+      'distance_km': distKm,
+      'duration': '${(durationMin / 60).toStringAsFixed(1)}h',
+      'duration_minutes': durationMin,
+    };
+
+    final placesJson = remainingStops
+        .map((s) => {
+              'name': s.name,
+              'lat': s.lat,
+              'lng': s.lng,
+              'category': s.category,
+              'rating': s.averageRating,
+              'review_count': s.reviewCount,
+            })
+        .toList();
+
+    Map<String, dynamic>? latestPartial;
+    var lastTimelineLen = 0;
+
+    try {
+      final buffer = StringBuffer();
+      final rawStream = _gemini.generatePlanStream(
+        startLocation: start,
+        endLocation: end,
+        selectedPlaces: placesJson,
+        route: routeJson,
+        durationDays: trip.durationDays,
+        budgetAmount: trip.budget,
+        vehicle: vehicleMap,
+        vibeTags: trip.vibeTags,
+        stayPreference: trip.stayPreference,
+        travelDate: now,
+      );
+
+      await for (final chunk in rawStream) {
+        buffer.write(chunk);
+        final partial = _attemptPartialParse(buffer.toString());
+        if (partial != null) {
+          final len = (partial['timeline'] as List?)?.length ?? 0;
+          if (len > lastTimelineLen) {
+            lastTimelineLen = len;
+            latestPartial = partial;
+            yield partial;
+          }
+        }
+      }
+
+      final raw = buffer.toString().trim();
+      final cleaned = _extractJson(raw);
+      try {
+        final decoded = jsonDecode(cleaned) as Map<String, dynamic>;
+        final finalPlan = _normalizePlan(decoded);
+        yield finalPlan;
+        latestPartial = finalPlan;
+      } on FormatException catch (e) {
+        debugPrint('[AIRepo] replanFromPosition: parse failed: $e');
+      }
+    } catch (e) {
+      debugPrint('[AIRepo] replanFromPosition: stream failed: $e');
+      rethrow;
+    }
+
+    if (latestPartial != null) {
+      unawaited(_persistItinerary(trip.id, latestPartial));
+    }
+  }
+
+  /// Haversine great-circle distance in km.
+  static double _haversineKm(
+      double lat1, double lng1, double lat2, double lng2) {
+    const r = 6371.0;
+    final dLat = (lat2 - lat1) * pi / 180;
+    final dLng = (lng2 - lng1) * pi / 180;
+    final sinLat = sin(dLat / 2);
+    final sinLng = sin(dLng / 2);
+    final a = sinLat * sinLat +
+        cos(lat1 * pi / 180) * cos(lat2 * pi / 180) * sinLng * sinLng;
+    return r * 2 * atan2(sqrt(a), sqrt(1 - a));
   }
 
   /// Non-streaming fallback (kept for direct usage if needed).

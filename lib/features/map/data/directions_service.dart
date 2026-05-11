@@ -84,8 +84,20 @@ class DirectionsService {
     );
 
     final data = response.data;
-    if (data == null || data['status'] != 'OK') {
-      return const DirectionsResult(routes: []);
+    if (data == null) {
+      throw Exception('Empty response from Directions API');
+    }
+    if (data['status'] != 'OK') {
+      final status = data['status'];
+      final errorMessage = data['error_message'] ?? '';
+      
+      if (status == 'ZERO_RESULTS') {
+        throw Exception('No route found. Try rearranging or removing some stops.');
+      } else if (status == 'MAX_WAYPOINTS_EXCEEDED') {
+        throw Exception('Too many stops selected (maximum is 25).');
+      } else {
+        throw Exception('Routing failed: $status ($errorMessage)');
+      }
     }
 
     final routesList = data['routes'] as List? ?? [];

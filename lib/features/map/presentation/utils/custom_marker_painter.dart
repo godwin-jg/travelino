@@ -100,6 +100,11 @@ class CustomMarkerPainter {
     return BitmapDescriptor.bytes(bytes.buffer.asUint8List());
   }
 
+  /// Creates a clean map marker with:
+  ///   - A colored dot + place name (always shown)
+  ///   - An optional compact info chip below (ETA / price) rendered as a
+  ///     rounded pill with a frosted background so it doesn't clash with
+  ///     Google Maps labels.
   static Future<BitmapDescriptor> createCategoryPill({
     required String name,
     required String? category,
@@ -109,81 +114,83 @@ class CustomMarkerPainter {
     double scale = 1.0,
   }) async {
     final label = name.length > 20 ? '${name.substring(0, 17)}...' : name;
-    final subtitleTrimmed = subtitle?.trim();
-    final subtitleLabel = subtitleTrimmed == null || subtitleTrimmed.isEmpty
-        ? null
-        : (subtitleTrimmed.length > 34
-              ? '${subtitleTrimmed.substring(0, 31)}...'
-              : subtitleTrimmed);
-    final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
     final accentColor = isSelected ? AppTheme.limeGreen : categoryColor(category);
+    final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
 
-    final dotSize = 8.0 * devicePixelRatio * scale;
-    final dotGap = 6.0 * devicePixelRatio * scale;
+    final dps = devicePixelRatio * scale;
+    final dotSize = 8.0 * dps;
+    final dotGap = 6.0 * dps;
+    final paddingH = 6.0 * dps;
+    final paddingV = 4.0 * dps;
 
-    final textPainter = TextPainter(
+    // ── Name text ──────────────────────────────────────────────────────────
+    final namePainter = TextPainter(
       text: TextSpan(
         text: label,
         style: TextStyle(
           color: textColor,
-          fontSize: 10 * devicePixelRatio * scale,
+          fontSize: 10 * dps,
           fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
           shadows: [
             Shadow(
               color: Colors.white.withAlpha(200),
               offset: Offset.zero,
-              blurRadius: 3.5 * devicePixelRatio * scale,
+              blurRadius: 3.5 * dps,
             ),
             Shadow(
               color: Colors.white,
               offset: Offset.zero,
-              blurRadius: 1.5 * devicePixelRatio * scale,
+              blurRadius: 1.5 * dps,
             ),
           ],
         ),
       ),
       textDirection: TextDirection.ltr,
     );
-    textPainter.layout();
+    namePainter.layout();
 
-    final subtitlePainter = TextPainter(
-      text: TextSpan(
-        text: subtitleLabel ?? '',
-        style: TextStyle(
-          color: isSelected ? AppTheme.darkGreen : AppTheme.darkGreen.withAlpha(220),
-          fontSize: 8.5 * devicePixelRatio * scale,
-          fontWeight: FontWeight.w600,
-          shadows: [
-            Shadow(
-              color: Colors.white.withAlpha(180),
-              offset: Offset.zero,
-              blurRadius: 3.0 * devicePixelRatio * scale,
-            ),
-          ],
+    // ── Subtitle chip (compact pill) ───────────────────────────────────────
+    final subtitleTrimmed = subtitle?.trim();
+    final hasSubtitle = subtitleTrimmed != null && subtitleTrimmed.isNotEmpty;
+
+    TextPainter? chipTextPainter;
+    double chipWidth = 0;
+    double chipHeight = 0;
+    final chipPaddingH = 5.0 * dps;
+    final chipPaddingV = 2.0 * dps;
+    final chipGap = 3.0 * dps; // vertical gap between name and chip
+    final chipRadius = 6.0 * dps;
+
+    if (hasSubtitle) {
+      final chipLabel = subtitleTrimmed.length > 24
+          ? '${subtitleTrimmed.substring(0, 21)}...'
+          : subtitleTrimmed;
+
+      chipTextPainter = TextPainter(
+        text: TextSpan(
+          text: chipLabel,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 7.5 * dps,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.1 * dps,
+          ),
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    );
-    if (subtitleLabel != null) {
-      subtitlePainter.layout();
+        textDirection: TextDirection.ltr,
+      );
+      chipTextPainter.layout();
+
+      chipWidth = chipTextPainter.width + chipPaddingH * 2;
+      chipHeight = chipTextPainter.height + chipPaddingV * 2;
     }
 
-    final paddingH = 6.0 * devicePixelRatio * scale;
-    final paddingV = 4.0 * devicePixelRatio * scale;
-    final textGap = subtitleLabel != null ? 1.5 * devicePixelRatio * scale : 0.0;
-    
-    // No box background, so we just calculate bounds for the text + dot
-    final textWidth = subtitleLabel != null
-        ? (textPainter.width > subtitlePainter.width
-              ? textPainter.width
-              : subtitlePainter.width)
-        : textPainter.width;
-    final textHeight =
-        textPainter.height +
-        (subtitleLabel != null ? (textGap + subtitlePainter.height) : 0.0);
-
-    final totalWidth = dotSize + dotGap + textWidth + paddingH * 2;
-    final totalHeight = textHeight + paddingV * 2;
+    // ── Canvas sizing ─────────────────────────────────────────────────────
+    final nameRowWidth = dotSize + dotGap + namePainter.width;
+    final totalWidth = [nameRowWidth, chipWidth].reduce((a, b) => a > b ? a : b) + paddingH * 2;
+    final totalHeight = paddingV
+        + namePainter.height
+        + (hasSubtitle ? chipGap + chipHeight : 0)
+        + paddingV;
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(
@@ -191,33 +198,57 @@ class CustomMarkerPainter {
       Rect.fromLTWH(0, 0, totalWidth, totalHeight),
     );
 
-    // Skip drawing Pill Background, Border and Arrow as per user request
-    // Just draw the Dot and the Text labels
-    
-    final dotPaint = Paint()..color = accentColor;
+    // ── Category dot ──────────────────────────────────────────────────────
     final dotCenter = Offset(
       paddingH + dotSize / 2,
-      paddingV + (textPainter.height / 2),
+      paddingV + (namePainter.height / 2),
     );
-    
-    // Subtle glow for the dot if selected
+
     if (isSelected) {
       canvas.drawCircle(
-        dotCenter, 
-        dotSize / 2 + 2 * devicePixelRatio * scale, 
-        Paint()..color = accentColor.withAlpha(100)..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.0 * devicePixelRatio * scale)
+        dotCenter,
+        dotSize / 2 + 2 * dps,
+        Paint()
+          ..color = accentColor.withAlpha(100)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.0 * dps),
       );
     }
-    
-    canvas.drawCircle(dotCenter, dotSize / 2, dotPaint);
+    canvas.drawCircle(dotCenter, dotSize / 2, Paint()..color = accentColor);
 
+    // ── Name text ─────────────────────────────────────────────────────────
     final textX = paddingH + dotSize + dotGap;
-    final textY = paddingV;
-    textPainter.paint(canvas, Offset(textX, textY));
-    if (subtitleLabel != null) {
-      subtitlePainter.paint(
+    namePainter.paint(canvas, Offset(textX, paddingV));
+
+    // ── Subtitle chip ─────────────────────────────────────────────────────
+    if (hasSubtitle && chipTextPainter != null) {
+      final chipY = paddingV + namePainter.height + chipGap;
+      // Center the chip under the name row
+      final chipX = textX;
+
+      // Frosted dark background pill
+      final chipBgRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(chipX, chipY, chipWidth, chipHeight),
+        Radius.circular(chipRadius),
+      );
+
+      // Dark semi-transparent background
+      canvas.drawRRect(
+        chipBgRect,
+        Paint()..color = const Color(0xCC1A1A2E), // ~80% opacity dark
+      );
+
+      // Subtle accent border
+      canvas.drawRRect(
+        chipBgRect,
+        Paint()
+          ..color = accentColor.withAlpha(isSelected ? 160 : 80)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8 * dps,
+      );
+
+      chipTextPainter.paint(
         canvas,
-        Offset(textX, textY + textPainter.height + textGap),
+        Offset(chipX + chipPaddingH, chipY + chipPaddingV),
       );
     }
 

@@ -9,16 +9,20 @@ class AppTheme {
   AppTheme._();
 
   // -------------------------------------------------------------------------
-  // Brand palette — kept as-is for backwards compatibility and brand identity.
+  // Brand palette.
+  //
+  // The app now leans into a Maps-inspired travel palette:
+  // crisp blue for primary actions, deep slate for structure, soft sky
+  // surfaces for emphasis, and a warm terracotta accent for travel energy.
   // -------------------------------------------------------------------------
-  static const limeGreen = Color(0xFFC0D92A);
-  static const darkGreen = Color(0xFF122816);
-  static const forestGreen = Color(0xFF2E4D2E);
-  static const softGreen = Color(0xFFD3E4C6);
+  static const limeGreen = Color(0xFF1A73E8);
+  static const darkGreen = Color(0xFF202124);
+  static const forestGreen = Color(0xFF00897B);
+  static const softGreen = Color(0xFFE8F0FE);
   static const cream = Color(0xFFF4F1E1);
   static const creamDarker = Color(0xFFE8E4D1);
-  static const terracotta = Color(0xFFD97B58);
-  static const dangerRed = Color(0xFFD95B5B);
+  static const terracotta = Color(0xFFE37400);
+  static const dangerRed = Color(0xFFD93025);
 
   // -------------------------------------------------------------------------
   // Google Maps-aligned neutrals.
@@ -48,17 +52,17 @@ class AppTheme {
   static const _lightColorScheme = ColorScheme(
     brightness: Brightness.light,
     primary: limeGreen,
-    onPrimary: darkGreen,
+    onPrimary: Colors.white,
     primaryContainer: softGreen,
     onPrimaryContainer: darkGreen,
-    secondary: darkGreen,
+    secondary: forestGreen,
     onSecondary: Colors.white,
-    secondaryContainer: Color(0xFFE8EEE0),
-    onSecondaryContainer: darkGreen,
-    tertiary: Color(0xFF1A73E8), // Google Blue — used for links/info accents
+    secondaryContainer: Color(0xFFDDF3F0),
+    onSecondaryContainer: Color(0xFF0F3D38),
+    tertiary: terracotta,
     onTertiary: Colors.white,
-    tertiaryContainer: Color(0xFFE3F0FD),
-    onTertiaryContainer: Color(0xFF0B3D8A),
+    tertiaryContainer: Color(0xFFFFE8D2),
+    onTertiaryContainer: Color(0xFF6D3B00),
     error: dangerRed,
     onError: Colors.white,
     errorContainer: Color(0xFFFBE9E9),
@@ -85,17 +89,17 @@ class AppTheme {
   static const _darkColorScheme = ColorScheme(
     brightness: Brightness.dark,
     primary: limeGreen,
-    onPrimary: darkGreen,
-    primaryContainer: Color(0xFF3E4D14),
-    onPrimaryContainer: limeGreen,
-    secondary: Color(0xFFA5CBB2),
-    onSecondary: darkGreen,
-    secondaryContainer: Color(0xFF1E3622),
-    onSecondaryContainer: Color(0xFFCBE0D1),
-    tertiary: Color(0xFF8AB4F8), // Google Blue light — dark mode variant
-    onTertiary: Color(0xFF0B3D8A),
-    tertiaryContainer: Color(0xFF1A3A66),
-    onTertiaryContainer: Color(0xFFD2E3FC),
+    onPrimary: Colors.white,
+    primaryContainer: Color(0xFF174EA6),
+    onPrimaryContainer: Color(0xFFD2E3FC),
+    secondary: Color(0xFF72D4C8),
+    onSecondary: Color(0xFF0F3D38),
+    secondaryContainer: Color(0xFF144B44),
+    onSecondaryContainer: Color(0xFFDDF3F0),
+    tertiary: Color(0xFFFFB870),
+    onTertiary: Color(0xFF5B3200),
+    tertiaryContainer: Color(0xFF6D3B00),
+    onTertiaryContainer: Color(0xFFFFDDB9),
     error: Color(0xFFFFB4AB),
     onError: Color(0xFF690005),
     errorContainer: Color(0xFF4F1515),
@@ -333,21 +337,36 @@ class AppTheme {
       ),
 
       textTheme: TextTheme(
-        displayLarge: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: -1.5),
-        displayMedium: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: -1.0),
-        displaySmall: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.5),
-        headlineLarge: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.5),
-        headlineMedium: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-        headlineSmall: const TextStyle(fontWeight: FontWeight.w700),
-        titleLarge: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.2),
-        titleMedium: const TextStyle(fontWeight: FontWeight.w600),
-        titleSmall: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-        bodyLarge: const TextStyle(fontWeight: FontWeight.w500, height: 1.5),
-        bodyMedium: const TextStyle(fontWeight: FontWeight.w500, height: 1.4),
-        bodySmall: const TextStyle(fontWeight: FontWeight.w500, height: 1.3, fontSize: 12),
-        labelLarge: const TextStyle(fontWeight: FontWeight.w700),
-        labelMedium: const TextStyle(fontWeight: FontWeight.w600),
-        labelSmall: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
+        displayLarge: const TextStyle(
+            fontWeight: FontWeight.w900, letterSpacing: -2.0, height: 1.1),
+        displayMedium: const TextStyle(
+            fontWeight: FontWeight.w800, letterSpacing: -1.2, height: 1.15),
+        displaySmall: const TextStyle(
+            fontWeight: FontWeight.w800, letterSpacing: -0.8, height: 1.2),
+        headlineLarge: const TextStyle(
+            fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.2),
+        headlineMedium: const TextStyle(
+            fontWeight: FontWeight.w700, letterSpacing: -0.3, height: 1.25),
+        headlineSmall: const TextStyle(
+            fontWeight: FontWeight.w700, letterSpacing: -0.2, height: 1.3),
+        titleLarge: const TextStyle(
+            fontWeight: FontWeight.w700, letterSpacing: -0.2, height: 1.3),
+        titleMedium: const TextStyle(
+            fontWeight: FontWeight.w600, letterSpacing: -0.1, height: 1.35),
+        titleSmall: const TextStyle(
+            fontWeight: FontWeight.w600, fontSize: 14, letterSpacing: 0, height: 1.4),
+        bodyLarge: const TextStyle(
+            fontWeight: FontWeight.w500, height: 1.5, letterSpacing: 0.1),
+        bodyMedium: const TextStyle(
+            fontWeight: FontWeight.w500, height: 1.45, letterSpacing: 0.15),
+        bodySmall: const TextStyle(
+            fontWeight: FontWeight.w500, height: 1.4, fontSize: 12, letterSpacing: 0.2),
+        labelLarge: const TextStyle(
+            fontWeight: FontWeight.w700, letterSpacing: 0.2, height: 1.2),
+        labelMedium: const TextStyle(
+            fontWeight: FontWeight.w600, letterSpacing: 0.2, height: 1.2),
+        labelSmall: const TextStyle(
+            fontWeight: FontWeight.w600, fontSize: 11, letterSpacing: 0.3, height: 1.2),
       ),
     );
   }

@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
-import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -152,95 +151,50 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     final totalStopwatch = Stopwatch()..start();
 
     try {
-      final stopRepo = ref.read(stopRepositoryProvider);
-
-      final timeline = plan['timeline'] as List<dynamic>? ?? [];
-      const stoppableTypes = {
-        'attraction',
-        'viewpoint',
-        'hidden_gem',
-        'photo_op',
-        'hotel',
-      };
-      final stoppableEvents = timeline
-          .cast<Map<String, dynamic>>()
-          .where((e) => stoppableTypes.contains(e['type']))
-          .toList();
-      debugPrint(
-        '[Perf][PlanApply] start trip=${widget.trip.id} timelineEvents=${timeline.length} stoppableEvents=${stoppableEvents.length}',
-      );
-
-      // Build a lookup from place name → photoReference from selected places
-      final buildStopwatch = Stopwatch()..start();
       final placesService = ref.read(placesServiceProvider);
       final photoLookup = <String, String>{};
       final placeIdLookup = <String, String>{};
       for (final dp in (widget.selectedPlaces ?? <DiscoveredPlace>[])) {
-        final key = dp.name.toLowerCase().trim();
-        if (dp.photoReference != null) photoLookup[key] = dp.photoReference!;
+        final key = dp.name
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        if (dp.photoReference != null) {
+          photoLookup[key] = placesService.getPlacePhotoUrl(
+            photoReference: dp.photoReference!,
+            maxWidth: 800,
+          );
+        }
         placeIdLookup[key] = dp.placeId;
       }
 
-      final stopsToAdd = <Stop>[];
-      for (var i = 0; i < stoppableEvents.length; i++) {
-        final event = stoppableEvents[i];
-        final lat = (event['lat'] as num?)?.toDouble() ?? 0;
-        final lng = (event['lng'] as num?)?.toDouble() ?? 0;
-        if (lat == 0 && lng == 0) continue;
-
-        final eventTitle = event['title'] as String? ?? 'Stop ${i + 1}';
-        final nameKey = eventTitle.toLowerCase().trim();
-        final photoRef = photoLookup[nameKey];
-        final photoUrls = <String>[];
-        if (photoRef != null) {
-          photoUrls.add(
-            placesService.getPlacePhotoUrl(
-              photoReference: photoRef,
-              maxWidth: 800,
-            ),
+      final applyStopwatch = Stopwatch()..start();
+      final result = await ref.read(planApplicationServiceProvider).applyItinerary(
+            trip: widget.trip,
+            itinerary: plan,
+            placeIdLookup: placeIdLookup,
+            photoUrlLookup: photoLookup,
           );
-        }
-
-        final stop = Stop(
-          id: '',
-          tripId: widget.trip.id,
-          placeId: placeIdLookup[nameKey],
-          name: eventTitle,
-          lat: lat,
-          lng: lng,
-          category: AppConstants.mapCategoryForDb(event['type'] as String?),
-          entryFee: (event['cost_estimate'] as num?)?.toDouble() ?? 0,
-          estimatedDurationMinutes: (event['duration_minutes'] as num?)
-              ?.toInt(),
-          vibeTags: const [],
-          isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-          isSelected: true,
-          orderIndex: widget.stops.length + stopsToAdd.length,
-          photoUrls: photoUrls,
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-        );
-        stopsToAdd.add(stop);
-      }
-      buildStopwatch.stop();
-      debugPrint(
-        '[Perf][PlanApply] buildStops trip=${widget.trip.id} count=${stopsToAdd.length} elapsedMs=${buildStopwatch.elapsedMilliseconds}',
-      );
-
-      final insertStopwatch = Stopwatch()..start();
-      await stopRepo.addStops(stopsToAdd);
-      insertStopwatch.stop();
-      final added = stopsToAdd.length;
+      applyStopwatch.stop();
       ref.invalidate(recentTripsProvider);
       debugPrint(
-        '[Perf][PlanApply] insertStops trip=${widget.trip.id} added=$added elapsedMs=${insertStopwatch.elapsedMilliseconds}',
+        '[Perf][PlanApply] applyItinerary trip=${widget.trip.id} added=${result.addedStops} reused=${result.reusedStops} total=${result.totalPlannedStops} elapsedMs=${applyStopwatch.elapsedMilliseconds}',
       );
 
       if (mounted) {
         ref.invalidate(tripStopsProvider(widget.trip.id));
         ref.invalidate(tripPlanningProvider(widget.trip.id));
+        final message = result.alreadySaved
+            ? 'Route already saved. Review it below.'
+            : 'Route saved and optimized.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
 
-        context.go('/trip/${widget.trip.id}/map');
+        // Save first, then land on the plan review screen with a clear
+        // next step: open the map when the user is ready to drive.
+        context.go('/trip/${widget.trip.id}/plan');
       }
       totalStopwatch.stop();
       debugPrint(
@@ -310,8 +264,11 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                 selected: isVSelected,
                 onSelected: (v) {
                   setState(() {
-                    if (v) _vibeSelections.add(vibe);
-                    else _vibeSelections.remove(vibe);
+                    if (v) {
+                      _vibeSelections.add(vibe);
+                    } else {
+                      _vibeSelections.remove(vibe);
+                    }
                   });
                 },
                 showCheckmark: false,
@@ -1129,7 +1086,7 @@ class _PlanResult extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.map_rounded, size: 20),
-                label: Text(isApplying ? 'Applying...' : 'Save & View Map'),
+                label: Text(isApplying ? 'Saving...' : 'Save Route'),
               ),
             ),
           ],
@@ -1427,6 +1384,7 @@ class _ErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final message = _friendlyErrorMessage(error);
 
     return Center(
       child: Padding(
@@ -1447,7 +1405,7 @@ class _ErrorState extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              error,
+              message,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -1463,6 +1421,27 @@ class _ErrorState extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _friendlyErrorMessage(String raw) {
+    final message = raw.replaceFirst('GeminiException:', '').trim();
+    final m = message.toLowerCase();
+    if (m.contains('503') ||
+        m.contains('unavailable') ||
+        m.contains('high demand') ||
+        m.contains('resource_exhausted') ||
+        m.contains('429')) {
+      return 'AI is experiencing high demand right now.\nPlease try again in a few seconds.';
+    }
+    if (m.contains('timed out') || m.contains('timeout')) {
+      return 'The request timed out.\nPlease try again.';
+    }
+    if (m.contains('invalid plan format') || m.contains('parse')) {
+      return 'We received an invalid response.\nPlease try again.';
+    }
+    return message.length > 220
+        ? '${message.substring(0, 220)}...'
+        : message;
   }
 }
 

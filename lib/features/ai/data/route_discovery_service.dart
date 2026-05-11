@@ -49,57 +49,31 @@ class RouteDiscoveryService {
   /// latency low while staying polite to the API.
   static const _maxConcurrentRequests = 5;
 
-  /// Base search groups for Places API (New). Each group is sent as a
-  /// single `includedTypes` request, matching places with ANY of the listed
-  /// types. Crucially, (New) `searchNearby` caps results at 20 PER CALL, so
-  /// each group effectively gets a 20-result budget per probe. High-density
-  /// types (`hindu_temple`, `tourist_attraction`) get dedicated groups so
-  /// they don't starve when co-mingled with other types.
-  static const _baseGroups = <List<String>>[
-    // Hindu temples dedicated — India-first: these dominate in most regions
-    // and would otherwise eat the worship group's budget.
-    ['hindu_temple'],
-    // Other worship — lower density, safe to combine.
-    ['buddhist_temple', 'church', 'mosque', 'synagogue', 'place_of_worship'],
-    // Landmarks & Heritage (forts, palaces, monuments)
-    ['cultural_landmark', 'historical_landmark', 'monument', 'castle'],
-    // Nature & Scenic (wildlife + landscapes)
-    ['national_park', 'nature_preserve', 'wildlife_park', 'botanical_garden'],
-    ['scenic_spot', 'beach', 'mountain_peak', 'hiking_area', 'lake'],
-    // Parks & Gardens
-    ['park'],
-    // Museums & Art
-    ['museum', 'art_gallery'],
-    // Generic tourist attraction — dedicated because this bucket is huge.
-    ['tourist_attraction'],
-    // Entertainment
-    ['amusement_park', 'zoo', 'aquarium', 'observation_deck'],
+  /// Base search types for the legacy Places API. Each type fires its own
+  /// `nearbysearch` call with pagination (up to 40 results per probe with
+  /// maxPages: 2). The legacy API supports `natural_feature` which is a
+  /// very broad and useful bucket for scenic/nature spots.
+  static const _baseSearchTypes = <String>[
+    'tourist_attraction',
+    'hindu_temple',
+    'church',
+    'place_of_worship',
+    'natural_feature',
+    'point_of_interest',
+    'museum',
+    'park',
   ];
 
-  /// Vibe-specific boosts. When a vibe is active, the groups below are
-  /// ADDED to the base groups for that discovery run — giving the API extra
-  /// result budget for types the traveler actually cares about. Each entry
-  /// is an extra dedicated call, so a "Spiritual" trip effectively doubles
-  /// the worship-place budget instead of just re-sorting the same results.
-  static const _vibeGroups = <String, List<List<String>>>{
-    'Spiritual': [
-      ['hindu_temple'], // extra budget
-      ['church', 'mosque', 'buddhist_temple'],
-    ],
-    'Adventure': [
-      ['hiking_area', 'mountain_peak'],
-      ['adventure_sports_center', 'off_roading_area', 'campground'],
-    ],
-    'Scenic': [
-      ['scenic_spot', 'observation_deck'],
-      ['beach', 'lake', 'river'],
-    ],
-    'Foodie': [
-      ['market', 'farmers_market'],
-    ],
-    'Offbeat': [
-      ['cultural_landmark', 'historical_place'],
-    ],
+  /// Vibe-specific extra search types. When a vibe is active, these types
+  /// are ADDED to the base types for that discovery run, giving the API
+  /// extra result budget for types the traveler actually cares about.
+  static const _vibeExtraTypes = <String, List<String>>{
+    'Spiritual': ['hindu_temple', 'church', 'place_of_worship'],
+    'Adventure': ['natural_feature', 'park', 'campground'],
+    'Scenic': ['natural_feature', 'park'],
+    'Foodie': ['restaurant', 'cafe', 'food'],
+    'Offbeat': ['point_of_interest'],
+    'Heritage': ['museum'],
   };
 
   Future<RouteDiscoveryResult> discoverAlongRoute({
@@ -109,14 +83,13 @@ class RouteDiscoveryService {
     double? searchRadiusMeters,
     List<String> vibeTags = const [],
   }) async {
-    // Assemble the effective search groups: base + any vibe-specific boosts.
-    // Each vibe adds dedicated calls so those types get their own 20-result
-    // budget instead of starving in a shared one.
-    final effectiveGroups = <List<String>>[
-      ..._baseGroups,
+    // Assemble the effective search types: base + any vibe-specific boosts.
+    final effectiveTypes = <String>{
+      ..._baseSearchTypes,
       for (final tag in vibeTags)
-        ...?_vibeGroups[tag],
-    ];
+        ...?_vibeExtraTypes[tag],
+    }.toList();
+
     final directionsResult = await _directions.getDirections(
       origin: origin,
       destination: destination,
@@ -153,7 +126,6 @@ class RouteDiscoveryService {
       );
 
       // Adaptive radius: shorter routes don't need a 50km sweep.
-      // Use the caller-provided radius, otherwise pick based on route length.
       final radius = searchRadiusMeters ??
           (route.distanceKm < 150 ? 25000.0 : 50000.0);
 
@@ -167,26 +139,27 @@ class RouteDiscoveryService {
         }
       }
 
-      // Build the full cross product of (probe × type-group) tasks, then
+      // Build the full cross product of (probe × search-type) tasks, then
       // execute with bounded concurrency so we never have more than
       // [_maxConcurrentRequests] Places API calls in flight at once.
+      // Legacy API: maxPages: 2 gives us up to 40 results per call.
       final tasks = <Future<void> Function()>[];
       for (final probe in uniqueProbes) {
-        for (final typeGroup in effectiveGroups) {
+        for (final searchType in effectiveTypes) {
           tasks.add(() async {
             try {
               final results = await _places.searchNearby(
                 lat: probe.latitude,
                 lng: probe.longitude,
                 radius: radius,
-                types: typeGroup,
-                maxPages: 1,
+                category: searchType,
+                maxPages: 2,
               );
               for (final place in results) {
                 _processPlace(place, route, placeMap);
               }
             } catch (_) {
-              // Non-fatal: skip failed probe/type-group
+              // Non-fatal: skip failed probe/type
             }
           });
         }

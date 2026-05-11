@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:uuid/uuid.dart';
-
-import 'package:travelino/core/constants/app_constants.dart';
+import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/features/ai/data/plan_application_service.dart';
+import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
-import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
-import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/shared/models/trip.dart';
 
@@ -32,92 +31,21 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     setState(() => _isApplying = true);
 
     try {
-      final stopRepo = ref.read(stopRepositoryProvider);
-      final now = DateTime.now();
-
-      // New timeline format
-      final timeline = itinerary['timeline'] as List<dynamic>? ?? [];
-      if (timeline.isNotEmpty) {
-        final stoppableTypes = {'attraction', 'viewpoint', 'hidden_gem', 'photo_op', 'hotel'};
-        final stoppableEvents = timeline
-            .cast<Map<String, dynamic>>()
-            .where((e) => stoppableTypes.contains(e['type']))
-            .toList();
-
-        for (var i = 0; i < stoppableEvents.length; i++) {
-          final s = stoppableEvents[i];
-          final lat = (s['lat'] as num?)?.toDouble() ?? 0;
-          final lng = (s['lng'] as num?)?.toDouble() ?? 0;
-          if (lat == 0 && lng == 0) continue;
-
-          final stop = Stop(
-            id: const Uuid().v4(),
-            tripId: widget.tripId,
-            name: s['title'] as String? ?? 'Stop ${i + 1}',
-            lat: lat,
-            lng: lng,
-            category: AppConstants.mapCategoryForDb(s['type'] as String?),
-            entryFee: (s['cost_estimate'] as num?)?.toDouble() ?? 0,
-            estimatedDurationMinutes: (s['duration_minutes'] as num?)?.toInt(),
-            vibeTags: const [],
-            isHiddenGem: s['is_hidden_gem'] as bool? ?? false,
-            isSelected: true,
-            orderIndex: i,
-            photoUrls: [],
-            createdAt: now,
-            updatedAt: now,
+      final result = await ref.read(planApplicationServiceProvider).applyItinerary(
+            trip: trip,
+            itinerary: itinerary,
           );
-          await stopRepo.addStop(stop);
-        }
-
-        ref.invalidate(tripStopsProvider(widget.tripId));
-        ref.invalidate(tripPlanningProvider(widget.tripId));
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${stoppableEvents.length} stops added from plan')),
-          );
-          context.pop();
-        }
-        return;
-      }
-
-      // Legacy format fallback
-      final stops = itinerary['stops'] as List<dynamic>? ?? [];
-      for (var i = 0; i < stops.length; i++) {
-        final s = stops[i] as Map<String, dynamic>;
-        final stop = Stop(
-          id: const Uuid().v4(),
-          tripId: widget.tripId,
-          placeId: s['place_id'] as String?,
-          name: s['name'] as String? ?? 'Stop ${i + 1}',
-          lat: (s['lat'] as num?)?.toDouble() ?? 0,
-          lng: (s['lng'] as num?)?.toDouble() ?? 0,
-          category: AppConstants.mapCategoryForDb(s['category'] as String?),
-          entryFee: (s['entry_fee'] as num?)?.toDouble() ?? 0,
-          estimatedDurationMinutes: (s['duration_minutes'] as num?)?.toInt(),
-          vibeTags: (s['vibe_tags'] as List<dynamic>?)
-                  ?.map((e) => e as String)
-                  .toList() ??
-              [],
-          isHiddenGem: s['is_hidden_gem'] as bool? ?? false,
-          isSelected: true,
-          orderIndex: i,
-          photoUrls: [],
-          createdAt: now,
-          updatedAt: now,
-        );
-        await stopRepo.addStop(stop);
-      }
-
       ref.invalidate(tripStopsProvider(widget.tripId));
       ref.invalidate(tripPlanningProvider(widget.tripId));
+      ref.invalidate(recentTripsProvider);
 
       if (mounted) {
+        final message = result.alreadySaved
+            ? 'Route already saved and ready to open on the map.'
+            : 'Route saved and optimized.';
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${stops.length} stops added from plan')),
+          SnackBar(content: Text(message)),
         );
-        context.pop();
       }
     } catch (e) {
       if (mounted) {
@@ -135,9 +63,41 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
+    final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
+    final replanState = ref.watch(replanProvider(widget.tripId));
+    final userPos = ref.watch(userLocationProvider);
+    final allStops = stopsAsync.valueOrNull ?? const [];
+    final hasSelectedStops = allStops.any((stop) => stop.isSelected);
+
+    ref.listen(replanProvider(widget.tripId), (_, next) {
+      if (!context.mounted) return;
+      if (next.completed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Plan updated from your current position'),
+          ),
+        );
+        ref.read(replanProvider(widget.tripId).notifier).reset();
+      } else if (next.hasError) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Replan failed: ${next.error}')),
+        );
+        ref.read(replanProvider(widget.tripId).notifier).reset();
+      }
+    });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('AI Itinerary')),
+      appBar: AppBar(
+        title: const Text('Your Route Plan'),
+        actions: [
+          if (hasSelectedStops)
+            IconButton(
+              onPressed: () => context.push('/trip/${widget.tripId}/map'),
+              icon: const Icon(Icons.map_outlined),
+              tooltip: 'Open map',
+            ),
+        ],
+      ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Error: $err')),
@@ -156,6 +116,10 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           final totalDist = itinerary['total_distance_km'] as num?;
           final totalTripHrs = itinerary['total_trip_hours'] as num?;
           final totalCost = itinerary['total_cost_estimate'] as num?;
+          final isPlanSaved = ref.read(planApplicationServiceProvider).isItineraryApplied(
+                itinerary: itinerary,
+                stops: allStops,
+              );
 
           // Fallback for old-format plans
           final legacyStops = itinerary['stops'] as List<dynamic>? ?? [];
@@ -241,11 +205,118 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                     ? _DayGroupedTimeline(
                         timeline: timeline.cast<Map<String, dynamic>>(),
                         recommendedDays: itinerary['recommended_days'] as int? ?? 1,
+                        footer: _BottomActions(
+                          isApplying: _isApplying,
+                          isPlanSaved: isPlanSaved,
+                          canReplan: isPlanSaved && userPos != null,
+                          isReplanning: replanState.isLoading,
+                          isSticky: false,
+                          onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
+                          onApply: () => _applyPlan(trip),
+                          onRegenerate: () {
+                            final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
+                            final stops = stopsAsync.valueOrNull ?? [];
+                            final vehiclesAsync = ref.read(vehiclesProvider);
+                            Vehicle? vehicle;
+                            if (trip.vehicleId != null) {
+                              vehicle = vehiclesAsync.whenOrNull(
+                                data: (vehicles) {
+                                  try {
+                                    return vehicles.firstWhere((v) => v.id == trip.vehicleId);
+                                  } catch (_) {
+                                    return null;
+                                  }
+                                },
+                              );
+                            }
+                            context.push(
+                              '/trip/${widget.tripId}/discover',
+                              extra: {
+                                'trip': trip,
+                                'stops': stops,
+                                'vehicle': vehicle,
+                              },
+                            );
+                          },
+                          onReplanFromHere: () {
+                            final selected = allStops.where((s) => s.isSelected).toList();
+                            if (userPos == null || selected.isEmpty) return;
+                            final vehicle = ref
+                                    .read(vehiclesProvider)
+                                    .valueOrNull
+                                    ?.isNotEmpty ==
+                                true
+                                ? ref.read(vehiclesProvider).value!.first
+                                : null;
+                            ref.read(replanProvider(widget.tripId).notifier).replan(
+                                  trip: trip,
+                                  remainingStops: selected,
+                                  currentPos: userPos,
+                                  vehicle: vehicle,
+                                );
+                          },
+                        ),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                        itemCount: legacyStops.length,
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                        itemCount: legacyStops.length + 1,
                         itemBuilder: (context, index) {
+                          if (index == legacyStops.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 16),
+                              child: _BottomActions(
+                                isApplying: _isApplying,
+                                isPlanSaved: isPlanSaved,
+                                canReplan: isPlanSaved && userPos != null,
+                                isReplanning: replanState.isLoading,
+                                isSticky: false,
+                                onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
+                                onApply: () => _applyPlan(trip),
+                                onRegenerate: () {
+                                  final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
+                                  final stops = stopsAsync.valueOrNull ?? [];
+                                  final vehiclesAsync = ref.read(vehiclesProvider);
+                                  Vehicle? vehicle;
+                                  if (trip.vehicleId != null) {
+                                    vehicle = vehiclesAsync.whenOrNull(
+                                      data: (vehicles) {
+                                        try {
+                                          return vehicles.firstWhere((v) => v.id == trip.vehicleId);
+                                        } catch (_) {
+                                          return null;
+                                        }
+                                      },
+                                    );
+                                  }
+                                  context.push(
+                                    '/trip/${widget.tripId}/discover',
+                                    extra: {
+                                      'trip': trip,
+                                      'stops': stops,
+                                      'vehicle': vehicle,
+                                    },
+                                  );
+                                },
+                                onReplanFromHere: () {
+                                  final selected = allStops.where((s) => s.isSelected).toList();
+                                  if (userPos == null || selected.isEmpty) return;
+                                  final vehicle = ref
+                                          .read(vehiclesProvider)
+                                          .valueOrNull
+                                          ?.isNotEmpty ==
+                                      true
+                                      ? ref.read(vehiclesProvider).value!.first
+                                      : null;
+                                  ref.read(replanProvider(widget.tripId).notifier).replan(
+                                        trip: trip,
+                                        remainingStops: selected,
+                                        currentPos: userPos,
+                                        vehicle: vehicle,
+                                      );
+                                },
+                              ),
+                            );
+                          }
                           final stop = legacyStops[index] as Map<String, dynamic>;
                           return _LegacyTimelineItem(
                             stop: stop,
@@ -256,35 +327,6 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                       ),
               ),
 
-              _BottomActions(
-                isApplying: _isApplying,
-                onApply: () => _applyPlan(trip),
-                onRegenerate: () {
-                  final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
-                  final stops = stopsAsync.valueOrNull ?? [];
-                  final vehiclesAsync = ref.read(vehiclesProvider);
-                  Vehicle? vehicle;
-                  if (trip.vehicleId != null) {
-                    vehicle = vehiclesAsync.whenOrNull(
-                      data: (vehicles) {
-                        try {
-                          return vehicles.firstWhere((v) => v.id == trip.vehicleId);
-                        } catch (_) {
-                          return null;
-                        }
-                      },
-                    );
-                  }
-                  context.push(
-                    '/trip/${widget.tripId}/discover',
-                    extra: {
-                      'trip': trip,
-                      'stops': stops,
-                      'vehicle': vehicle,
-                    },
-                  );
-                },
-              ),
             ],
           );
         },
@@ -530,7 +572,7 @@ class _EmptyState extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'No Itinerary Yet',
+              'No Plan Yet',
               style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
@@ -589,47 +631,80 @@ class _EmptyState extends ConsumerWidget {
 class _BottomActions extends StatelessWidget {
   const _BottomActions({
     required this.isApplying,
+    required this.isPlanSaved,
+    required this.canReplan,
+    required this.isReplanning,
+    this.isSticky = true,
     required this.onApply,
+    required this.onOpenMap,
     required this.onRegenerate,
+    required this.onReplanFromHere,
   });
 
   final bool isApplying;
+  final bool isPlanSaved;
+  final bool canReplan;
+  final bool isReplanning;
+  final bool isSticky;
   final VoidCallback onApply;
+  final VoidCallback onOpenMap;
   final VoidCallback onRegenerate;
+  final VoidCallback onReplanFromHere;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Container(
       padding: EdgeInsets.fromLTRB(
-          20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
+        20,
+        12,
+        20,
+        isSticky ? MediaQuery.of(context).padding.bottom + 12 : 12,
+      ),
       decoration: BoxDecoration(
         color: colorScheme.surface,
-        border: Border(
-          top: BorderSide(color: colorScheme.outlineVariant.withAlpha(60)),
-        ),
+        border: isSticky
+            ? Border(
+                top: BorderSide(color: colorScheme.outlineVariant.withAlpha(60)),
+              )
+            : Border.all(color: colorScheme.outlineVariant.withAlpha(60)),
+        borderRadius: isSticky ? null : BorderRadius.circular(14),
       ),
       child: Row(
         children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: isApplying ? null : onRegenerate,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Regenerate'),
+              onPressed: isApplying || isReplanning
+                  ? null
+                  : (canReplan ? onReplanFromHere : onRegenerate),
+              icon: isReplanning
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(canReplan ? Icons.my_location_rounded : Icons.refresh),
+              label: Text(canReplan ? 'Replan From Here' : 'Regenerate'),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: FilledButton.icon(
-              onPressed: isApplying ? null : onApply,
+              onPressed: isApplying
+                  ? null
+                  : (isPlanSaved ? onOpenMap : onApply),
               icon: isApplying
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.check),
-              label: Text(isApplying ? 'Applying...' : 'Apply Plan'),
+                  : Icon(isPlanSaved
+                      ? Icons.map_rounded
+                      : Icons.check),
+              label: Text(isApplying
+                  ? 'Applying...'
+                  : (isPlanSaved ? 'Open Map' : 'Save Route')),
             ),
           ),
         ],
@@ -639,163 +714,166 @@ class _BottomActions extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Day-grouped timeline — inserts prominent day dividers between groups
+// Day-grouped timeline — sticky day headers + per-day event lists
 // ---------------------------------------------------------------------------
+
+class _DayEvent {
+  const _DayEvent({required this.event, required this.globalIndex});
+  final Map<String, dynamic> event;
+  final int globalIndex;
+}
 
 class _DayGroupedTimeline extends StatelessWidget {
   const _DayGroupedTimeline({
     required this.timeline,
     required this.recommendedDays,
+    required this.footer,
   });
 
   final List<Map<String, dynamic>> timeline;
   final int recommendedDays;
+  final Widget footer;
 
   @override
   Widget build(BuildContext context) {
-    // Build a mixed list: day dividers interleaved with event cards.
-    // Each entry is tagged so the builder knows what to render.
-    final items = <_TimelineItem>[];
-    int? lastDay;
-
+    // Group events by day, preserving insertion order.
+    final grouped = <int, List<_DayEvent>>{};
     for (var i = 0; i < timeline.length; i++) {
       final event = timeline[i];
       final day = event['day'] as int? ?? 1;
-      final isNewDay = day != lastDay;
-
-      if (isNewDay && recommendedDays > 1) {
-        items.add(_TimelineItem.divider(day));
-      }
-
-      items.add(_TimelineItem.event(
-        event: event,
-        index: i,
-        isFirst: i == 0,
-        isLast: i == timeline.length - 1,
-        isFirstInDay: isNewDay,
-        day: day,
-      ));
-
-      lastDay = day;
+      grouped.putIfAbsent(day, () => []).add(_DayEvent(event: event, globalIndex: i));
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.lg,
-        AppSpacing.lg,
-        100,
+    final days = grouped.keys.toList()..sort();
+    final totalEvents = timeline.length;
+    final multiDay = recommendedDays > 1 && days.length > 1;
+
+    final slivers = <Widget>[
+      const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.lg)),
+    ];
+
+    for (final day in days) {
+      final events = grouped[day]!;
+
+      if (multiDay) {
+        slivers.add(SliverPersistentHeader(
+          pinned: true,
+          delegate: _DayHeaderDelegate(day: day),
+        ));
+      }
+
+      slivers.add(SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final item = events[index];
+            final globalIdx = item.globalIndex;
+            final event = item.event;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: PlanTimelineCard(
+                time: event['time'] as String? ?? '',
+                endTime: event['end_time'] as String?,
+                title: event['title'] as String? ?? '',
+                subtitle: event['subtitle'] as String?,
+                type: event['type'] as String? ?? '',
+                durationMinutes: event['duration_minutes'] as num?,
+                distanceKm: event['distance_km'] as num?,
+                costEstimate: event['cost_estimate'] as num?,
+                roadInfo: event['road_info'] as String?,
+                tip: event['tip'] as String?,
+                isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+                isFirst: globalIdx == 0,
+                isLast: globalIdx == totalEvents - 1,
+                day: day,
+                isFirstInDay: false, // sticky header handles day label
+              ),
+            );
+          },
+          childCount: events.length,
+        ),
+      ));
+    }
+
+    slivers.add(
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.xl,
+          ),
+          child: footer,
+        ),
       ),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final item = items[index];
-        if (item.isDivider) {
-          return _DayDivider(day: item.day);
-        }
-        final event = item.event!;
-        return PlanTimelineCard(
-          time: event['time'] as String? ?? '',
-          endTime: event['end_time'] as String?,
-          title: event['title'] as String? ?? '',
-          subtitle: event['subtitle'] as String?,
-          type: event['type'] as String? ?? '',
-          durationMinutes: event['duration_minutes'] as num?,
-          distanceKm: event['distance_km'] as num?,
-          costEstimate: event['cost_estimate'] as num?,
-          roadInfo: event['road_info'] as String?,
-          tip: event['tip'] as String?,
-          isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-          isFirst: item.isFirst,
-          isLast: item.isLast,
-          day: item.day,
-          isFirstInDay: item.isFirstInDay,
-        );
-      },
     );
+
+    return CustomScrollView(slivers: slivers);
   }
 }
 
-class _TimelineItem {
-  const _TimelineItem.divider(this.day)
-      : isDivider = true,
-        event = null,
-        isFirst = false,
-        isLast = false,
-        isFirstInDay = false;
-
-  const _TimelineItem.event({
-    required this.event,
-    required int index,
-    required this.isFirst,
-    required this.isLast,
-    required this.isFirstInDay,
-    required this.day,
-  }) : isDivider = false;
-
-  final bool isDivider;
-  final Map<String, dynamic>? event;
+class _DayHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _DayHeaderDelegate({required this.day});
   final int day;
-  final bool isFirst;
-  final bool isLast;
-  final bool isFirstInDay;
-}
 
-class _DayDivider extends StatelessWidget {
-  const _DayDivider({required this.day});
-  final int day;
+  static const _height = 56.0;
 
   @override
-  Widget build(BuildContext context) {
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  bool shouldRebuild(_DayHeaderDelegate oldDelegate) => oldDelegate.day != day;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.only(
-        top: AppSpacing.lg,
-        bottom: AppSpacing.md,
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
-            ),
-            decoration: BoxDecoration(
-              color: cs.primary.withValues(alpha: 0.12),
-              borderRadius: AppRadii.brPill,
-              border: Border.all(
-                color: cs.primary.withValues(alpha: 0.2),
+    return ColoredBox(
+      color: theme.scaffoldBackgroundColor,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.xs,
+          AppSpacing.lg,
+          AppSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.xs + 1,
+              ),
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(alpha: 0.12),
+                borderRadius: AppRadii.brPill,
+                border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.calendar_today_rounded, size: 14, color: cs.primary),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    'Day $day',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: cs.primary,
+                      letterSpacing: -0.2,
+                      height: 1.0,
+                    ),
+                  ),
+                ],
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.calendar_today_rounded,
-                  size: 14,
-                  color: cs.primary,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  'Day $day',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: cs.primary,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Container(
-              height: 1,
-              color: cs.outlineVariant,
-            ),
-          ),
-        ],
+            const SizedBox(width: AppSpacing.md),
+            Expanded(child: Container(height: 1, color: cs.outlineVariant)),
+          ],
+        ),
       ),
     );
   }

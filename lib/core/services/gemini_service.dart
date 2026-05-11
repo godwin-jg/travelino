@@ -14,20 +14,37 @@ class GeminiException implements Exception {
   String toString() => 'GeminiException: $message';
 }
 
-/// Default model for plan generation: gemini-3.1-flash-lite-preview — newest fast model. Override with MODEL_PLAN in .env.
-const String kDefaultPlanModel = 'gemini-3.1-flash-lite-preview';
+/// Primary plan model: Gemini 2.5 Flash.
+///
+/// Based on current Gemini docs, 2.5 Flash is the best fit for this app's
+/// structured itinerary generation: strong price-performance, low latency,
+/// high-volume capability, and better reasoning than Flash-Lite.
+const String kDefaultPlanModel = 'gemini-2.5-flash';
+
+/// Backup plan model: Gemini 2.5 Flash-Lite.
+///
+/// Used automatically when the primary plan model remains overloaded after
+/// retries. Flash-Lite is the most cost-efficient high-throughput option and
+/// a strong fallback for JSON itinerary generation.
+const String kDefaultPlanBackupModel = 'gemini-2.5-flash-lite';
 
 class GeminiService {
   GeminiService({
     required this.expert,
     required this.workhorse,
     required this.budget,
+    required this.planModelId,
+    required this.planBackupModelId,
     GenerativeModel? plan,
-  }) : plan = plan ?? workhorse;
+    GenerativeModel? planBackup,
+  }) : plan = plan ?? workhorse,
+       planBackup = planBackup ?? plan ?? workhorse;
 
   factory GeminiService.fromEnv() {
     final apiKey = dotenv.env['GEMINI_API_KEY']!;
     final planModelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
+    final planBackupModelId =
+        dotenv.env['MODEL_PLAN_BACKUP'] ?? kDefaultPlanBackupModel;
     return GeminiService(
       expert: GenerativeModel(
         model: dotenv.env['MODEL_EXPERT']!,
@@ -41,7 +58,10 @@ class GeminiService {
         model: dotenv.env['MODEL_BUDGET']!,
         apiKey: apiKey,
       ),
+      planModelId: planModelId,
+      planBackupModelId: planBackupModelId,
       plan: GenerativeModel(model: planModelId, apiKey: apiKey),
+      planBackup: GenerativeModel(model: planBackupModelId, apiKey: apiKey),
     );
   }
 
@@ -49,13 +69,37 @@ class GeminiService {
   final GenerativeModel workhorse;
   final GenerativeModel budget;
 
-  /// Fast model used only for plan generation (stream + fallback). Default: gemini-1.5-flash.
+  /// Primary model used for plan generation.
   final GenerativeModel plan;
+  final String planModelId;
+
+  /// Automatic failover model for plan generation.
+  final GenerativeModel planBackup;
+  final String planBackupModelId;
 
   // Cache for repeatable queries (landmark QA, journal summaries)
   static final _responseCache = <String, _GeminiCacheEntry>{};
   static const _cacheTtl = Duration(hours: 4);
   static const _maxCacheEntries = 100;
+  static const _planRetryDelays = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+  ];
+
+  List<({String id, GenerativeModel model})> get _planCandidates {
+    final seen = <String>{};
+    final candidates = <({String id, GenerativeModel model})>[];
+
+    if (seen.add(planModelId)) {
+      candidates.add((id: planModelId, model: plan));
+    }
+    if (seen.add(planBackupModelId)) {
+      candidates.add((id: planBackupModelId, model: planBackup));
+    }
+
+    return candidates;
+  }
 
   /// Build the optimized prompt string shared by both streaming and non-streaming paths.
   String _buildPlanPrompt({
@@ -236,21 +280,70 @@ class GeminiService {
       '[Gemini] generatePlanStream: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit',
     );
 
-    final stream = plan.generateContentStream(
-      [Content.text(promptStr)],
-      generationConfig: GenerationConfig(
-        responseMimeType: 'application/json',
-        maxOutputTokens: tokenLimit,
-        temperature: 0.8,
-      ),
-    );
+    GeminiException? lastError;
 
-    await for (final chunk in stream) {
-      final text = chunk.text;
-      if (text != null && text.isNotEmpty) {
-        yield text;
+    for (final candidate in _planCandidates) {
+      debugPrint(
+        '[Gemini] generatePlanStream using model=${candidate.id}',
+      );
+
+      for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
+        var emittedAnyChunk = false;
+        try {
+          final stream = candidate.model.generateContentStream(
+            [Content.text(promptStr)],
+            generationConfig: GenerationConfig(
+              responseMimeType: 'application/json',
+              maxOutputTokens: tokenLimit,
+              temperature: 0.8,
+            ),
+          );
+
+          await for (final chunk in stream) {
+            final text = chunk.text;
+            if (text != null && text.isNotEmpty) {
+              emittedAnyChunk = true;
+              yield text;
+            }
+          }
+          return;
+        } on GenerativeAIException catch (e) {
+          final shouldRetry = _isTransientPlanError(e.message);
+          final hasRetryLeft = attempt < _planRetryDelays.length;
+          if (shouldRetry && hasRetryLeft && !emittedAnyChunk) {
+            debugPrint(
+              '[Gemini] generatePlanStream model=${candidate.id} transient error; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1}): ${e.message}',
+            );
+            await Future.delayed(_planRetryDelays[attempt]);
+            continue;
+          }
+          lastError = GeminiException(_friendlyPlanFailureMessage(e.message));
+          if (emittedAnyChunk || !shouldRetry) {
+            throw lastError;
+          }
+          break;
+        } on TimeoutException catch (_) {
+          final hasRetryLeft = attempt < _planRetryDelays.length;
+          if (hasRetryLeft && !emittedAnyChunk) {
+            debugPrint(
+              '[Gemini] generatePlanStream model=${candidate.id} timeout; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1})',
+            );
+            await Future.delayed(_planRetryDelays[attempt]);
+            continue;
+          }
+          lastError = GeminiException(
+            'AI generation timed out. Please try again in a moment.',
+          );
+          if (emittedAnyChunk) {
+            throw lastError;
+          }
+          break;
+        }
       }
     }
+
+    throw lastError ??
+        GeminiException('Plan generation failed. Please try again.');
   }
 
   /// Non-streaming fallback — used if streaming fails.
@@ -285,39 +378,76 @@ class GeminiService {
       '[Gemini] generatePlan (fallback): ${promptStr.length} chars, ${selectedPlaces.length} places',
     );
 
-    try {
-      final stopwatch = Stopwatch()..start();
-      final response = await plan
-          .generateContent(
-            [Content.text(promptStr)],
-            generationConfig: GenerationConfig(
-              responseMimeType: 'application/json',
-              maxOutputTokens: tokenLimit,
-              temperature: 0.8,
-            ),
-          )
-          .timeout(Duration(seconds: timeoutSecs));
-      stopwatch.stop();
-      debugPrint(
-        '[Gemini] generatePlan: response in ${stopwatch.elapsedMilliseconds}ms',
-      );
+    GeminiException? lastError;
 
-      final text = _extractResponseText(response);
-      final cleaned = _extractJson(text);
-      final result = jsonDecode(cleaned) as Map<String, dynamic>;
-      debugPrint(
-        '[Gemini] generatePlan: OK, ${(result['timeline'] as List?)?.length ?? 0} events',
-      );
-      return result;
-    } on TimeoutException {
-      throw GeminiException('Plan generation timed out. Please try again.');
-    } on GenerativeAIException catch (e) {
-      throw GeminiException('AI generation failed: ${e.message}');
-    } on FormatException {
-      throw GeminiException('Failed to parse the AI plan. Please try again.');
-    } catch (e) {
-      throw GeminiException('Plan generation failed: $e');
+    for (final candidate in _planCandidates) {
+      debugPrint('[Gemini] generatePlan using model=${candidate.id}');
+
+      for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
+        try {
+          final stopwatch = Stopwatch()..start();
+          final response = await candidate.model
+              .generateContent(
+                [Content.text(promptStr)],
+                generationConfig: GenerationConfig(
+                  responseMimeType: 'application/json',
+                  maxOutputTokens: tokenLimit,
+                  temperature: 0.8,
+                ),
+              )
+              .timeout(Duration(seconds: timeoutSecs));
+          stopwatch.stop();
+          debugPrint(
+            '[Gemini] generatePlan model=${candidate.id}: response in ${stopwatch.elapsedMilliseconds}ms',
+          );
+
+          final text = _extractResponseText(response);
+          final cleaned = _extractJson(text);
+          final result = jsonDecode(cleaned) as Map<String, dynamic>;
+          debugPrint(
+            '[Gemini] generatePlan model=${candidate.id}: OK, ${(result['timeline'] as List?)?.length ?? 0} events',
+          );
+          return result;
+        } on TimeoutException {
+          final hasRetryLeft = attempt < _planRetryDelays.length;
+          if (hasRetryLeft) {
+            debugPrint(
+              '[Gemini] generatePlan model=${candidate.id} timeout; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1})',
+            );
+            await Future.delayed(_planRetryDelays[attempt]);
+            continue;
+          }
+          lastError = GeminiException(
+            'AI generation timed out. Please try again in a moment.',
+          );
+          break;
+        } on GenerativeAIException catch (e) {
+          final hasRetryLeft = attempt < _planRetryDelays.length;
+          final shouldRetry = _isTransientPlanError(e.message);
+          if (hasRetryLeft && shouldRetry) {
+            debugPrint(
+              '[Gemini] generatePlan model=${candidate.id} transient error; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1}): ${e.message}',
+            );
+            await Future.delayed(_planRetryDelays[attempt]);
+            continue;
+          }
+          lastError = GeminiException(_friendlyPlanFailureMessage(e.message));
+          if (!shouldRetry) {
+            throw lastError;
+          }
+          break;
+        } on FormatException {
+          throw GeminiException(
+            'AI returned an invalid plan format. Please try again.',
+          );
+        } catch (e) {
+          throw GeminiException('Plan generation failed: $e');
+        }
+      }
     }
+
+    throw lastError ??
+        GeminiException('Plan generation failed. Please try again.');
   }
 
   Future<List<Map<String, dynamic>>> matchVibe({
@@ -489,6 +619,25 @@ class GeminiService {
 
   String _cacheKey(String prefix, String input) {
     return '${prefix}_${input.hashCode}';
+  }
+
+  bool _isTransientPlanError(String message) {
+    final m = message.toLowerCase();
+    return m.contains('503') ||
+        m.contains('unavailable') ||
+        m.contains('high demand') ||
+        m.contains('resource_exhausted') ||
+        m.contains('429') ||
+        m.contains('deadline exceeded') ||
+        m.contains('timed out') ||
+        m.contains('internal');
+  }
+
+  String _friendlyPlanFailureMessage(String raw) {
+    if (_isTransientPlanError(raw)) {
+      return 'AI servers are busy right now. Please try again in a few seconds.';
+    }
+    return 'AI generation failed: $raw';
   }
 
   void _putCache(String key, String value) {

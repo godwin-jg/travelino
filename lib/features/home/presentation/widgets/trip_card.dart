@@ -122,22 +122,35 @@ class _TripCardState extends ConsumerState<TripCard> {
                       ),
                     ),
 
-                    // Stop count chip
-                    countsAsync.when(
-                      data: (counts) {
-                        if (counts.total == 0) return const SizedBox.shrink();
-                        return Positioned(
-                          top: 12,
-                          left: 12,
-                          child: _FrostedBadge(
-                            color: Colors.black.withAlpha(80),
-                            icon: Icons.place_rounded,
-                            label: '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
+                    // Stop count chip + Plan ready badge
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      child: Row(
+                        children: [
+                          countsAsync.when(
+                            data: (counts) {
+                              if (counts.total == 0) return const SizedBox.shrink();
+                              return _FrostedBadge(
+                                color: Colors.black.withAlpha(80),
+                                icon: Icons.place_rounded,
+                                label:
+                                    '${counts.selected} stop${counts.selected != 1 ? 's' : ''}',
+                              );
+                            },
+                            loading: () => const SizedBox.shrink(),
+                            error: (_, __) => const SizedBox.shrink(),
                           ),
-                        );
-                      },
-                      loading: () => const SizedBox.shrink(),
-                      error: (_, __) => const SizedBox.shrink(),
+                          if (widget.trip.aiItinerary != null) ...[
+                            const SizedBox(width: 6),
+                            _FrostedBadge(
+                              color: AppTheme.darkGreen.withAlpha(210),
+                              icon: Icons.auto_awesome_rounded,
+                              label: 'Plan ready',
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ],
                 ),

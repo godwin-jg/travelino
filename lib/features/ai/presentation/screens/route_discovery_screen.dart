@@ -45,8 +45,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
   static const _routeColors = [
     AppTheme.limeGreen,
-    AppTheme.darkGreen,
     AppTheme.forestGreen,
+    AppTheme.terracotta,
   ];
 
   static const _categoryIcons = <String, IconData>{
@@ -211,6 +211,25 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     return full;
   }
 
+  void _showCapacityWarning({
+    required int estDays,
+    required int tripDays,
+    required int selectedCount,
+    required VoidCallback onProceed,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _CapacityWarningSheet(
+        estDays: estDays,
+        tripDays: tripDays,
+        selectedCount: selectedCount,
+        onProceed: onProceed,
+      ),
+    );
+  }
+
   void _navigateToGenerator(
     RouteDiscoveryResult result,
     List<DiscoveredPlace> selectedPlaces,
@@ -296,20 +315,16 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
           }).toList();
 
           final categoryCounts = <String, int>{};
-          final categorySelectedCounts = <String, int>{};
           for (final p in allOnRoute) {
             final cat = p.displayCategory;
             categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
-            if (p.isSelected) {
-              categorySelectedCounts[cat] =
-                  (categorySelectedCounts[cat] ?? 0) + 1;
-            }
           }
           final sortedCategoryNames = categoryCounts.keys.toList()
             ..sort((a, b) => (categoryCounts[b] ?? 0).compareTo(categoryCounts[a] ?? 0));
 
-          final selectedCount = allOnRoute.where((p) => p.isSelected).length;
-          final totalCount = allOnRoute.length;
+          final unifiedOnRoute = displayPlaces.where((p) => p.onRouteIndices.contains(selectedRouteIdx)).toList();
+          final selectedCount = unifiedOnRoute.where((p) => p.isSelected).length;
+          final totalCount = unifiedOnRoute.length;
 
           // Sort filtered places by popularity
           filteredPlaces.sort(
@@ -395,7 +410,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withAlpha(25),
+                          color: colorScheme.shadow.withAlpha(isDark ? 60 : 25),
                           blurRadius: 16,
                           offset: const Offset(0, -6),
                         ),
@@ -447,7 +462,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                     decoration: BoxDecoration(
                                       boxShadow: [
                                         BoxShadow(
-                                          color: Colors.black.withAlpha(isDark ? 30 : 10),
+                                          color: colorScheme.shadow.withAlpha(isDark ? 30 : 10),
                                           blurRadius: 20,
                                           offset: const Offset(0, 4),
                                         ),
@@ -459,9 +474,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                         hintText: 'Search places...',
                                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                                         filled: true,
-                                        fillColor: isDark 
-                                            ? colorScheme.surfaceContainerHighest.withAlpha(80) 
-                                            : Colors.white,
+                                        fillColor: colorScheme.surfaceContainerLow,
                                         border: OutlineInputBorder(
                                           borderRadius: BorderRadius.circular(16),
                                           borderSide: BorderSide.none,
@@ -532,6 +545,45 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             ),
                           ),
                         ),
+
+                        // Bulk select actions for the active category.
+                        if (_activeCategory != null && filteredPlaces.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton(
+                                    onPressed: () {
+                                      final ids =
+                                          filteredPlaces.map((p) => p.placeId).toSet();
+                                      ref
+                                          .read(selectedPlacesProvider.notifier)
+                                          .setSelectionWhere(
+                                            (p) => ids.contains(p.placeId),
+                                            true,
+                                          );
+                                    },
+                                    child: const Text('Select all'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () {
+                                      final ids =
+                                          filteredPlaces.map((p) => p.placeId).toSet();
+                                      ref
+                                          .read(selectedPlacesProvider.notifier)
+                                          .setSelectionWhere(
+                                            (p) => ids.contains(p.placeId),
+                                            false,
+                                          );
+                                    },
+                                    child: const Text('Deselect all'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
 
                         // Places list
                         if (filteredPlaces.isEmpty)
@@ -700,14 +752,14 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Text(
-                                          selectedCount > 0
-                                              ? '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected'
-                                              : '+ places to add',
-                                          style: theme.textTheme.labelLarge?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
+                                        selectedCount > 0
+                                            ? Text(
+                                                '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
+                                                style: theme.textTheme.labelLarge?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              )
+                                            : const _AnimeAwaitingText(),
                                         if (selectedRoute != null)
                                           Text(
                                             '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}',
@@ -746,11 +798,27 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                               ),
                                         )
                                         .toList();
-                                    _navigateToGenerator(
-                                      result,
-                                      selected,
-                                      selectedRouteIdx,
-                                    );
+                                    if (exceedsTrip) {
+                                      _showCapacityWarning(
+                                        estDays: estDays,
+                                        tripDays: widget.trip.durationDays!,
+                                        selectedCount: selected.length,
+                                        onProceed: () {
+                                          Navigator.of(context).pop();
+                                          _navigateToGenerator(
+                                            result,
+                                            selected,
+                                            selectedRouteIdx,
+                                          );
+                                        },
+                                      );
+                                    } else {
+                                      _navigateToGenerator(
+                                        result,
+                                        selected,
+                                        selectedRouteIdx,
+                                      );
+                                    }
                                   }
                                 : null,
                           ),
@@ -1122,15 +1190,15 @@ class _RouteSelector extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colorScheme.surfaceContainerHigh.withAlpha(200),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: Colors.black.withAlpha(20),
+              color: colorScheme.outlineVariant,
               width: 1,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withAlpha(40),
+                color: colorScheme.shadow.withAlpha(30),
                 blurRadius: 15,
                 offset: const Offset(0, 6),
               ),
@@ -1359,6 +1427,196 @@ class _StatPill extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
+// Capacity warning sheet
+// ---------------------------------------------------------------------------
+class _CapacityWarningSheet extends StatelessWidget {
+  const _CapacityWarningSheet({
+    required this.estDays,
+    required this.tripDays,
+    required this.selectedCount,
+    required this.onProceed,
+  });
+
+  final int estDays;
+  final int tripDays;
+  final int selectedCount;
+  final VoidCallback onProceed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final overflowDays = estDays - tripDays;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        20,
+        24,
+        MediaQuery.of(context).padding.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Drag handle
+          Container(
+            width: 40,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 20),
+            decoration: BoxDecoration(
+              color: colorScheme.outlineVariant,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // Warning icon
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colorScheme.errorContainer.withAlpha(100),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.event_busy_rounded,
+              color: colorScheme.error,
+              size: 30,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Too many stops for $tripDays day${tripDays > 1 ? 's' : ''}',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Your $selectedCount selected stops need ~$estDays days, but your trip is $tripDays day${tripDays > 1 ? 's' : ''} — that\'s $overflowDays day${overflowDays > 1 ? 's' : ''} over. The AI will try its best, but some stops may be rushed or skipped.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              height: 1.55,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          // Stat row
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: colorScheme.errorContainer.withAlpha(40),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: colorScheme.error.withAlpha(40),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _WarningStatItem(
+                  label: 'Selected',
+                  value: '$selectedCount stop${selectedCount > 1 ? 's' : ''}',
+                ),
+                Container(
+                  width: 1,
+                  height: 34,
+                  color: colorScheme.outlineVariant,
+                ),
+                _WarningStatItem(
+                  label: 'Needs',
+                  value: '~$estDays day${estDays > 1 ? 's' : ''}',
+                ),
+                Container(
+                  width: 1,
+                  height: 34,
+                  color: colorScheme.outlineVariant,
+                ),
+                _WarningStatItem(
+                  label: 'Trip is',
+                  value: '$tripDays day${tripDays > 1 ? 's' : ''}',
+                  valueColor: colorScheme.error,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text('Adjust Stops'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: onProceed,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    backgroundColor: colorScheme.error,
+                    foregroundColor: colorScheme.onError,
+                  ),
+                  child: const Text('Generate Anyway'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WarningStatItem extends StatelessWidget {
+  const _WarningStatItem({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Column(
+      children: [
+        Text(
+          value,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: valueColor ?? colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Tourist / Local toggle
 // ---------------------------------------------------------------------------
 class _SpotToggle extends StatelessWidget {
@@ -1397,7 +1655,7 @@ class _SpotToggle extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withAlpha(30),
+                      color: cs.shadow.withAlpha(50),
                       blurRadius: 4,
                       offset: const Offset(0, 2),
                     ),
@@ -1645,7 +1903,7 @@ class _PlaceCardState extends State<_PlaceCard> {
                         shape: BoxShape.circle,
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withAlpha(30),
+                            color: cs.shadow.withAlpha(50),
                             blurRadius: 8,
                             offset: const Offset(0, 3),
                           ),
@@ -1856,4 +2114,68 @@ class _HeroPlaceholder extends StatelessWidget {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Anime-style animated text for empty selection state
+// ---------------------------------------------------------------------------
+class _AnimeAwaitingText extends StatefulWidget {
+  const _AnimeAwaitingText();
+  @override
+  State<_AnimeAwaitingText> createState() => _AnimeAwaitingTextState();
+}
 
+class _AnimeAwaitingTextState extends State<_AnimeAwaitingText>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1200))
+      ..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final val = _controller.value;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              'SELECT PLACES',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w900,
+                fontStyle: FontStyle.italic,
+                letterSpacing: 1.2,
+                color: Color.lerp(
+                  colorScheme.onSurfaceVariant,
+                  colorScheme.primary,
+                  val,
+                ),
+                shadows: [
+                  Shadow(
+                    color: colorScheme.primary.withAlpha((val * 80).toInt()),
+                    blurRadius: 8 * val,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

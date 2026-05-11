@@ -66,10 +66,14 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
 
         final stops = planningState.stops;
 
-        // Auto-redirect to discovery if draft with no stops
+        // Auto-redirect to preferences ONLY for brand-new drafts — i.e. no
+        // stops AND no saved AI plan. Once a plan exists we must never
+        // redirect, otherwise the user returning from /map loses the path
+        // back to their generated itinerary.
         if (!_didAutoRedirect &&
             trip.status == 'draft' &&
             stops.isEmpty &&
+            trip.aiItinerary == null &&
             planningState.hasLoaded) {
           _didAutoRedirect = true;
           final vehicle = vehiclesAsync.whenOrNull<Vehicle?>(
@@ -144,6 +148,9 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
           onReorder: (oldIdx, newIdx) => ref
               .read(tripPlanningProvider(widget.tripId).notifier)
               .reorderStop(oldIdx, newIdx < oldIdx ? newIdx : newIdx - 1),
+          onBulkToggleCategory: (category) => ref
+              .read(tripPlanningProvider(widget.tripId).notifier)
+              .bulkToggleCategory(category),
           onStatusChange: (status) => ref
               .read(tripPlanningProvider(widget.tripId).notifier)
               .updateTripStatus(status),
@@ -164,6 +171,7 @@ class _TripDetailView extends StatelessWidget {
     required this.onToggleSelection,
     required this.onDeleteStop,
     required this.onReorder,
+    required this.onBulkToggleCategory,
     required this.onStatusChange,
   });
 
@@ -176,6 +184,7 @@ class _TripDetailView extends StatelessWidget {
   final void Function(String) onToggleSelection;
   final void Function(String) onDeleteStop;
   final void Function(int, int) onReorder;
+  final void Function(String? category) onBulkToggleCategory;
   final void Function(String) onStatusChange;
 
   @override
@@ -457,6 +466,16 @@ class _TripDetailView extends StatelessWidget {
             ),
           ),
 
+          // Category filter bar — only shown when there are 2+ distinct categories
+          if (stops.length > 1 &&
+              stops.map((s) => s.category).toSet().length > 1)
+            SliverToBoxAdapter(
+              child: _CategoryFilterBar(
+                stops: stops,
+                onToggle: onBulkToggleCategory,
+              ),
+            ),
+
           if (stops.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
@@ -555,6 +574,14 @@ class _ActionBar extends StatelessWidget {
         children: [
           if (trip.aiItinerary != null) ...[
             Expanded(
+              child: FilledButton.icon(
+                onPressed: () => context.push('/trip/${trip.id}/plan'),
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: const Text('View Plan'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => context.push('/trip/${trip.id}/map'),
                 icon: const Icon(Icons.map_outlined, size: 18),
@@ -563,7 +590,7 @@ class _ActionBar extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          if (trip.status == 'draft')
+          if (trip.status == 'draft' && trip.aiItinerary == null)
             Expanded(
               child: FilledButton.icon(
                 onPressed: () {
@@ -586,6 +613,7 @@ class _ActionBar extends StatelessWidget {
                     context.push('/trip/${trip.id}/drive');
                   } else {
                     onStatusChange('completed');
+                    context.go('/trip/${trip.id}/summary');
                   }
                 },
                 icon: Icon(
@@ -618,6 +646,185 @@ class _ActionBar extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Category filter bar — Google Maps-style horizontal chip row
+// ---------------------------------------------------------------------------
+
+class _CategoryFilterBar extends StatelessWidget {
+  const _CategoryFilterBar({
+    required this.stops,
+    required this.onToggle,
+  });
+
+  final List<Stop> stops;
+  final void Function(String? category) onToggle;
+
+  static const _icons = <String, IconData>{
+    'temple': Icons.temple_hindu,
+    'mountain': Icons.terrain,
+    'beach': Icons.beach_access,
+    'waterfall': Icons.water,
+    'museum': Icons.museum,
+    'restaurant': Icons.restaurant,
+    'cafe': Icons.local_cafe,
+    'hotel': Icons.hotel,
+    'petrol_station': Icons.local_gas_station,
+    'ev_station': Icons.electric_bolt,
+    'parking': Icons.local_parking,
+    'viewpoint': Icons.photo_camera_outlined,
+    'park': Icons.park,
+    'market': Icons.store,
+  };
+
+  static const _labels = <String, String>{
+    'temple': 'Temple',
+    'mountain': 'Mountain',
+    'beach': 'Beach',
+    'waterfall': 'Waterfall',
+    'museum': 'Museum',
+    'restaurant': 'Restaurant',
+    'cafe': 'Cafe',
+    'hotel': 'Hotel',
+    'petrol_station': 'Fuel',
+    'ev_station': 'EV',
+    'parking': 'Parking',
+    'viewpoint': 'Viewpoint',
+    'park': 'Park',
+    'market': 'Market',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    // Unique categories in insertion order (preserves stop ordering).
+    final categories = stops.map((s) => s.category).whereType<String>().toSet().toList();
+
+    final allSelected = stops.every((s) => s.isSelected);
+    final allTotal = stops.length;
+    final allSelectedCount = stops.where((s) => s.isSelected).length;
+
+    return SizedBox(
+      height: 38,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        children: [
+          // "All" chip
+          _CategoryChip(
+            icon: Icons.select_all_rounded,
+            label: 'All',
+            selected: allSelectedCount,
+            total: allTotal,
+            isAllSelected: allSelected,
+            color: colorScheme.primary,
+            onTap: () => onToggle(null),
+          ),
+          ...categories.map((cat) {
+            final catStops = stops.where((s) => s.category == cat).toList();
+            final catSelected = catStops.where((s) => s.isSelected).length;
+            final icon = _icons[cat] ?? Icons.place_rounded;
+            final label = _labels[cat] ?? cat[0].toUpperCase() + cat.substring(1);
+            final color = categoryColor(cat);
+            return _CategoryChip(
+              icon: icon,
+              label: label,
+              selected: catSelected,
+              total: catStops.length,
+              isAllSelected: catSelected == catStops.length,
+              color: color,
+              onTap: () => onToggle(cat),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryChip extends StatelessWidget {
+  const _CategoryChip({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.total,
+    required this.isAllSelected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final int selected;
+  final int total;
+  final bool isAllSelected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+          decoration: BoxDecoration(
+            color: isAllSelected ? color.withAlpha(20) : colorScheme.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isAllSelected
+                  ? color.withAlpha(120)
+                  : colorScheme.outlineVariant,
+              width: isAllSelected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: isAllSelected ? color : colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: isAllSelected ? color : colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: isAllSelected
+                      ? color.withAlpha(30)
+                      : colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  selected == total ? '$total' : '$selected/$total',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: isAllSelected ? color : colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

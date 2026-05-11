@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:travelino/core/router/main_shell.dart';
 import 'package:travelino/features/auth/presentation/screens/forgot_password_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/login_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/signup_screen.dart';
+import 'package:travelino/features/explore/presentation/screens/explore_screen.dart';
 import 'package:travelino/features/profile/presentation/screens/add_vehicle_screen.dart';
 import 'package:travelino/features/profile/presentation/screens/edit_vehicle_screen.dart';
 import 'package:travelino/features/profile/presentation/screens/profile_screen.dart';
@@ -17,6 +17,7 @@ import 'package:travelino/features/home/presentation/screens/home_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/new_trip_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/trip_detail_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/trip_preferences_screen.dart';
+import 'package:travelino/features/trip/presentation/screens/trips_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/plan_view_screen.dart';
 import 'package:travelino/features/map/presentation/screens/map_view_screen.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
@@ -29,6 +30,7 @@ import 'package:travelino/features/collaboration/presentation/screens/collaborat
 import 'package:travelino/features/collaboration/presentation/screens/join_trip_screen.dart';
 import 'package:travelino/features/journal/presentation/screens/journal_screen.dart';
 import 'package:travelino/features/journal/presentation/screens/post_trip_reel_screen.dart';
+import 'package:travelino/features/trip/presentation/screens/trip_summary_screen.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -107,6 +109,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
+      // -----------------------------------------------------------------------
+      // Auth (no bottom nav)
+      // -----------------------------------------------------------------------
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
@@ -119,37 +124,88 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/forgot-password',
         builder: (context, state) => const ForgotPasswordScreen(),
       ),
-      GoRoute(
-        path: '/home',
-        pageBuilder: (context, state) => _slideFadePage(
-          state: state,
-          child: const HomeScreen(),
-        ),
-      ),
-      GoRoute(
-        path: '/profile',
-        pageBuilder: (context, state) => _slideFadePage(
-          state: state,
-          child: const ProfileScreen(),
-        ),
-      ),
-      GoRoute(
-        path: '/vehicles',
-        builder: (context, state) => const VehicleListScreen(),
-        routes: [
-          GoRoute(
-            path: 'add',
-            builder: (context, state) => const AddVehicleScreen(),
+
+      // -----------------------------------------------------------------------
+      // Main shell — 4 tabs: Home, Trips, Explore, Profile
+      // -----------------------------------------------------------------------
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            MainShell(navigationShell: navigationShell),
+        branches: [
+          // Tab 0: Home (trip planner)
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/home',
+                pageBuilder: (context, state) => _slideFadePage(
+                  state: state,
+                  child: const HomeScreen(),
+                ),
+              ),
+            ],
           ),
-          GoRoute(
-            path: ':id/edit',
-            builder: (context, state) {
-              final id = state.pathParameters['id']!;
-              return EditVehicleScreen(vehicleId: id);
-            },
+
+          // Tab 1: Trips
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/trips',
+                pageBuilder: (context, state) => _slideFadePage(
+                  state: state,
+                  child: const TripsScreen(),
+                ),
+              ),
+            ],
+          ),
+
+          // Tab 2: Explore
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/explore',
+                pageBuilder: (context, state) => _slideFadePage(
+                  state: state,
+                  child: const ExploreScreen(),
+                ),
+              ),
+            ],
+          ),
+
+          // Tab 3: Profile
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/profile',
+                pageBuilder: (context, state) => _slideFadePage(
+                  state: state,
+                  child: const ProfileScreen(),
+                ),
+              ),
+              GoRoute(
+                path: '/vehicles',
+                builder: (context, state) => const VehicleListScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'add',
+                    builder: (context, state) => const AddVehicleScreen(),
+                  ),
+                  GoRoute(
+                    path: ':id/edit',
+                    builder: (context, state) {
+                      final id = state.pathParameters['id']!;
+                      return EditVehicleScreen(vehicleId: id);
+                    },
+                  ),
+                ],
+              ),
+            ],
           ),
         ],
       ),
+
+      // -----------------------------------------------------------------------
+      // Full-screen routes (no bottom nav)
+      // -----------------------------------------------------------------------
       GoRoute(
         path: '/trip/new',
         builder: (context, state) => const NewTripScreen(),
@@ -278,8 +334,8 @@ final routerProvider = Provider<GoRouter>((ref) {
               return PlanGeneratorScreen(
                 trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
                 stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
-                vehicle: vehicleData == null 
-                  ? null 
+                vehicle: vehicleData == null
+                  ? null
                   : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
                 discoveryResult: discoveryResultData == null
                   ? null
@@ -307,6 +363,16 @@ final routerProvider = Provider<GoRouter>((ref) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
               return LandmarkQAScreen(
                 stop: extra['stop'] as Stop,
+              );
+            },
+          ),
+          GoRoute(
+            path: 'summary',
+            pageBuilder: (context, state) {
+              final id = state.pathParameters['id']!;
+              return _slideFadePage(
+                state: state,
+                child: TripSummaryScreen(tripId: id),
               );
             },
           ),

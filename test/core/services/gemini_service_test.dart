@@ -8,7 +8,13 @@ void main() {
     test('default plan model is stable and documented', () {
       expect(kDefaultPlanModel, 'gemini-2.5-flash');
       // gemini-2.5-flash is the stable, low-latency model per Google docs.
-      // Override with MODEL_PLAN in .env to use e.g. gemini-2.5-flash-lite for even lower latency.
+      // Override with MODEL_PLAN in .env if you want to force a different primary.
+    });
+
+    test('default backup plan model is stable and documented', () {
+      expect(kDefaultPlanBackupModel, 'gemini-2.5-flash-lite');
+      // gemini-2.5-flash-lite is the cost-efficient high-throughput fallback.
+      // Override with MODEL_PLAN_BACKUP in .env if you want a different backup.
     });
   });
 }

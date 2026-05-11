@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/features/ai/data/ai_repository.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -163,4 +166,74 @@ class LandmarkQANotifier extends StateNotifier<LandmarkQAState> {
 final landmarkQAProvider =
     StateNotifierProvider<LandmarkQANotifier, LandmarkQAState>((ref) {
   return LandmarkQANotifier(ref.watch(aiRepositoryProvider));
+});
+
+// ---------------------------------------------------------------------------
+// Replan from current position
+// ---------------------------------------------------------------------------
+
+class ReplanState {
+  const ReplanState({
+    this.isLoading = false,
+    this.error,
+    this.completed = false,
+  });
+
+  final bool isLoading;
+  final String? error;
+
+  /// True for exactly one frame after a successful replan — lets listeners
+  /// show a "Plan updated" snack without polling.
+  final bool completed;
+
+  bool get hasError => error != null;
+}
+
+class ReplanNotifier extends StateNotifier<ReplanState> {
+  ReplanNotifier(this._repository, this._ref, this._tripId)
+      : super(const ReplanState());
+
+  final AIRepository _repository;
+  final Ref _ref;
+  final String _tripId;
+
+  /// Regenerates the AI plan starting from [currentPos], visiting only
+  /// [remainingStops] on the way to the trip's end.
+  Future<void> replan({
+    required Trip trip,
+    required List<Stop> remainingStops,
+    required LatLng currentPos,
+    Vehicle? vehicle,
+  }) async {
+    if (remainingStops.isEmpty) return;
+    state = const ReplanState(isLoading: true);
+    try {
+      Map<String, dynamic>? finalPlan;
+      await for (final partial in _repository.replanFromPositionStream(
+        trip: trip,
+        remainingStops: remainingStops,
+        currentLat: currentPos.latitude,
+        currentLng: currentPos.longitude,
+        vehicle: vehicle,
+      )) {
+        finalPlan = partial;
+      }
+      if (finalPlan != null) {
+        // Bust the detail + home-list caches so the new plan surfaces
+        // immediately without the user needing to pull-to-refresh.
+        _ref.invalidate(tripDetailProvider(_tripId));
+        _ref.invalidate(recentTripsProvider);
+      }
+      state = const ReplanState(completed: true);
+    } catch (e) {
+      state = ReplanState(error: e.toString());
+    }
+  }
+
+  void reset() => state = const ReplanState();
+}
+
+final replanProvider = StateNotifierProvider.family<ReplanNotifier, ReplanState,
+    String>((ref, tripId) {
+  return ReplanNotifier(ref.watch(aiRepositoryProvider), ref, tripId);
 });

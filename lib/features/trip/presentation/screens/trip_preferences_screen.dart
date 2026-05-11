@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -11,7 +13,7 @@ import 'package:travelino/shared/models/vehicle.dart';
 ///
 /// Inserted between [NewTripScreen] and [RouteDiscoveryScreen] so that the
 /// discovery pass can use the user's mood and schedule to rank results.
-class TripPreferencesScreen extends StatefulWidget {
+class TripPreferencesScreen extends ConsumerStatefulWidget {
   const TripPreferencesScreen({
     super.key,
     required this.trip,
@@ -24,10 +26,11 @@ class TripPreferencesScreen extends StatefulWidget {
   final Vehicle? vehicle;
 
   @override
-  State<TripPreferencesScreen> createState() => _TripPreferencesScreenState();
+  ConsumerState<TripPreferencesScreen> createState() =>
+      _TripPreferencesScreenState();
 }
 
-class _TripPreferencesScreenState extends State<TripPreferencesScreen> {
+class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   late DateTime _startDate;
   TimeOfDay _departureTime = const TimeOfDay(hour: 7, minute: 0);
 
@@ -95,15 +98,47 @@ class _TripPreferencesScreenState extends State<TripPreferencesScreen> {
     }
   }
 
-  void _continue() {
-    // Merge vibes + pace into the trip's vibeTags and pass forward
+  bool _isSaving = false;
+
+  Future<void> _continue() async {
+    setState(() => _isSaving = true);
+
     final vibeTags = [
       ..._selectedVibes,
       'Pace: $_selectedPace',
     ];
 
-    final updatedTrip = widget.trip.copyWith(vibeTags: vibeTags);
+    // Combine the date picker + time picker into one DateTime so that:
+    //   • Gemini's crowd-awareness prompt uses the actual travel date
+    //   • estimatedArrivalTimesProvider uses the correct departure time
+    //     to stamp marker "ETA" labels in the map view
+    final plannedDeparture = DateTime(
+      _startDate.year,
+      _startDate.month,
+      _startDate.day,
+      _departureTime.hour,
+      _departureTime.minute,
+    );
 
+    final updatedTrip = widget.trip.copyWith(
+      vibeTags: vibeTags,
+      startedAt: plannedDeparture,
+    );
+
+    try {
+      // Persist both changes so every screen that reads from the DB
+      // (tripDetailProvider → estimatedArrivalTimesProvider, etc.)
+      // gets the planned departure without needing in-memory threading.
+      await ref
+          .read(tripDetailRepositoryProvider)
+          .updateTrip(updatedTrip);
+    } catch (_) {
+      // Non-fatal — plan generation still works with the in-memory value.
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+
+    if (!mounted) return;
     context.push('/trip/${widget.trip.id}/discover', extra: {
       'trip': updatedTrip,
       'stops': widget.stops,
@@ -258,8 +293,17 @@ class _TripPreferencesScreenState extends State<TripPreferencesScreen> {
               width: double.infinity,
               height: 56,
               child: FilledButton.icon(
-                onPressed: _continue,
-                icon: const Icon(Icons.travel_explore_rounded, size: 20),
+                onPressed: _isSaving ? null : _continue,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.travel_explore_rounded, size: 20),
                 label: const Text(
                   'Discover Places',
                   style: TextStyle(fontSize: 16),
@@ -404,7 +448,7 @@ class _RouteBanner extends StatelessWidget {
                 child: Text(
                   '${trip.durationDays ?? 1}d',
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: AppTheme.darkGreen,
+                    color: theme.brightness == Brightness.dark ? cs.primary : AppTheme.darkGreen,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -532,14 +576,18 @@ class _PaceCard extends StatelessWidget {
             Icon(
               icon,
               size: 24,
-              color: isActive ? AppTheme.darkGreen : cs.onSurfaceVariant,
+              color: isActive 
+                  ? (theme.brightness == Brightness.dark ? cs.primary : AppTheme.darkGreen) 
+                  : cs.onSurfaceVariant,
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
               label,
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.w700,
-                color: isActive ? AppTheme.darkGreen : cs.onSurface,
+                color: isActive 
+                    ? (theme.brightness == Brightness.dark ? cs.primary : AppTheme.darkGreen) 
+                    : cs.onSurface,
               ),
             ),
             const SizedBox(height: 2),

@@ -4,20 +4,20 @@ import 'package:travelino/core/theme/app_theme.dart';
 /// Single source of truth for category-to-color mapping.
 Color categoryColor(String? category) {
   return switch (category) {
-    'temple' => AppTheme.dangerRed,
-    'mountain' => const Color(0xFF4CAF50),
+    'temple' => AppTheme.terracotta,
+    'mountain' => const Color(0xFF5C6BC0),
     'beach' => AppTheme.limeGreen,
-    'waterfall' => AppTheme.forestGreen,
+    'waterfall' => const Color(0xFF00ACC1),
     'museum' => const Color(0xFF9B7DB8),
-    'restaurant' => AppTheme.dangerRed,
-    'hotel' => AppTheme.limeGreen,
+    'restaurant' => const Color(0xFFEF6C00),
+    'hotel' => const Color(0xFF5C6BC0),
     'petrol_station' => const Color(0xFF78909C),
     'viewpoint' => AppTheme.softGreen,
-    'park' => const Color(0xFF66BB6A),
+    'park' => AppTheme.forestGreen,
     'cafe' => const Color(0xFF795548),
-    'ev_station' => const Color(0xFF4CAF50),
+    'ev_station' => const Color(0xFF26A69A),
     'parking' => AppTheme.darkGreen,
-    'market' => AppTheme.dangerRed,
+    'market' => AppTheme.terracotta,
     _ => const Color(0xFF9CA3AF),
   };
 }
@@ -26,7 +26,7 @@ Color categoryColor(String? category) {
 Color tripStatusColor(String status) {
   return switch (status) {
     'active' => AppTheme.limeGreen,
-    'planned' => const Color(0xFF3B82F6),
+    'planned' => AppTheme.terracotta,
     'completed' => AppTheme.dangerRed,
     _ => const Color(0xFF9CA3AF),
   };

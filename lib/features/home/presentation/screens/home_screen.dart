@@ -6,10 +6,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
-import 'package:travelino/features/home/presentation/widgets/trip_card.dart';
-import 'package:travelino/shared/widgets/compass_loading_indicator.dart';
+import 'package:travelino/features/map/presentation/providers/map_providers.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
+import 'package:travelino/shared/models/trip.dart';
+
+/// Human-friendly distance formatter — "820 m" for short hops, "12.4 km"
+/// for road distances, "45 km" once we round to the nearest km. Used by
+/// the active-trip hero and the map progress chip.
+String _formatKm(double km) {
+  if (km < 1) return '${(km * 1000).round()} m';
+  if (km < 10) return '${km.toStringAsFixed(1)} km';
+  return '${km.round()} km';
+}
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -134,25 +146,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
             ),
-            actions: [
-              GestureDetector(
-                onTap: () => context.push('/profile'),
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerHighest,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.person_rounded,
-                    size: 20,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-            ],
+            actions: const [SizedBox(width: 16)],
           ),
 
           // Hero Search Section
@@ -263,6 +257,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
 
+          // Active trip hero — shows a tall card at the top of the list
+          // when the user has an in-progress or planned trip with a saved
+          // AI itinerary. Gives one-tap access to the plan and the map so
+          // users never lose their place between sessions.
+          SliverToBoxAdapter(
+            child: recentTrips.when(
+              data: (trips) {
+                final activeTrip = _pickActiveTrip(trips);
+                if (activeTrip == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: ActiveTripHeroCard(trip: activeTrip),
+                );
+              },
+              loading: () => const SizedBox.shrink(),
+              error: (_, __) => const SizedBox.shrink(),
+            ),
+          ),
+
           // Places slideshow
           SliverToBoxAdapter(
             child: ref
@@ -280,139 +293,340 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
           ),
 
-          // Section Header
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Your Trips',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Past and upcoming adventures',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          // Bottom padding for nav bar
+          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+        ],
+      ),
+    );
+  }
 
-          // Trip List
-          recentTrips.when(
-            data: (trips) {
-              if (trips.isEmpty) {
-                return SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Column(
+  /// Pick the trip most worthy of the "active trip" hero slot.
+  /// Priority: in-progress active > planned with saved AI plan.
+  /// Returns null when nothing qualifies, which hides the hero entirely.
+  Trip? _pickActiveTrip(List<Trip> trips) {
+    Trip? firstActive;
+    Trip? firstPlanned;
+    for (final t in trips) {
+      if (t.status == 'active' && t.aiItinerary != null) {
+        firstActive ??= t;
+      } else if (t.status == 'planned' && t.aiItinerary != null) {
+        firstPlanned ??= t;
+      }
+    }
+    return firstActive ?? firstPlanned;
+  }
+}
+
+/// Tall hero card that surfaces the user's current trip at the top of the
+/// home feed. Reuses the trip's cover image and provides one-tap access to
+/// the AI plan and the live map — so returning users never lose their
+/// place between sessions.
+class ActiveTripHeroCard extends ConsumerWidget {
+  const ActiveTripHeroCard({super.key, required this.trip});
+
+  final Trip trip;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final coverAsync = ref.watch(tripCoverImageUrlProvider(trip.id));
+    final statusColor = tripStatusColor(trip.status);
+    final title =
+        trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
+
+    // Real trip progress derived from GPS + selected stops. When stops
+    // haven't loaded yet we fall back to [TripProgress.empty] so the card
+    // still renders without a flash of "0 of 0".
+    final stopsAsync = ref.watch(tripStopsProvider(trip.id));
+    final stops = stopsAsync.valueOrNull ?? const [];
+    final progress = stops.isEmpty
+        ? TripProgress.empty
+        : ref.watch(tripProgressProvider((trip: trip, stops: stops)));
+
+    // Top-right status pill: prefer real live progress (N of M stops) when
+    // we have stops, otherwise fall back to Day X of Y from the trip dates.
+    String? topLabel;
+    if (progress.totalStops > 0) {
+      topLabel = '${progress.visitedStops} of ${progress.totalStops} stops';
+    } else if (trip.startedAt != null && trip.durationDays != null) {
+      final daysIn = DateTime.now().difference(trip.startedAt!).inDays + 1;
+      final clamped = daysIn.clamp(1, trip.durationDays!);
+      topLabel = 'Day $clamped of ${trip.durationDays}';
+    }
+
+    return GestureDetector(
+      onTap: () => context.push('/trip/${trip.id}/plan'),
+      child: Container(
+        height: 220,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.limeGreen.withValues(alpha: 0.2),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Cover background
+              coverAsync.when(
+                data: (url) {
+                  if (url == null || url.isEmpty) {
+                    return _fallbackGradient(colorScheme);
+                  }
+                  return CachedNetworkImage(
+                    imageUrl: url,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) => _fallbackGradient(colorScheme),
+                    errorWidget: (_, __, ___) =>
+                        _fallbackGradient(colorScheme),
+                  );
+                },
+                loading: () => _fallbackGradient(colorScheme),
+                error: (_, __) => _fallbackGradient(colorScheme),
+              ),
+
+              // Dark gradient for readable text
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black26,
+                      Colors.black87,
+                    ],
+                    stops: [0.0, 1.0],
+                  ),
+                ),
+              ),
+
+              // Top badges
+              Positioned(
+                top: 14,
+                left: 14,
+                right: 14,
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppTheme.limeGreen,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 80,
-                            height: 80,
-                            decoration: BoxDecoration(
-                              color: colorScheme.primary.withAlpha(30),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.luggage_outlined,
-                              size: 36,
-                              color: colorScheme.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
+                          const Icon(Icons.auto_awesome_rounded,
+                              size: 12, color: Colors.black),
+                          const SizedBox(width: 4),
                           Text(
-                            'No adventures yet',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Enter a route above to\ndiscover stops and build your plan',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                            trip.status == 'active'
+                                ? 'On the road'
+                                : 'Ready to go',
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11,
+                              letterSpacing: 0.2,
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                );
-              }
-
-              return SliverPadding(
-                padding: const EdgeInsets.only(bottom: 100),
-                sliver: SliverList.builder(
-                  itemCount: trips.length,
-                  itemBuilder: (context, index) {
-                    final trip = trips[index];
-                    return TweenAnimationBuilder<double>(
-                      key: ValueKey(trip.id),
-                      tween: Tween(begin: 0, end: 1),
-                      duration: Duration(milliseconds: 400 + (index.clamp(0, 6) * 80)),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, value, child) {
-                        return Opacity(
-                          opacity: value,
-                          child: Transform.translate(
-                            offset: Offset(0, 24 * (1 - value)),
-                            child: child,
+                    const Spacer(),
+                    if (topLabel != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(130),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          topLabel,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 11,
                           ),
-                        );
-                      },
-                      child: TripCard(
-                        trip: trip,
-                        onTap: () => context.push('/trip/${trip.id}'),
+                        ),
                       ),
-                    );
-                  },
+                  ],
                 ),
-              );
-            },
-            loading: () => const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: CompassLoadingIndicator()),
-            ),
-            error: (err, _) => SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
+              ),
+
+              // Bottom content
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 16,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.cloud_off_rounded,
-                      size: 48,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 12),
                     Text(
-                      'Couldn\'t load trips',
-                      style: theme.textTheme.bodyLarge,
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        shadows: const [
+                          Shadow(color: Colors.black54, blurRadius: 8),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: () => ref.invalidate(recentTripsProvider),
-                      child: const Text('Try again'),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(Icons.place_rounded,
+                            size: 13, color: statusColor.withAlpha(230)),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            progress.nextStop?.name ?? trip.endLocationName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (progress.distanceToNextKm != null) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            _formatKm(progress.distanceToNextKm!),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (progress.totalStops > 0) ...[
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: progress.progressFraction,
+                          minHeight: 5,
+                          backgroundColor: Colors.white.withAlpha(60),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                              AppTheme.limeGreen),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _HeroActionButton(
+                            icon: Icons.auto_awesome,
+                            label: 'View Plan',
+                            filled: true,
+                            onTap: () =>
+                                context.push('/trip/${trip.id}/plan'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _HeroActionButton(
+                            icon: Icons.map_rounded,
+                            label: 'Open Map',
+                            filled: false,
+                            onTap: () =>
+                                context.push('/trip/${trip.id}/map'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fallbackGradient(ColorScheme colorScheme) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            AppTheme.darkGreen,
+            colorScheme.tertiaryContainer,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeroActionButton extends StatelessWidget {
+  const _HeroActionButton({
+    required this.icon,
+    required this.label,
+    required this.filled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool filled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: filled ? AppTheme.limeGreen : Colors.white.withAlpha(40),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: filled
+                ? null
+                : Border.all(color: Colors.white.withAlpha(120), width: 1),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: filled ? Colors.black : Colors.white,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: filled ? Colors.black : Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
