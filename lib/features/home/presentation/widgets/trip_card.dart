@@ -2,7 +2,7 @@ import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:palette_generator/palette_generator.dart';
+import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -56,15 +56,15 @@ class _TripCardState extends ConsumerState<TripCard> {
     final statusColor = tripStatusColor(widget.trip.status);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 400),
-          padding: const EdgeInsets.all(12),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: _extractedColor?.withValues(alpha: 0.08) ?? colorScheme.surface,
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: _extractedColor?.withValues(alpha: 0.15) ?? colorScheme.outlineVariant.withAlpha(50),
               width: 1,
@@ -78,16 +78,11 @@ class _TripCardState extends ConsumerState<TripCard> {
             ],
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Image Container
-              Container(
-                height: 160,
+              SizedBox(
+                height: 172,
                 width: double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                clipBehavior: Clip.antiAlias,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -110,11 +105,11 @@ class _TripCardState extends ConsumerState<TripCard> {
                         ),
                       ),
                     ),
-                    
+
                     // Status chip
                     Positioned(
-                      top: 12,
-                      right: 12,
+                      top: 10,
+                      right: 10,
                       child: _FrostedBadge(
                         color: statusColor.withAlpha(140),
                         icon: _statusIcon(widget.trip.status),
@@ -124,8 +119,8 @@ class _TripCardState extends ConsumerState<TripCard> {
 
                     // Stop count chip + Plan ready badge
                     Positioned(
-                      top: 12,
-                      left: 12,
+                      top: 10,
+                      left: 10,
                       child: Row(
                         children: [
                           countsAsync.when(
@@ -155,86 +150,87 @@ class _TripCardState extends ConsumerState<TripCard> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              
-              // Text Content
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: colorScheme.onSurface,
-                      letterSpacing: -0.2,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(Icons.calendar_today_rounded,
-                          size: 12,
-                          color: colorScheme.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text(
-                        date,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
+
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: colorScheme.onSurface,
+                        letterSpacing: -0.2,
                       ),
-                      if (widget.trip.durationDays != null) ...[
-                        _infoDot(colorScheme),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(Icons.calendar_today_rounded,
+                            size: 12,
+                            color: colorScheme.onSurfaceVariant),
+                        const SizedBox(width: 4),
                         Text(
-                          '${widget.trip.durationDays} day${widget.trip.durationDays! > 1 ? 's' : ''}',
+                          date,
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
-                      if (widget.trip.budget != null) ...[
-                        _infoDot(colorScheme),
-                        Text(
-                          '₹${widget.trip.budget!.toStringAsFixed(0)}',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w700,
+                        if (widget.trip.durationDays != null) ...[
+                          _infoDot(colorScheme),
+                          Text(
+                            '${widget.trip.durationDays} day${widget.trip.durationDays! > 1 ? 's' : ''}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
+                        ],
+                        if (widget.trip.budget != null) ...[
+                          _infoDot(colorScheme),
+                          Text(
+                            '₹${widget.trip.budget!.toStringAsFixed(0)}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  if (widget.trip.vibeTags.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: widget.trip.vibeTags.take(3).map(
-                        (tag) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: (_extractedColor ?? AppTheme.limeGreen).withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              tag,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: _extractedColor?.withValues(alpha: 0.8) ?? AppTheme.darkGreen,
-                              ),
-                            ),
-                          );
-                        },
-                      ).toList(),
                     ),
+                    if (widget.trip.vibeTags.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: widget.trip.vibeTags.take(3).map(
+                          (tag) {
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: (_extractedColor ?? AppTheme.limeGreen).withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                tag,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: _extractedColor?.withValues(alpha: 0.8) ?? AppTheme.darkGreen,
+                                ),
+                              ),
+                            );
+                          },
+                        ).toList(),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ],
           ),
@@ -265,6 +261,8 @@ class _TripCardState extends ConsumerState<TripCard> {
         final imageUrl = (url != null && url.isNotEmpty) ? url : _placeholderImageUrl(widget.trip);
         return CachedNetworkImage(
           imageUrl: imageUrl,
+          cacheManager: HomeImageCacheManager.instance,
+          useOldImageOnUrlChange: true,
           fit: BoxFit.cover,
           placeholder: (_, __) => Container(
             color: colorScheme.surfaceContainerHighest,

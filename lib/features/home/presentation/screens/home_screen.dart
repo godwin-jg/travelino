@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
@@ -382,6 +383,8 @@ class ActiveTripHeroCard extends ConsumerWidget {
                   }
                   return CachedNetworkImage(
                     imageUrl: url,
+                    cacheManager: HomeImageCacheManager.instance,
+                    useOldImageOnUrlChange: true,
                     fit: BoxFit.cover,
                     placeholder: (_, __) => _fallbackGradient(colorScheme),
                     errorWidget: (_, __, ___) =>
@@ -1114,6 +1117,8 @@ class AnimatedBuilder extends StatelessWidget {
               children: [
                 CachedNetworkImage(
                   imageUrl: photo.url,
+                  cacheManager: HomeImageCacheManager.instance,
+                  useOldImageOnUrlChange: true,
                   fit: BoxFit.cover,
                   placeholder: (_, __) => Container(
                     color: colorScheme.surfaceContainerHighest,

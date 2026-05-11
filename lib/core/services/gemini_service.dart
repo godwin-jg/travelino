@@ -119,6 +119,10 @@ class GeminiService {
         vehicle != null && vehicle['mileage_km_per_liter'] != null;
     final placeCount = selectedPlaces.length;
 
+    final departureTimeText = travelDate == null
+        ? null
+        : '${travelDate.hour.toString().padLeft(2, '0')}:${travelDate.minute.toString().padLeft(2, '0')}';
+
     final prompt = StringBuffer()
       ..writeln(
         'You are an elite Indian road-trip planner who has personally driven every major route in India. Create a detailed, optimized timeline for this trip.',
@@ -138,7 +142,15 @@ class GeminiService {
         '4. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
       )
       ..writeln('5. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.');
-    prompt.writeln('6. Start early (05:00-07:00), no driving after 22:00.');
+    if (departureTimeText != null) {
+      prompt.writeln(
+        '6. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
+        'Set the first "depart" event time to exactly $departureTimeText unless unavoidable (+/- 15 minutes max). '
+        'Do not shift to early-morning defaults.',
+      );
+    } else {
+      prompt.writeln('6. Start early (05:00-07:00), no driving after 22:00.');
+    }
 
     // Crowd-aware duration context
     if (travelDate != null) {
@@ -147,6 +159,7 @@ class GeminiService {
       final isWeekend = travelDate.weekday >= 6;
       prompt.writeln(
         'CROWD AWARENESS: Trip starts on $dayName ${travelDate.day}/${travelDate.month}/${travelDate.year}.'
+        ' Planned departure time is $departureTimeText local time.'
         '${isWeekend ? " It is a WEEKEND — temples, parks, and popular attractions will be significantly more crowded. Increase duration_minutes by 30-50% for these." : " Weekday — normal crowd levels."}'
         ' Adjust duration_minutes per stop based on expected crowd patterns for the specific day of week.',
       );

@@ -11,6 +11,7 @@ import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/widgets/bottom_action_bar.dart';
 
 class NewTripScreen extends ConsumerStatefulWidget {
   const NewTripScreen({
@@ -424,17 +425,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
           ),
 
           // Bottom CTA
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              border: Border(
-                top: BorderSide(
-                  color: colorScheme.outlineVariant.withAlpha(60),
-                ),
-              ),
-            ),
+          BottomActionBar(
             child: SizedBox(
               width: double.infinity,
               height: 56,

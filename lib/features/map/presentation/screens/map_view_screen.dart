@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:intl/intl.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/notification_service.dart';
@@ -95,8 +94,14 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
     final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
     final mapType = ref.watch(mapTypeProvider);
-    final showPriceTags = ref.watch(showPriceTagsProvider);
     final selectedRouteIndex = ref.watch(selectedRouteIndexProvider);
+    final travelEstimatesAsync = ref.watch(
+      stopTravelEstimatesProvider((
+        tripId: widget.tripId,
+        originLat: _userLocation?.latitude,
+        originLng: _userLocation?.longitude,
+      )),
+    );
 
     return Scaffold(
       body: stopsAsync.when(
@@ -109,23 +114,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             // first frame so the permission dialog doesn't overlap with
             // the initial map paint.
             _maybeScheduleMeals(trip);
-            final selectedStops = stops.where((s) => s.isSelected).toList()..sort((a,b) => a.orderIndex.compareTo(b.orderIndex));
-            final arrivalTimes = ref.watch(estimatedArrivalTimesProvider((
-              trip: trip,
-              stops: selectedStops,
-              departureTime: trip.startedAt ?? DateTime.now(),
-            )));
-            final arrivalMap = <String, DateTime>{};
-            for (var i = 0; i < selectedStops.length && i < arrivalTimes.length; i++) {
-              arrivalMap[selectedStops[i].id] = arrivalTimes[i];
-            }
+            final travelEstimates = travelEstimatesAsync.valueOrNull ?? const <String, StopTravelEstimate>{};
             return _buildMap(
               trip,
               stops,
               mapType,
-              showPriceTags,
               selectedRouteIndex,
-              arrivalMap,
+              travelEstimates,
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -159,16 +154,15 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     Trip trip,
     List<Stop> stops,
     MapType mapType,
-    bool showPriceTags,
     int selectedRouteIndex,
-    Map<String, DateTime> arrivalMap,
+    Map<String, StopTravelEstimate> travelEstimates,
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final selectedStops = stops.where((s) => s.isSelected).toList()
       ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
-    final markers = _buildMarkers(stops, showPriceTags, arrivalMap);
+    final markers = _buildMarkers(stops, travelEstimates);
     final polylines = _buildPolylines(selectedRouteIndex);
 
     final initialTarget = stops.isNotEmpty
@@ -250,13 +244,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                     _CircleButton(
                       icon: _mapTypeIcon(mapType),
                       onPressed: _cycleMapType,
-                    ),
-                    const SizedBox(width: 8),
-                    _PriceToggle(
-                      isOn: showPriceTags,
-                      onToggle: () =>
-                          ref.read(showPriceTagsProvider.notifier).state =
-                              !showPriceTags,
                     ),
                   ],
                 ),
@@ -344,6 +331,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               ),
           ],
 
+        // Meal banner before bottom sheets so SOS / Explore sheets are not
+        // covered by the banner when it is visible.
+        MealReminderBanner(
+          bottomOffset: _selectedStop != null ? 240 : 96,
+          onTap: () => setState(() => _showNearbySheet = true),
+        ),
+
         if (_showNearbySheet)
           Positioned.fill(
             child: NearbyPlacesSheet(
@@ -405,18 +399,14 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
 
-        // In-app meal banner — the Swiggy-style complement to scheduled
-        // OS notifications. Sits above any route summary card / bottom
-        // sheet so the reminder is visible while the user is using the map.
-        MealReminderBanner(
-          bottomOffset: _selectedStop != null ? 240 : 96,
-          onTap: () => setState(() => _showNearbySheet = true),
-        ),
       ],
     );
   }
 
-  Future<void> _buildCustomMarkers(List<Stop> stops, bool showPriceTags, Map<String, DateTime> arrivalMap) async {
+  Future<void> _buildCustomMarkers(
+    List<Stop> stops,
+    Map<String, StopTravelEstimate> travelEstimates,
+  ) async {
     final buildId = ++_markerBuildId;
 
     final dpr = MediaQuery.of(context).devicePixelRatio;
@@ -427,9 +417,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       if (buildId != _markerBuildId) return;
 
       final isSelected = stop.id == _selectedStop?.id;
-      final arrivalTime = arrivalMap[stop.id];
+      final showLabel = _shouldShowMarkerLabel(isSelected);
+      if (!showLabel) continue;
       final scale = _getMarkerScale(_currentZoom);
-      final key = _markerCacheKey(stop, isSelected, showPriceTags, arrivalTime, scale);
+      final estimate = travelEstimates[stop.id];
+      final key = _markerCacheKey(
+        stop,
+        isSelected,
+        estimate,
+        scale,
+      );
 
       if (_customMarkerIcons.containsKey(key)) {
         newIcons[key] = _customMarkerIcons[key]!;
@@ -439,7 +436,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       newIcons[key] = await CustomMarkerPainter.createCategoryPill(
         name: stop.name,
         category: stop.category,
-        subtitle: scale < 0.7 ? null : _buildMarkerSubtitle(stop, showPriceTags, arrivalTime),
+        subtitle: scale < 0.6
+            ? null
+            : _buildMarkerSubtitle(
+                stop,
+                estimate,
+                isSelected: isSelected,
+              ),
         isSelected: isSelected,
         devicePixelRatio: dpr,
         scale: scale,
@@ -453,6 +456,15 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     if (mounted) setState(() {});
   }
 
+  String _formatDurationCompact(String durationText) {
+    final hourMatch = RegExp(r'(\d+)\s*h').firstMatch(durationText);
+    final minMatch = RegExp(r'(\d+)\s*m').firstMatch(durationText);
+    final h = hourMatch == null ? 0 : int.parse(hourMatch.group(1)!);
+    final m = minMatch == null ? 0 : int.parse(minMatch.group(1)!);
+    if (h > 0) return m > 0 ? '${h}h ${m}m' : '${h}h';
+    return '${m}m';
+  }
+
   String _formatPrice(double price) {
     if (price >= 100000) return '${(price / 100000).toStringAsFixed(1)}L';
     if (price >= 1000) {
@@ -461,33 +473,56 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     return price.toStringAsFixed(0);
   }
 
-  String? _buildMarkerSubtitle(Stop stop, bool showPriceTags, DateTime? arrivalTime) {
+  String? _buildMarkerSubtitle(
+    Stop stop,
+    StopTravelEstimate? estimate, {
+    required bool isSelected,
+  }) {
+    // Keep the map clean: show rich meta on selected marker, and only show
+    // minimal ETA for others at very high zoom.
+    final shouldShowAnyMeta = isSelected || _currentZoom >= 16.0;
+    if (!shouldShowAnyMeta) return null;
+
     final parts = <String>[];
-    if (arrivalTime != null) {
-      parts.add(DateFormat('h:mm a').format(arrivalTime));
+    if (estimate != null) {
+      parts.add(_formatDurationCompact(estimate.durationText));
     }
-    if (showPriceTags && stop.entryFee > 0) {
+    if (stop.entryFee > 0) {
       parts.add('₹${_formatPrice(stop.entryFee)}');
     }
     if (parts.isEmpty) return null;
+    // Keep delimiter stable so labels look consistent across markers.
     return parts.join('  ·  ');
   }
 
 
-  Set<Marker> _buildMarkers(List<Stop> stops, bool showPriceTags, Map<String, DateTime> arrivalMap) {
-    _buildCustomMarkers(stops, showPriceTags, arrivalMap);
+  Set<Marker> _buildMarkers(
+    List<Stop> stops,
+    Map<String, StopTravelEstimate> travelEstimates,
+  ) {
+    _buildCustomMarkers(stops, travelEstimates);
 
     return stops.map((stop) {
       final isSelected = stop.id == _selectedStop?.id;
-      final arrivalTime = arrivalMap[stop.id];
+      final showLabel = _shouldShowMarkerLabel(isSelected);
       final scale = _getMarkerScale(_currentZoom);
-      final key = _markerCacheKey(stop, isSelected, showPriceTags, arrivalTime, scale);
+      final estimate = travelEstimates[stop.id];
+      final key = _markerCacheKey(
+        stop,
+        isSelected,
+        estimate,
+        scale,
+      );
       final icon = _customMarkerIcons[key];
 
       return Marker(
         markerId: MarkerId(stop.id),
         position: LatLng(stop.lat, stop.lng),
-        icon: icon ?? BitmapDescriptor.defaultMarker,
+        icon: showLabel
+            ? (icon ?? BitmapDescriptor.defaultMarker)
+            : BitmapDescriptor.defaultMarkerWithHue(
+                BitmapDescriptor.hueAzure,
+              ),
         zIndexInt: isSelected ? 2 : (stop.isSelected ? 1 : 0),
         alpha: stop.isSelected ? 1.0 : 0.5,
         onTap: () => setState(() => _selectedStop = stop),
@@ -495,9 +530,25 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     }).toSet();
   }
 
-  String _markerCacheKey(Stop stop, bool isSelected, bool showPriceTags, DateTime? arrivalTime, double scale) {
-    final subtitle = _buildMarkerSubtitle(stop, showPriceTags, arrivalTime) ?? '';
-    return '${stop.id}_${isSelected}_${showPriceTags}_${subtitle.hashCode}_${stop.name.hashCode}_${(scale * 10).toInt()}';
+  bool _shouldShowMarkerLabel(bool isSelected) {
+    if (isSelected) return true;
+    return _currentZoom >= 15.2;
+  }
+
+  String _markerCacheKey(
+    Stop stop,
+    bool isSelected,
+    StopTravelEstimate? estimate,
+    double scale,
+  ) {
+    final subtitle = _buildMarkerSubtitle(
+          stop,
+          estimate,
+          isSelected: isSelected,
+        ) ??
+        '';
+    final etaBucket = estimate == null ? 0 : (estimate.durationMinutes ~/ 5);
+    return '${stop.id}_${isSelected}_${subtitle.hashCode}_${etaBucket}_${stop.name.hashCode}_${(scale * 10).toInt()}';
   }
 
   double _getMarkerScale(double zoom) {
@@ -873,53 +924,6 @@ class _CircleButton extends StatelessWidget {
   }
 }
 
-class _PriceToggle extends StatelessWidget {
-  const _PriceToggle({required this.isOn, required this.onToggle});
-
-  final bool isOn;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 4,
-      shape: const StadiumBorder(),
-      color: isOn ? colorScheme.primaryContainer : colorScheme.surface,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onToggle,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.sell_outlined,
-                size: 18,
-                color: isOn
-                    ? colorScheme.onPrimaryContainer
-                    : colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '₹',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: isOn
-                      ? colorScheme.onPrimaryContainer
-                      : colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Red SOS button for emergency stops — visually distinct from the neutral
 /// circle buttons so it stands out in driving conditions.
 class _SOSButton extends StatelessWidget {
@@ -929,16 +933,20 @@ class _SOSButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      elevation: 4,
-      shape: const CircleBorder(),
-      color: const Color(0xFFB71C1C),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
-        child: const Padding(
-          padding: EdgeInsets.all(10),
-          child: Icon(Icons.sos_rounded, size: 22, color: Colors.white),
+    return Tooltip(
+      message:
+          'Find nearby fuel, hospitals, mechanics, and pharmacies from your location',
+      child: Material(
+        elevation: 4,
+        shape: const CircleBorder(),
+        color: const Color(0xFFB71C1C),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: const Padding(
+            padding: EdgeInsets.all(10),
+            child: Icon(Icons.sos_rounded, size: 22, color: Colors.white),
+          ),
         ),
       ),
     );

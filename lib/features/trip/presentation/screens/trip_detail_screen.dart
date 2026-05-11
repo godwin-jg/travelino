@@ -12,6 +12,7 @@ import 'package:travelino/features/trip/presentation/widgets/stop_list_tile.dart
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/shared/widgets/bottom_action_bar.dart';
 
 class TripDetailScreen extends ConsumerStatefulWidget {
   const TripDetailScreen({super.key, required this.tripId});
@@ -559,17 +560,7 @@ class _ActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: EdgeInsets.fromLTRB(
-          20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border(
-          top: BorderSide(color: colorScheme.outlineVariant.withAlpha(60)),
-        ),
-      ),
+    return BottomActionBar(
       child: Row(
         children: [
           if (trip.aiItinerary != null) ...[

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
+import 'package:travelino/shared/widgets/bottom_action_bar.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -276,18 +277,12 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
           ),
 
           // ── Bottom CTA ─────────────────────────────────────────────────
-          Container(
-            padding: EdgeInsets.fromLTRB(
+          BottomActionBar(
+            padding: const EdgeInsets.fromLTRB(
               AppSpacing.xl,
               AppSpacing.md,
               AppSpacing.xl,
-              MediaQuery.of(context).padding.bottom + AppSpacing.md,
-            ),
-            decoration: BoxDecoration(
-              color: cs.surface,
-              border: Border(
-                top: BorderSide(color: cs.outlineVariant.withAlpha(60)),
-              ),
+              AppSpacing.md,
             ),
             child: SizedBox(
               width: double.infinity,

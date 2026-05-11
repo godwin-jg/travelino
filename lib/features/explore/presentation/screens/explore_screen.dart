@@ -51,43 +51,14 @@ class ExploreScreen extends ConsumerWidget {
 
           // Vibe cards
           SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                    'Browse by vibe',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 88,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    itemCount: _vibes.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (context, index) {
-                      final vibe = _vibes[index];
-                      final isActive = selectedVibe == vibe.name;
-                      return _VibeCard(
-                        name: vibe.name,
-                        icon: vibe.icon,
-                        gradient: vibe.gradient,
-                        isActive: isActive,
-                        onTap: () {
-                          ref.read(selectedExploreVibeProvider.notifier).state =
-                              isActive ? null : vibe.name;
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: _VibeConnectedSwitcher(
+                selectedVibe: selectedVibe,
+                onChanged: (vibeName) =>
+                    ref.read(selectedExploreVibeProvider.notifier).state =
+                        vibeName,
+              ),
             ),
           ),
 
@@ -187,7 +158,7 @@ class ExploreScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              error: (_, __) => SliverToBoxAdapter(
+              error: (error, stackTrace) => SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(40),
                   child: Center(
@@ -282,10 +253,12 @@ class ExploreScreen extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _VibeData {
-  const _VibeData(this.name, this.icon, this.gradient);
+  const _VibeData(this.name, this.icon, this.gradient, this.imageAsset);
   final String name;
   final IconData icon;
   final LinearGradient gradient;
+  /// Bundled under [assets/explore/] — see `pubspec.yaml`.
+  final String imageAsset;
 }
 
 const _vibes = [
@@ -297,6 +270,7 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_spiritual.jpg',
   ),
   _VibeData(
     'Adventure',
@@ -306,6 +280,7 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_adventure.jpg',
   ),
   _VibeData(
     'Scenic',
@@ -315,6 +290,7 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_scenic.jpg',
   ),
   _VibeData(
     'Foodie',
@@ -324,6 +300,7 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_foodie.jpg',
   ),
   _VibeData(
     'Heritage',
@@ -333,6 +310,7 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_heritage.jpg',
   ),
   _VibeData(
     'Nature',
@@ -342,68 +320,261 @@ const _vibes = [
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
+    'assets/explore/vibe_nature.jpg',
   ),
 ];
 
 // ---------------------------------------------------------------------------
-// Vibe card
+// Connected vibe switcher
 // ---------------------------------------------------------------------------
 
-class _VibeCard extends StatelessWidget {
-  const _VibeCard({
-    required this.name,
+class _VibeConnectedSwitcher extends StatelessWidget {
+  const _VibeConnectedSwitcher({
+    required this.selectedVibe,
+    required this.onChanged,
+  });
+
+  final String? selectedVibe;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    _VibeData? activeVibe;
+    for (final vibe in _vibes) {
+      if (vibe.name == selectedVibe) {
+        activeVibe = vibe;
+        break;
+      }
+    }
+
+    final heroVibe = activeVibe ?? _vibes[2]; // scenic fallback for "All"
+    final heroTitle = activeVibe?.name ?? 'All vibes';
+    final heroSubtitle = activeVibe == null
+        ? 'Discover places across every vibe near you'
+        : 'Showing ${activeVibe.name.toLowerCase()} places near you';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Browse by vibe',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.98, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: Container(
+            key: ValueKey(heroTitle),
+            height: 120,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withAlpha(60)),
+              boxShadow: [
+                BoxShadow(
+                  color: heroVibe.gradient.colors.first.withAlpha(60),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    heroVibe.imageAsset,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (context, error, stackTrace) =>
+                        DecoratedBox(
+                      decoration: BoxDecoration(gradient: heroVibe.gradient),
+                    ),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.black.withAlpha(65),
+                          heroVibe.gradient.colors.first.withAlpha(110),
+                          Colors.black.withAlpha(170),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(60),
+                            shape: BoxShape.circle,
+                            border:
+                                Border.all(color: Colors.white.withAlpha(120)),
+                          ),
+                          child: Icon(
+                            heroVibe.icon,
+                            color: Colors.white.withAlpha(240),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                heroTitle,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  shadows: const [
+                                    Shadow(
+                                      color: Color(0x80000000),
+                                      blurRadius: 4,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                heroSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: Colors.white.withAlpha(220),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colorScheme.outlineVariant.withAlpha(90)),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _VibeSegmentChip(
+                  label: 'All',
+                  icon: Icons.apps_rounded,
+                  selected: selectedVibe == null,
+                  onTap: () => onChanged(null),
+                ),
+                for (final vibe in _vibes)
+                  _VibeSegmentChip(
+                    label: vibe.name,
+                    icon: vibe.icon,
+                    selected: selectedVibe == vibe.name,
+                    onTap: () =>
+                        onChanged(selectedVibe == vibe.name ? null : vibe.name),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VibeSegmentChip extends StatelessWidget {
+  const _VibeSegmentChip({
+    required this.label,
     required this.icon,
-    required this.gradient,
-    required this.isActive,
+    required this.selected,
     required this.onTap,
   });
 
-  final String name;
+  final String label;
   final IconData icon;
-  final LinearGradient gradient;
-  final bool isActive;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        width: 110,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(18),
-          border: isActive
-              ? Border.all(color: Colors.white, width: 2.5)
-              : null,
-          boxShadow: isActive
-              ? [
-                  BoxShadow(
-                    color: gradient.colors.first.withAlpha(80),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
+    final colorScheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      margin: const EdgeInsets.symmetric(horizontal: 2),
+      decoration: BoxDecoration(
+        color: selected
+            ? colorScheme.primary.withAlpha(26)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color:
+              selected ? colorScheme.primary.withAlpha(80) : Colors.transparent,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Icon(icon, color: Colors.white.withAlpha(220), size: 24),
-            Text(
-              name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                letterSpacing: -0.2,
-              ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -487,7 +658,7 @@ class _PlaceCard extends ConsumerWidget {
                         imageUrl: photoUrl,
                         fit: BoxFit.cover,
                         width: double.infinity,
-                        placeholder: (_, __) => Container(
+                        placeholder: (context, url) => Container(
                           color: colorScheme.surfaceContainerHighest,
                           child: Center(
                             child: Icon(
@@ -496,7 +667,7 @@ class _PlaceCard extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        errorWidget: (_, __, ___) => Container(
+                        errorWidget: (context, url, error) => Container(
                           color: colorScheme.surfaceContainerHighest,
                           child: Center(
                             child: Icon(

@@ -1106,8 +1106,11 @@ class _AnimatedTimelineList extends StatefulWidget {
 }
 
 class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
-  final _listKey = GlobalKey<AnimatedListState>();
   final _items = <Map<String, dynamic>>[];
+  final _dayStartKeys = <int, GlobalKey>{};
+  ScrollPosition? _scrollPosition;
+  int? _stickyDay;
+  bool _showStickyDay = false;
 
   @override
   void initState() {
@@ -1116,75 +1119,176 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
   }
 
   @override
-  void didUpdateWidget(covariant _AnimatedTimelineList oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _attachScrollListener();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateStickyDay());
+  }
 
-    if (widget.timeline.length > _items.length) {
-      for (var i = _items.length; i < widget.timeline.length; i++) {
-        _items.add(widget.timeline[i]);
-        _listKey.currentState?.insertItem(
-          i,
-          duration: const Duration(milliseconds: 280),
-        );
+  @override
+  void dispose() {
+    _detachScrollListener();
+    super.dispose();
+  }
+
+  void _attachScrollListener() {
+    final position = Scrollable.maybeOf(context)?.position;
+    if (_scrollPosition == position) return;
+    _detachScrollListener();
+    _scrollPosition = position;
+    _scrollPosition?.addListener(_updateStickyDay);
+  }
+
+  void _detachScrollListener() {
+    _scrollPosition?.removeListener(_updateStickyDay);
+    _scrollPosition = null;
+  }
+
+  void _updateStickyDay() {
+    if (!mounted || _items.isEmpty) return;
+    final listBox = context.findRenderObject() as RenderBox?;
+    if (listBox == null || !listBox.hasSize) return;
+
+    final listTop = listBox.localToGlobal(Offset.zero).dy;
+    final listBottom = listTop + listBox.size.height;
+    final viewportHeight = MediaQuery.of(context).size.height;
+    final listVisible = listTop < viewportHeight && listBottom > 0;
+
+    if (!listVisible) {
+      if (_showStickyDay) {
+        setState(() {
+          _showStickyDay = false;
+        });
       }
       return;
     }
 
-    if (widget.timeline.length == _items.length) {
-      var hasDiff = false;
-      for (var i = 0; i < widget.timeline.length; i++) {
-        if (widget.timeline[i].toString() != _items[i].toString()) {
-          hasDiff = true;
-          break;
-        }
+    int? currentDay;
+    final firstDay = (_items.first['day'] as int?) ?? 1;
+    for (var i = 0; i < _items.length; i++) {
+      final day = _items[i]['day'] as int?;
+      if (day == null) continue;
+      final isFirstInDay =
+          i == 0 || day != (_items[i - 1]['day'] as int?);
+      if (!isFirstInDay) continue;
+
+      final key = _dayStartKeys[i];
+      final rowBox = key?.currentContext?.findRenderObject() as RenderBox?;
+      if (rowBox == null || !rowBox.hasSize) continue;
+      final rowYInList =
+          rowBox.localToGlobal(Offset.zero).dy - listTop;
+      if (rowYInList <= 0) {
+        currentDay = day;
+      } else {
+        break;
       }
-      if (hasDiff) {
-        _items
-          ..clear()
-          ..addAll(widget.timeline);
-        setState(() {});
-      }
+    }
+    currentDay ??= firstDay;
+
+    if (_stickyDay != currentDay || !_showStickyDay) {
+      setState(() {
+        _stickyDay = currentDay;
+        _showStickyDay = true;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedTimelineList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changed = widget.timeline.length != _items.length ||
+        widget.timeline
+            .asMap()
+            .entries
+            .any((e) => e.value.toString() != _items[e.key].toString());
+    if (changed) {
+      _items
+        ..clear()
+        ..addAll(widget.timeline);
+      _dayStartKeys.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _updateStickyDay());
+      setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedList(
-      key: _listKey,
-      initialItemCount: _items.length,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemBuilder: (context, index, animation) {
-        final event = _items[index];
-        final curve = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-        );
-        return SizeTransition(
-          sizeFactor: curve,
-          child: FadeTransition(
-            opacity: curve,
-            child: PlanTimelineCard(
-              time: event['time'] as String? ?? '',
-              endTime: event['end_time'] as String?,
-              title: event['title'] as String? ?? '',
-              subtitle: event['subtitle'] as String?,
-              type: event['type'] as String? ?? '',
-              durationMinutes: event['duration_minutes'] as num?,
-              distanceKm: event['distance_km'] as num?,
-              costEstimate: event['cost_estimate'] as num?,
-              roadInfo: event['road_info'] as String?,
-              tip: event['tip'] as String?,
-              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-              isFirst: index == 0,
-              isLast: index == _items.length - 1,
-              day: event['day'] as int?,
-              isFirstInDay: index == 0 ||
-                  (event['day'] as int?) != (_items[index - 1]['day'] as int?),
+    return Stack(
+      children: [
+        ListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _items.length,
+          itemBuilder: (context, index) {
+            final event = _items[index];
+            final isFirstInDay = index == 0 ||
+                (event['day'] as int?) != (_items[index - 1]['day'] as int?);
+            if (isFirstInDay && !_dayStartKeys.containsKey(index)) {
+              _dayStartKeys[index] = GlobalKey();
+            }
+            final rowKey = isFirstInDay ? _dayStartKeys[index] : null;
+
+            return KeyedSubtree(
+              key: rowKey,
+              child: PlanTimelineCard(
+                time: event['time'] as String? ?? '',
+                endTime: event['end_time'] as String?,
+                title: event['title'] as String? ?? '',
+                subtitle: event['subtitle'] as String?,
+                type: event['type'] as String? ?? '',
+                durationMinutes: event['duration_minutes'] as num?,
+                distanceKm: event['distance_km'] as num?,
+                costEstimate: event['cost_estimate'] as num?,
+                roadInfo: event['road_info'] as String?,
+                tip: event['tip'] as String?,
+                isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+                isFirst: index == 0,
+                isLast: index == _items.length - 1,
+                day: event['day'] as int?,
+                isFirstInDay: isFirstInDay,
+              ),
+            );
+          },
+        ),
+        if (_showStickyDay && _stickyDay != null)
+          Positioned(
+            top: 0,
+            left: 0,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(0, 2, 10, 6),
+                color: Theme.of(context).scaffoldBackgroundColor.withAlpha(220),
+                child: _StickyDayChip(day: _stickyDay!),
+              ),
             ),
           ),
-        );
-      },
+      ],
+    );
+  }
+}
+
+class _StickyDayChip extends StatelessWidget {
+  const _StickyDayChip({required this.day});
+  final int day;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: colorScheme.primary.withAlpha(30),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: colorScheme.primary.withAlpha(70)),
+      ),
+      child: Text(
+        'Day $day',
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: colorScheme.primary,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
     );
   }
 }

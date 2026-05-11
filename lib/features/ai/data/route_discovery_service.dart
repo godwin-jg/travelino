@@ -40,6 +40,12 @@ class RouteDiscoveryService {
   static const _defaultProbeIntervalKm = 50.0;
   static const _denseProbeIntervalKm = 30.0;
   static const _skipOriginRadiusKm = 10.0;
+  static const _maxBalancedPlaces = 48;
+  static const _maxCategoryShare = 0.30;
+  static const _maxCategoryAbsolute = 10;
+  static const _distanceSoftCapKm = 20.0;
+  static const _localShare = 0.25;
+  static const _minLocalPlaces = 4;
 
   /// Maximum number of concurrent Places API requests in flight at once.
   ///
@@ -167,24 +173,120 @@ class RouteDiscoveryService {
       await _runBounded(tasks, _maxConcurrentRequests);
     }
 
-    final places = placeMap.values.toList()
-      ..sort((a, b) {
-        if (a.isMustVisit && !b.isMustVisit) return -1;
-        if (!a.isMustVisit && b.isMustVisit) return 1;
-        return (b.rating ?? 0).compareTo(a.rating ?? 0);
-      });
-
-    // Cap results to avoid excessive memory from images and markers
-    const maxPlaces = 80;
-    if (places.length > maxPlaces) {
-      places.removeRange(maxPlaces, places.length);
-    }
+    final places = _rankAndBalancePlaces(
+      placeMap.values.toList(),
+      vibeTags: vibeTags,
+    );
 
     // Places start deselected — the user opts in by tapping each one.
     // (We used to auto-select isMustVisit here, but it made the map feel
     // pre-decided and fought the Google Maps-style "tap to add" mental model.)
 
     return RouteDiscoveryResult(routes: routes, places: places);
+  }
+
+  List<DiscoveredPlace> _rankAndBalancePlaces(
+    List<DiscoveredPlace> candidates, {
+    required List<String> vibeTags,
+  }) {
+    if (candidates.isEmpty) return const [];
+
+    final maxPlaces = min(_maxBalancedPlaces, candidates.length);
+    final maxPerCategory = min(
+      _maxCategoryAbsolute,
+      max(4, (maxPlaces * _maxCategoryShare).ceil()),
+    );
+
+    final scored = candidates
+        .map((p) => (place: p, score: _placeScore(p, vibeTags)))
+        .toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+
+    final selected = <DiscoveredPlace>[];
+    final categoryCounts = <String, int>{};
+    final selectedIds = <String>{};
+
+    // Keep Local mode useful: reserve a portion of slots for local gems.
+    final localCandidates = scored.where((e) => e.place.isLocal).toList();
+    final offbeatBoost = vibeTags.any((v) => v.toLowerCase() == 'offbeat');
+    final localTargetShare = offbeatBoost ? 0.35 : _localShare;
+    final localTarget = min(
+      localCandidates.length,
+      max(_minLocalPlaces, (maxPlaces * localTargetShare).round()),
+    );
+
+    for (final entry in localCandidates) {
+      if (selected.length >= localTarget) break;
+      final category = entry.place.displayCategory;
+      final used = categoryCounts[category] ?? 0;
+      if (used >= maxPerCategory) continue;
+      selected.add(entry.place);
+      selectedIds.add(entry.place.placeId);
+      categoryCounts[category] = used + 1;
+    }
+
+    for (final entry in scored) {
+      if (selected.length >= maxPlaces) break;
+      if (selectedIds.contains(entry.place.placeId)) continue;
+      final category = entry.place.displayCategory;
+      final used = categoryCounts[category] ?? 0;
+      if (used >= maxPerCategory) continue;
+      selected.add(entry.place);
+      selectedIds.add(entry.place.placeId);
+      categoryCounts[category] = used + 1;
+    }
+
+    if (selected.length < maxPlaces) {
+      for (final entry in scored) {
+        if (selected.length >= maxPlaces) break;
+        if (selectedIds.contains(entry.place.placeId)) continue;
+        selected.add(entry.place);
+        selectedIds.add(entry.place.placeId);
+      }
+    }
+
+    return selected;
+  }
+
+  double _placeScore(DiscoveredPlace place, List<String> vibeTags) {
+    final ratingNorm = ((place.rating ?? 0) / 5.0).clamp(0.0, 1.0);
+    final reviews = (place.userRatingsTotal ?? 0).toDouble();
+    final reviewsNorm = (log(1 + reviews) / log(1 + 5000)).clamp(0.0, 1.0);
+    final distanceNorm =
+        (1 - (place.distanceFromRouteKm / _distanceSoftCapKm)).clamp(0.0, 1.0);
+
+    final vibeBoost = _matchesVibe(place, vibeTags) ? 1.0 : 0.0;
+    final openNow = place.openNow == null
+        ? 0.5
+        : (place.openNow! ? 1.0 : 0.0);
+    final mustVisitBonus = place.isMustVisit ? 0.08 : 0.0;
+
+    return 0.35 * distanceNorm +
+        0.30 * ratingNorm +
+        0.20 * reviewsNorm +
+        0.10 * vibeBoost +
+        0.05 * openNow +
+        mustVisitBonus;
+  }
+
+  bool _matchesVibe(DiscoveredPlace place, List<String> vibeTags) {
+    if (vibeTags.isEmpty) return false;
+    final normalized = vibeTags.map((v) => v.toLowerCase()).toSet();
+    final category = place.category ?? '';
+
+    if (normalized.contains('spiritual') && category == 'temple') return true;
+    if (normalized.contains('heritage') && category == 'landmark') return true;
+    if (normalized.contains('adventure') &&
+        (category == 'nature' || category == 'park')) {
+      return true;
+    }
+    if (normalized.contains('scenic') &&
+        (category == 'nature' || category == 'viewpoint' || category == 'park')) {
+      return true;
+    }
+    if (normalized.contains('offbeat') && place.isLocal) return true;
+    if (normalized.contains('foodie') && category == 'poi') return true;
+    return false;
   }
 
   void _processPlace(

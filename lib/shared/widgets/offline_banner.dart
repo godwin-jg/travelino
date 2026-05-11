@@ -11,7 +11,7 @@ class OfflineBanner extends ConsumerWidget {
     final isOffline = connectivity.when(
       data: (online) => !online,
       loading: () => false,
-      error: (e, st) => true,
+      error: (e, st) => false,
     );
 
     return AnimatedSize(

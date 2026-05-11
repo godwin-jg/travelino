@@ -19,6 +19,16 @@ class AIRepository {
   final SupabaseClient _client;
   static const _maxPlacesForStreaming = 30;
 
+  DateTime _effectiveDepartureTime(Trip trip) {
+    if (trip.startedAt != null) return trip.startedAt!;
+    final now = DateTime.now();
+    var fallback = DateTime(now.year, now.month, now.day, 7, 0);
+    if (!fallback.isAfter(now)) {
+      fallback = fallback.add(const Duration(days: 1));
+    }
+    return fallback;
+  }
+
   Map<String, dynamic>? _buildVehicleMap(Vehicle? vehicle) {
     if (vehicle == null) return null;
     return {
@@ -95,7 +105,7 @@ class AIRepository {
         vehicle: vehicleMap,
         vibeTags: vTags,
         stayPreference: trip.stayPreference,
-        travelDate: trip.startedAt ?? DateTime.now(),
+        travelDate: _effectiveDepartureTime(trip),
       );
 
       await for (final chunk in rawStream) {
@@ -398,7 +408,7 @@ class AIRepository {
       vehicle: vehicleMap,
       vibeTags: vibeTags,
       stayPreference: trip.stayPreference,
-      travelDate: trip.startedAt ?? DateTime.now(),
+      travelDate: _effectiveDepartureTime(trip),
     );
   }
 
@@ -542,7 +552,7 @@ class AIRepository {
       vehicle: vehicleMap,
       vibeTags: vibeTags.isNotEmpty ? vibeTags : trip.vibeTags,
       stayPreference: trip.stayPreference,
-      travelDate: trip.startedAt ?? DateTime.now(),
+      travelDate: _effectiveDepartureTime(trip),
     );
 
     await _client

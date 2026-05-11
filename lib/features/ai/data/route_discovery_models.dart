@@ -36,13 +36,12 @@ class DiscoveredPlace {
       (userRatingsTotal != null && userRatingsTotal! >= 500);
 
   /// "Local" = hidden gems: few reviews, or unrated.
-  /// Threshold is intentionally low (100) because Places API biases toward
-  /// popular results — 500 would classify almost all returned places as local,
-  /// leaving the tourist tab empty.
+  /// Threshold is tuned to keep Local mode useful even when Places results
+  /// are popularity-biased toward mainstream venues.
   bool get isLocal =>
       (rating == null) ||
       (userRatingsTotal == null) ||
-      (userRatingsTotal! < 100);
+      (userRatingsTotal! < 250);
 
   /// Popularity score for sorting within categories
   double get popularityScore =>

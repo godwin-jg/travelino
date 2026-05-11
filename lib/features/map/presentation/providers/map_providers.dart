@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/constants/app_constants.dart';
+import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 
@@ -69,4 +71,79 @@ final selectedRouteIndexProvider = StateProvider<int>((ref) => 0);
 
 final mapTypeProvider = StateProvider<MapType>((ref) => MapType.normal);
 
-final showPriceTagsProvider = StateProvider<bool>((ref) => true);
+class StopTravelEstimate {
+  const StopTravelEstimate({
+    required this.durationText,
+    required this.distanceText,
+    required this.durationMinutes,
+  });
+
+  final String durationText;
+  final String distanceText;
+  final int durationMinutes;
+}
+
+typedef StopTravelEstimateQuery = ({
+  String tripId,
+  double? originLat,
+  double? originLng,
+});
+
+final stopTravelEstimatesProvider =
+    FutureProvider.family<Map<String, StopTravelEstimate>, StopTravelEstimateQuery>(
+  (ref, query) async {
+    final stops = await ref.watch(tripStopsProvider(query.tripId).future);
+    if (stops.isEmpty) return const {};
+
+    final selected = stops.where((s) => s.isSelected).toList()
+      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    if (selected.isEmpty) return const {};
+
+    final originLat = query.originLat;
+    final originLng = query.originLng;
+    if (originLat == null || originLng == null) return const {};
+
+    final destinationLatLng =
+        selected.map((s) => LatLng(s.lat, s.lng)).toList(growable: false);
+    final directions = ref.read(directionsServiceProvider);
+    final locationService = ref.read(locationServiceProvider);
+
+    try {
+      final estimates = await directions.getTravelEstimates(
+        origin: LatLng(originLat, originLng),
+        destinations: destinationLatLng,
+      );
+
+      final byStopId = <String, StopTravelEstimate>{};
+      for (var i = 0; i < selected.length && i < estimates.length; i++) {
+        final estimate = estimates[i];
+        if (estimate == null) continue;
+        byStopId[selected[i].id] = StopTravelEstimate(
+          durationText: estimate.durationText,
+          distanceText: estimate.distanceText,
+          durationMinutes: estimate.durationMinutes,
+        );
+      }
+      if (byStopId.isNotEmpty) return byStopId;
+    } catch (_) {
+      // Fall through to heuristic estimate if Distance Matrix is unavailable.
+    }
+
+    // Heuristic fallback to keep the UI populated when API quota/network fails.
+    const avgSpeedKmh = 45.0;
+    final fallback = <String, StopTravelEstimate>{};
+    for (final stop in selected) {
+      final km =
+          locationService.calculateDistance(originLat, originLng, stop.lat, stop.lng);
+      final mins = ((km / avgSpeedKmh) * 60).round().clamp(1, 24 * 60);
+      fallback[stop.id] = StopTravelEstimate(
+        durationText: mins >= 60
+            ? '${mins ~/ 60}h ${mins % 60}m'
+            : '${mins}m',
+        distanceText: km >= 1 ? '${km.toStringAsFixed(1)} km' : '${(km * 1000).round()} m',
+        durationMinutes: mins,
+      );
+    }
+    return fallback;
+  },
+);

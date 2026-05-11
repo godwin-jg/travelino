@@ -60,8 +60,6 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
     final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
     final replanState = ref.watch(replanProvider(widget.tripId));
@@ -127,207 +125,87 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             return _EmptyState(tripId: widget.tripId);
           }
 
-          return Column(
-            children: [
-              // Stats header
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Row(
-                  children: [
-                    if (totalDist != null)
-                      Expanded(
-                        child: _StatPill(
-                          icon: Icons.straighten_rounded,
-                          value: '${totalDist.toStringAsFixed(0)} km',
-                          label: 'Distance',
-                          color: colorScheme.primaryContainer,
-                          onColor: colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                    if (totalDist != null) const SizedBox(width: 8),
-                    if (totalTripHrs != null)
-                      Expanded(
-                        child: _StatPill(
-                          icon: Icons.schedule_rounded,
-                          value: '${totalTripHrs.toStringAsFixed(1)}h',
-                          label: 'Duration',
-                          color: colorScheme.secondaryContainer,
-                          onColor: colorScheme.onSecondaryContainer,
-                        ),
-                      ),
-                    if (totalTripHrs != null && totalCost != null) const SizedBox(width: 8),
-                    if (totalCost != null)
-                      Expanded(
-                        child: _StatPill(
-                          icon: Icons.account_balance_wallet_rounded,
-                          value: '₹${totalCost.toStringAsFixed(0)}',
-                          label: 'Est. Cost',
-                          color: colorScheme.tertiaryContainer,
-                          onColor: colorScheme.onTertiaryContainer,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+          final overview = _PlanOverviewHeader(
+            totalDist: totalDist,
+            totalTripHrs: totalTripHrs,
+            totalCost: totalCost,
+            summary: summary,
+          );
+          final actions = _BottomActions(
+            isApplying: _isApplying,
+            isPlanSaved: isPlanSaved,
+            canReplan: isPlanSaved && userPos != null,
+            isReplanning: replanState.isLoading,
+            isSticky: false,
+            onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
+            onApply: () => _applyPlan(trip),
+            onRegenerate: () {
+              final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
+              final stops = stopsAsync.valueOrNull ?? [];
+              final vehiclesAsync = ref.read(vehiclesProvider);
+              Vehicle? vehicle;
+              if (trip.vehicleId != null) {
+                vehicle = vehiclesAsync.whenOrNull(
+                  data: (vehicles) {
+                    try {
+                      return vehicles.firstWhere((v) => v.id == trip.vehicleId);
+                    } catch (_) {
+                      return null;
+                    }
+                  },
+                );
+              }
+              context.push(
+                '/trip/${widget.tripId}/discover',
+                extra: {
+                  'trip': trip,
+                  'stops': stops,
+                  'vehicle': vehicle,
+                },
+              );
+            },
+            onReplanFromHere: () {
+              final selected = allStops.where((s) => s.isSelected).toList();
+              if (userPos == null || selected.isEmpty) return;
+              final vehicle = ref.read(vehiclesProvider).valueOrNull?.isNotEmpty == true
+                  ? ref.read(vehiclesProvider).value!.first
+                  : null;
+              ref.read(replanProvider(widget.tripId).notifier).replan(
+                    trip: trip,
+                    remainingStops: selected,
+                    currentPos: userPos,
+                    vehicle: vehicle,
+                  );
+            },
+          );
 
-              if (summary != null && summary.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withAlpha(40),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: colorScheme.primary.withAlpha(40)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.auto_awesome, size: 16, color: colorScheme.primary),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            summary,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+          if (timeline.isNotEmpty) {
+            return _DayGroupedTimeline(
+              timeline: timeline.cast<Map<String, dynamic>>(),
+              recommendedDays: itinerary['recommended_days'] as int? ?? 1,
+              topContent: overview,
+              footer: actions,
+            );
+          }
 
-              // Timeline list — grouped by day
-              Expanded(
-                child: timeline.isNotEmpty
-                    ? _DayGroupedTimeline(
-                        timeline: timeline.cast<Map<String, dynamic>>(),
-                        recommendedDays: itinerary['recommended_days'] as int? ?? 1,
-                        footer: _BottomActions(
-                          isApplying: _isApplying,
-                          isPlanSaved: isPlanSaved,
-                          canReplan: isPlanSaved && userPos != null,
-                          isReplanning: replanState.isLoading,
-                          isSticky: false,
-                          onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
-                          onApply: () => _applyPlan(trip),
-                          onRegenerate: () {
-                            final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
-                            final stops = stopsAsync.valueOrNull ?? [];
-                            final vehiclesAsync = ref.read(vehiclesProvider);
-                            Vehicle? vehicle;
-                            if (trip.vehicleId != null) {
-                              vehicle = vehiclesAsync.whenOrNull(
-                                data: (vehicles) {
-                                  try {
-                                    return vehicles.firstWhere((v) => v.id == trip.vehicleId);
-                                  } catch (_) {
-                                    return null;
-                                  }
-                                },
-                              );
-                            }
-                            context.push(
-                              '/trip/${widget.tripId}/discover',
-                              extra: {
-                                'trip': trip,
-                                'stops': stops,
-                                'vehicle': vehicle,
-                              },
-                            );
-                          },
-                          onReplanFromHere: () {
-                            final selected = allStops.where((s) => s.isSelected).toList();
-                            if (userPos == null || selected.isEmpty) return;
-                            final vehicle = ref
-                                    .read(vehiclesProvider)
-                                    .valueOrNull
-                                    ?.isNotEmpty ==
-                                true
-                                ? ref.read(vehiclesProvider).value!.first
-                                : null;
-                            ref.read(replanProvider(widget.tripId).notifier).replan(
-                                  trip: trip,
-                                  remainingStops: selected,
-                                  currentPos: userPos,
-                                  vehicle: vehicle,
-                                );
-                          },
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                        itemCount: legacyStops.length + 1,
-                        itemBuilder: (context, index) {
-                          if (index == legacyStops.length) {
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 16),
-                              child: _BottomActions(
-                                isApplying: _isApplying,
-                                isPlanSaved: isPlanSaved,
-                                canReplan: isPlanSaved && userPos != null,
-                                isReplanning: replanState.isLoading,
-                                isSticky: false,
-                                onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
-                                onApply: () => _applyPlan(trip),
-                                onRegenerate: () {
-                                  final stopsAsync = ref.read(tripStopsProvider(widget.tripId));
-                                  final stops = stopsAsync.valueOrNull ?? [];
-                                  final vehiclesAsync = ref.read(vehiclesProvider);
-                                  Vehicle? vehicle;
-                                  if (trip.vehicleId != null) {
-                                    vehicle = vehiclesAsync.whenOrNull(
-                                      data: (vehicles) {
-                                        try {
-                                          return vehicles.firstWhere((v) => v.id == trip.vehicleId);
-                                        } catch (_) {
-                                          return null;
-                                        }
-                                      },
-                                    );
-                                  }
-                                  context.push(
-                                    '/trip/${widget.tripId}/discover',
-                                    extra: {
-                                      'trip': trip,
-                                      'stops': stops,
-                                      'vehicle': vehicle,
-                                    },
-                                  );
-                                },
-                                onReplanFromHere: () {
-                                  final selected = allStops.where((s) => s.isSelected).toList();
-                                  if (userPos == null || selected.isEmpty) return;
-                                  final vehicle = ref
-                                          .read(vehiclesProvider)
-                                          .valueOrNull
-                                          ?.isNotEmpty ==
-                                      true
-                                      ? ref.read(vehiclesProvider).value!.first
-                                      : null;
-                                  ref.read(replanProvider(widget.tripId).notifier).replan(
-                                        trip: trip,
-                                        remainingStops: selected,
-                                        currentPos: userPos,
-                                        vehicle: vehicle,
-                                      );
-                                },
-                              ),
-                            );
-                          }
-                          final stop = legacyStops[index] as Map<String, dynamic>;
-                          return _LegacyTimelineItem(
-                            stop: stop,
-                            index: index,
-                            isLast: index == legacyStops.length - 1,
-                          );
-                        },
-                      ),
-              ),
-
-            ],
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+            itemCount: legacyStops.length + 2,
+            itemBuilder: (context, index) {
+              if (index == 0) return overview;
+              if (index == legacyStops.length + 1) {
+                return Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: actions,
+                );
+              }
+              final stop = legacyStops[index - 1] as Map<String, dynamic>;
+              return _LegacyTimelineItem(
+                stop: stop,
+                index: index - 1,
+                isLast: index == legacyStops.length,
+              );
+            },
           );
         },
       ),
@@ -381,6 +259,99 @@ class _StatPill extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PlanOverviewHeader extends StatelessWidget {
+  const _PlanOverviewHeader({
+    required this.totalDist,
+    required this.totalTripHrs,
+    required this.totalCost,
+    required this.summary,
+  });
+
+  final num? totalDist;
+  final num? totalTripHrs;
+  final num? totalCost;
+  final String? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            children: [
+              if (totalDist != null)
+                Expanded(
+                  child: _StatPill(
+                    icon: Icons.straighten_rounded,
+                    value: '${totalDist!.toStringAsFixed(0)} km',
+                    label: 'Distance',
+                    color: colorScheme.primaryContainer,
+                    onColor: colorScheme.onPrimaryContainer,
+                  ),
+                ),
+              if (totalDist != null) const SizedBox(width: 8),
+              if (totalTripHrs != null)
+                Expanded(
+                  child: _StatPill(
+                    icon: Icons.schedule_rounded,
+                    value: '${totalTripHrs!.toStringAsFixed(1)}h',
+                    label: 'Duration',
+                    color: colorScheme.secondaryContainer,
+                    onColor: colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              if (totalTripHrs != null && totalCost != null)
+                const SizedBox(width: 8),
+              if (totalCost != null)
+                Expanded(
+                  child: _StatPill(
+                    icon: Icons.account_balance_wallet_rounded,
+                    value: '₹${totalCost!.toStringAsFixed(0)}',
+                    label: 'Est. Cost',
+                    color: colorScheme.tertiaryContainer,
+                    onColor: colorScheme.onTertiaryContainer,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (summary != null && summary!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colorScheme.primaryContainer.withAlpha(40),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: colorScheme.primary.withAlpha(40)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.auto_awesome, size: 16, color: colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      summary!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -727,11 +698,13 @@ class _DayGroupedTimeline extends StatelessWidget {
   const _DayGroupedTimeline({
     required this.timeline,
     required this.recommendedDays,
+    required this.topContent,
     required this.footer,
   });
 
   final List<Map<String, dynamic>> timeline;
   final int recommendedDays;
+  final Widget topContent;
   final Widget footer;
 
   @override
@@ -749,6 +722,7 @@ class _DayGroupedTimeline extends StatelessWidget {
     final multiDay = recommendedDays > 1 && days.length > 1;
 
     final slivers = <Widget>[
+      SliverToBoxAdapter(child: topContent),
       const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.lg)),
     ];
 

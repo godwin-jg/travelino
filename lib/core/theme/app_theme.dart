@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/ui/radii.dart';
 import 'package:travelino/core/ui/spacing.dart';
 
-final themeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
+final themeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 class AppTheme {
   AppTheme._();
@@ -307,6 +307,8 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: AppRadii.brMd),
+        // Keep snackbars clear of sticky bottom CTAs / nav bars.
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
         backgroundColor: isDark ? const Color(0xFF2B2F33) : darkGreen,
         contentTextStyle: const TextStyle(color: Colors.white),
       ),

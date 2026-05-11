@@ -115,7 +115,7 @@ class CustomMarkerPainter {
   }) async {
     final label = name.length > 20 ? '${name.substring(0, 17)}...' : name;
     final accentColor = isSelected ? AppTheme.limeGreen : categoryColor(category);
-    final textColor = isSelected ? AppTheme.darkGreen : AppTheme.darkGreen;
+    final textColor = Colors.white;
 
     final dps = devicePixelRatio * scale;
     final dotSize = 8.0 * dps;
@@ -129,20 +129,8 @@ class CustomMarkerPainter {
         text: label,
         style: TextStyle(
           color: textColor,
-          fontSize: 10 * dps,
+          fontSize: 9.2 * dps,
           fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-          shadows: [
-            Shadow(
-              color: Colors.white.withAlpha(200),
-              offset: Offset.zero,
-              blurRadius: 3.5 * dps,
-            ),
-            Shadow(
-              color: Colors.white,
-              offset: Offset.zero,
-              blurRadius: 1.5 * dps,
-            ),
-          ],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -204,6 +192,30 @@ class CustomMarkerPainter {
       paddingV + (namePainter.height / 2),
     );
 
+    // ── Name row background chip (improves readability over map labels) ──
+    final nameChipRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        paddingH * 0.35,
+        paddingV * 0.35,
+        nameRowWidth + paddingH * 1.3,
+        namePainter.height + paddingV * 1.25,
+      ),
+      Radius.circular(8.0 * dps),
+    );
+    canvas.drawRRect(
+      nameChipRect,
+      Paint()..color = const Color(0xD9161A2E),
+    );
+    canvas.drawRRect(
+      nameChipRect,
+      Paint()
+        ..color = isSelected
+            ? accentColor.withAlpha(180)
+            : Colors.white.withAlpha(70)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7 * dps,
+    );
+
     if (isSelected) {
       canvas.drawCircle(
         dotCenter,
@@ -222,7 +234,7 @@ class CustomMarkerPainter {
     // ── Subtitle chip ─────────────────────────────────────────────────────
     if (hasSubtitle && chipTextPainter != null) {
       final chipY = paddingV + namePainter.height + chipGap;
-      // Center the chip under the name row
+      // Left-align chip with name text to avoid visual jitter.
       final chipX = textX;
 
       // Frosted dark background pill

@@ -17,6 +17,7 @@ import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/shared/widgets/bottom_action_bar.dart';
 import 'package:travelino/shared/widgets/travel_button.dart';
 
 class RouteDiscoveryScreen extends ConsumerStatefulWidget {
@@ -546,41 +547,33 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                           ),
                         ),
 
-                        // Bulk select actions for the active category.
-                        if (_activeCategory != null && filteredPlaces.isNotEmpty)
+                        // Bulk select / deselect for the visible list (All or a category).
+                        if (filteredPlaces.isNotEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  TextButton(
-                                    onPressed: () {
-                                      final ids =
-                                          filteredPlaces.map((p) => p.placeId).toSet();
-                                      ref
-                                          .read(selectedPlacesProvider.notifier)
-                                          .setSelectionWhere(
-                                            (p) => ids.contains(p.placeId),
-                                            true,
-                                          );
-                                    },
-                                    child: const Text('Select all'),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: () {
+                                    final ids = filteredPlaces
+                                        .map((p) => p.placeId)
+                                        .toSet();
+                                    final allSelected = filteredPlaces
+                                        .every((p) => p.isSelected);
+                                    ref
+                                        .read(selectedPlacesProvider.notifier)
+                                        .setSelectionWhere(
+                                          (p) => ids.contains(p.placeId),
+                                          !allSelected,
+                                        );
+                                  },
+                                  child: Text(
+                                    filteredPlaces.every((p) => p.isSelected)
+                                        ? 'Deselect all'
+                                        : 'Select all',
                                   ),
-                                  TextButton(
-                                    onPressed: () {
-                                      final ids =
-                                          filteredPlaces.map((p) => p.placeId).toSet();
-                                      ref
-                                          .read(selectedPlacesProvider.notifier)
-                                          .setSelectionWhere(
-                                            (p) => ids.contains(p.placeId),
-                                            false,
-                                          );
-                                    },
-                                    child: const Text('Deselect all'),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -687,29 +680,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                    child: Container(
-                      padding: EdgeInsets.fromLTRB(
-                        20,
-                        14,
-                        20,
-                        MediaQuery.of(context).padding.bottom + 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surface.withAlpha(220),
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colorScheme.shadow.withAlpha(20),
-                            blurRadius: 16,
-                            offset: const Offset(0, -4),
-                          ),
-                        ],
-                      ),
-                      child: Row(
+                child: BottomActionBar(
+                  floating: true,
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                  child: Row(
                         children: [
                           // Tap to expand sheet
                           Expanded(
@@ -785,7 +759,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             label: 'Generate Plan',
                             icon: Icons.auto_awesome_rounded,
                             variant: TravelButtonVariant.primary,
-                            size: TravelButtonSize.medium,
+                            size: TravelButtonSize.large,
                             onPressed: selectedCount > 0
                                 ? () {
                                     final selected = ref
@@ -824,8 +798,6 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                           ),
                         ],
                       ),
-                    ),
-                  ),
                 ),
               ),
             ],
