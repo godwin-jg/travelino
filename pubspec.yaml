@@ -64,7 +64,7 @@ dev_dependencies:
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/logo/logo_transparent.png"
+  image_path: "assets/logo/logo.png"
   min_sdk_android: 21
 
 flutter:

@@ -155,6 +155,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: _VibeConnectedSwitcher(
                 selectedVibe: selectedVibe,
+                searchLabel: searchLocation?.label,
                 onChanged: (vibeName) =>
                     ref.read(selectedExploreVibeProvider.notifier).state =
                         vibeName,
@@ -178,8 +179,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   const SizedBox(width: 8),
                   Text(
                     selectedVibe != null
-                        ? '$selectedVibe near you'
-                        : 'Near you',
+                        ? '$selectedVibe near ${searchLocation?.label ?? 'you'}'
+                        : 'Near ${searchLocation?.label ?? 'you'}',
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -432,9 +433,11 @@ class _VibeConnectedSwitcher extends StatelessWidget {
   const _VibeConnectedSwitcher({
     required this.selectedVibe,
     required this.onChanged,
+    this.searchLabel,
   });
 
   final String? selectedVibe;
+  final String? searchLabel;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -452,9 +455,10 @@ class _VibeConnectedSwitcher extends StatelessWidget {
 
     final heroVibe = activeVibe ?? _vibes[2]; // scenic fallback for "All"
     final heroTitle = activeVibe?.name ?? 'All vibes';
+    final nearLabel = searchLabel ?? 'you';
     final heroSubtitle = activeVibe == null
-        ? 'Discover places across every vibe near you'
-        : 'Showing ${activeVibe.name.toLowerCase()} places near you';
+        ? 'Discover places across every vibe near $nearLabel'
+        : 'Showing ${activeVibe.name.toLowerCase()} places near $nearLabel';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

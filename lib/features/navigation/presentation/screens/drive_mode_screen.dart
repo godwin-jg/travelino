@@ -216,6 +216,14 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
         ),
         title: const Text('Navigation'),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.map_rounded),
+            tooltip: 'View map',
+            onPressed: () => context.push('/trip/${widget.tripId}/map'),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -258,6 +266,15 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                   : selectedStops;
 
               final waypointsInLeg = activeLeg?.waypoints.length ?? 0;
+              final allStopsVisited = selectedStops.every(
+                (s) => _visitedStops.contains(s.id),
+              );
+              // Segment is "done" if every stop in it is manually ticked,
+              // even if Maps was never launched for this leg.
+              final segmentAllVisited = segmentStopIds.isNotEmpty &&
+                  segmentStopIds.every(_visitedStops.contains);
+              final canContinueToNext =
+                  _lastLaunchedLegIndex >= activeLegIndex || segmentAllVisited;
 
               return Column(
                 children: [
@@ -506,54 +523,96 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                   ),
                   if (legs.length > 1) ...[
                     const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.tonalIcon(
-                        onPressed: (_lastLaunchedLegIndex >= activeLegIndex &&
-                                activeLegIndex < legs.length - 1)
-                            ? () async {
-                                final nextIndex = activeLegIndex + 1;
-                                final nextLeg = legs[nextIndex];
-                                setState(() => _activeLegIndex = nextIndex);
-                                await _launchGoogleMapsSegment(
-                                  nextLeg,
-                                  segmentIndex: nextIndex,
-                                );
-                              }
-                            : null,
-                        icon: const Icon(Icons.skip_next_rounded, size: 20),
-                        label: Text(
-                          activeLegIndex < legs.length - 1
-                              ? 'Continue to next segment'
-                              : 'You are on the final segment',
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(
+                        children: [
+                          if (activeLegIndex > 0) ...[
+                            FilledButton.tonalIcon(
+                              onPressed: () => setState(
+                                  () => _activeLegIndex = activeLegIndex - 1),
+                              icon: const Icon(Icons.arrow_back_rounded,
+                                  size: 18),
+                              label: const Text('Previous'),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: activeLegIndex < legs.length - 1
+                                ? FilledButton.tonalIcon(
+                                    onPressed: canContinueToNext
+                                        ? () async {
+                                            final nextIndex = activeLegIndex + 1;
+                                            final nextLeg = legs[nextIndex];
+                                            setState(() =>
+                                                _activeLegIndex = nextIndex);
+                                            await _launchGoogleMapsSegment(
+                                              nextLeg,
+                                              segmentIndex: nextIndex,
+                                            );
+                                          }
+                                        : null,
+                                    icon: const Icon(Icons.skip_next_rounded,
+                                        size: 20),
+                                    label:
+                                        const Text('Continue to next segment'),
+                                  )
+                                : FilledButton.icon(
+                                    onPressed: allStopsVisited
+                                        ? () async {
+                                            final messenger =
+                                                ScaffoldMessenger.of(context);
+                                            final router = GoRouter.of(context);
+                                            await ref
+                                                .read(tripPlanningProvider(
+                                                        widget.tripId)
+                                                    .notifier)
+                                                .updateTripStatus('completed');
+                                            if (!mounted) return;
+                                            messenger.showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                    'Trip marked as complete!'),
+                                              ),
+                                            );
+                                            router.pop();
+                                          }
+                                        : null,
+                                    icon: const Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 20),
+                                    label: const Text('Mark trip complete'),
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                  if (legs.length > 1 &&
-                      _lastLaunchedLegIndex < activeLegIndex)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        'Start this segment in Google Maps to unlock the next one.',
+                    if (!allStopsVisited &&
+                        activeLegIndex == legs.length - 1) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Check off all stops to complete the trip.',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.labelSmall
                             ?.copyWith(color: colorScheme.onSurfaceVariant),
                       ),
-                    ),
-                  if (legs.length > 1 && activeLegIndex > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => setState(
-                              () => _activeLegIndex = activeLegIndex - 1),
-                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                          label: const Text('Previous segment'),
+                    ],
+                    if (activeLegIndex < legs.length - 1 &&
+                        _lastLaunchedLegIndex < activeLegIndex) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        segmentAllVisited
+                            ? 'All stops marked — tap Continue to start the next segment.'
+                            : 'Start this segment in Google Maps to unlock the next one.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: segmentAllVisited
+                              ? colorScheme.primary
+                              : colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ),
+                    ],
+                  ],
                 ],
               );
             },

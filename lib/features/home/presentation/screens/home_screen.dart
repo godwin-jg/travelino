@@ -11,6 +11,8 @@ import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -148,14 +150,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
             ),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.add_rounded),
-                tooltip: 'New trip',
-                onPressed: () => context.push('/trip/new'),
-              ),
-              const SizedBox(width: 4),
-            ],
+            actions: const [],
           ),
 
           // Hero Search Section
@@ -898,7 +893,7 @@ class _SearchCardState extends State<_SearchCard> {
                   : const Icon(Icons.travel_explore_rounded, size: 20),
               label: Text(widget.isStartResolvingLocation
                   ? 'Getting location…'
-                  : 'Find Places on Route'),
+                  : 'Discover your route'),
             ),
           ),
         ],
@@ -1135,7 +1130,27 @@ class AnimatedBuilder extends StatelessWidget {
         return Transform.scale(scale: value, child: child);
       },
       child: GestureDetector(
-        onTap: () => context.push('/trip/${photo.tripId}'),
+        onTap: () {
+          if (photo.placeId != null) {
+            showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => PlaceDetailSheet(
+                place: DiscoveredPlace(
+                  placeId: photo.placeId!,
+                  name: photo.placeName,
+                  lat: photo.lat,
+                  lng: photo.lng,
+                  onRouteIndices: const [],
+                  distanceFromRouteKm: 0,
+                ),
+              ),
+            );
+          } else {
+            context.push('/trip/${photo.tripId}');
+          }
+        },
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(

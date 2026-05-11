@@ -15,6 +15,7 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
     required this.onAddPlace,
     required this.userLat,
     required this.userLng,
+    this.onClose,
   });
 
   final double lat;
@@ -22,6 +23,7 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
   final void Function(Map<String, dynamic> place) onAddPlace;
   final double userLat;
   final double userLng;
+  final VoidCallback? onClose;
 
   @override
   ConsumerState<NearbyPlacesSheet> createState() => _NearbyPlacesSheetState();
@@ -117,11 +119,20 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                     Icon(Icons.explore_outlined,
                         color: colorScheme.primary, size: 22),
                     const SizedBox(width: 8),
-                    Text(
-                      'Nearby Places',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        'Nearby Places',
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
                     ),
+                    if (widget.onClose != null)
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: widget.onClose,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                      ),
                   ],
                 ),
               ),

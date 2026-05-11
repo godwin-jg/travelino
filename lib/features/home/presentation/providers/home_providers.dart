@@ -13,8 +13,15 @@ final recentTripsProvider = FutureProvider<List<Trip>>((ref) async {
   return repo.getRecentTrips(limit: 20);
 });
 
-/// Photo slideshow data: pairs of (photoUrl, placeName) from all trips' stops.
-typedef PlacePhoto = ({String url, String placeName, String tripId});
+/// Photo slideshow data for the home screen discovered-places carousel.
+typedef PlacePhoto = ({
+  String url,
+  String placeName,
+  String tripId,
+  String? placeId,
+  double lat,
+  double lng,
+});
 
 final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
   final trips = await ref.watch(recentTripsProvider.future);
@@ -31,6 +38,9 @@ final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
           url: stop.photoUrls.first,
           placeName: stop.name,
           tripId: trip.id,
+          placeId: stop.placeId,
+          lat: stop.lat,
+          lng: stop.lng,
         ));
         if (photos.length >= 15) return photos;
         continue;
@@ -54,6 +64,9 @@ final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
                 ),
                 placeName: stop.name,
                 tripId: trip.id,
+                placeId: stop.placeId,
+                lat: stop.lat,
+                lng: stop.lng,
               ));
               if (photos.length >= 15) return photos;
             }

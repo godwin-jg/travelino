@@ -17,8 +17,6 @@ import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
-import 'package:travelino/shared/widgets/bottom_action_bar.dart';
-import 'package:travelino/shared/widgets/travel_button.dart';
 
 class RouteDiscoveryScreen extends ConsumerStatefulWidget {
   const RouteDiscoveryScreen({
@@ -677,127 +675,44 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
               // Bottom CTA
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: BottomActionBar(
-                  floating: true,
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-                  child: Row(
-                        children: [
-                          // Tap to expand sheet
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                _sheetController.animateTo(
-                                  0.45,
-                                  duration: const Duration(milliseconds: 350),
-                                  curve: Curves.easeOutCubic,
-                                );
+                left: 16,
+                right: 16,
+                bottom: MediaQuery.of(context).padding.bottom + 12,
+                child: _PlanBar(
+                  selectedCount: selectedCount,
+                  routeLabel: selectedRoute != null
+                      ? '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}'
+                      : null,
+                  onExpand: () => _sheetController.animateTo(
+                    0.45,
+                    duration: const Duration(milliseconds: 350),
+                    curve: Curves.easeOutCubic,
+                  ),
+                  onGenerate: selectedCount > 0
+                      ? () {
+                          final selected = ref
+                              .read(selectedPlacesProvider(widget.trip.id))
+                              .where(
+                                (p) =>
+                                    p.isSelected &&
+                                    p.onRouteIndices.contains(selectedRouteIdx),
+                              )
+                              .toList();
+                          if (exceedsTrip) {
+                            _showCapacityWarning(
+                              estDays: estDays,
+                              tripDays: widget.trip.durationDays!,
+                              selectedCount: selected.length,
+                              onProceed: () {
+                                Navigator.of(context).pop();
+                                _navigateToGenerator(result, selected, selectedRouteIdx);
                               },
-                              child: Row(
-                                children: [
-                                  // Stop count badge
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: selectedCount > 0
-                                          ? colorScheme.primary
-                                          : colorScheme.surfaceContainerHighest,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        '$selectedCount',
-                                        style: theme.textTheme.titleSmall?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          color: selectedCount > 0
-                                              ? Colors.white
-                                              : colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        selectedCount > 0
-                                            ? Text(
-                                                '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
-                                                style: theme.textTheme.labelLarge?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              )
-                                            : const _AnimeAwaitingText(),
-                                        if (selectedRoute != null)
-                                          Text(
-                                            '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}',
-                                            style: theme.textTheme.bodySmall?.copyWith(
-                                              color: colorScheme.onSurfaceVariant,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.keyboard_arrow_up_rounded,
-                                    size: 20,
-                                    color: colorScheme.onSurfaceVariant.withAlpha(120),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          TravelButton(
-                            label: 'Generate Plan',
-                            icon: Icons.auto_awesome_rounded,
-                            variant: TravelButtonVariant.primary,
-                            size: TravelButtonSize.large,
-                            onPressed: selectedCount > 0
-                                ? () {
-                                    final selected = ref
-                                        .read(selectedPlacesProvider(widget.trip.id))
-                                        .where(
-                                          (p) =>
-                                              p.isSelected &&
-                                              p.onRouteIndices.contains(
-                                                selectedRouteIdx,
-                                              ),
-                                        )
-                                        .toList();
-                                    if (exceedsTrip) {
-                                      _showCapacityWarning(
-                                        estDays: estDays,
-                                        tripDays: widget.trip.durationDays!,
-                                        selectedCount: selected.length,
-                                        onProceed: () {
-                                          Navigator.of(context).pop();
-                                          _navigateToGenerator(
-                                            result,
-                                            selected,
-                                            selectedRouteIdx,
-                                          );
-                                        },
-                                      );
-                                    } else {
-                                      _navigateToGenerator(
-                                        result,
-                                        selected,
-                                        selectedRouteIdx,
-                                      );
-                                    }
-                                  }
-                                : null,
-                          ),
-                        ],
-                      ),
+                            );
+                          } else {
+                            _navigateToGenerator(result, selected, selectedRouteIdx);
+                          }
+                        }
+                      : null,
                 ),
               ),
             ],
@@ -869,11 +784,13 @@ class _LoadingViewState extends State<_LoadingView>
             2;
     final distanceKm = 12742 * asin(sqrt(a));
 
-    // Base time + roughly 1 second per 50km
+    // Estimate based on actual work: probes × search types × avg call time,
+    // divided by concurrency cap. With smart pagination, avg call is ~1.2s
+    // (dense probes paginate at ~2.8s, sparse skip page 2 at ~0.4s).
+    // Formula: ceil(distKm/50) * 8 types * 1.2s / 5 concurrent ≈ probes * 1.9s
+    final numProbes = (distanceKm / 50).ceil().clamp(1, 30);
     setState(() {
-      _estimatedSeconds = 3 + (distanceKm / 50).ceil();
-      // Cap at reasonable maximums
-      if (_estimatedSeconds > 60) _estimatedSeconds = 60;
+      _estimatedSeconds = (numProbes * 2 + 5).clamp(8, 90);
     });
   }
 
@@ -2081,6 +1998,184 @@ class _HeroPlaceholder extends StatelessWidget {
           size: 48,
           color: cs.onSurfaceVariant.withAlpha(50),
         ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Modern plan bar — floating pill at the bottom of the discovery screen
+// ---------------------------------------------------------------------------
+class _PlanBar extends StatelessWidget {
+  const _PlanBar({
+    required this.selectedCount,
+    required this.onExpand,
+    required this.onGenerate,
+    this.routeLabel,
+  });
+
+  final int selectedCount;
+  final String? routeLabel;
+  final VoidCallback onExpand;
+  final VoidCallback? onGenerate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final hasSelection = selectedCount > 0;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withAlpha(30),
+            blurRadius: 24,
+            offset: const Offset(0, 6),
+          ),
+          if (hasSelection)
+            BoxShadow(
+              color: colorScheme.primary.withAlpha(25),
+              blurRadius: 20,
+              offset: const Offset(0, 4),
+            ),
+        ],
+        border: Border.all(
+          color: hasSelection
+              ? colorScheme.primary.withAlpha(40)
+              : colorScheme.outlineVariant.withAlpha(60),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          // ── Left tap area: count + info ──
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onExpand,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    // Animated count badge
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      switchInCurve: Curves.easeOutBack,
+                      switchOutCurve: Curves.easeIn,
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: anim,
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: Container(
+                        key: ValueKey(selectedCount),
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: hasSelection
+                              ? colorScheme.primary
+                              : colorScheme.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$selectedCount',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: hasSelection
+                                  ? colorScheme.onPrimary
+                                  : colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 250),
+                            child: hasSelection
+                                ? Text(
+                                    key: const ValueKey('selected'),
+                                    '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  )
+                                : Text.rich(
+                                    key: const ValueKey('idle'),
+                                    TextSpan(
+                                      style: theme.textTheme.labelLarge?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: colorScheme.onSurfaceVariant,
+                                      ),
+                                      children: [
+                                        const TextSpan(text: 'Tap '),
+                                        TextSpan(
+                                          text: '+',
+                                          style: TextStyle(
+                                            color: colorScheme.primary,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const TextSpan(text: ' to add stops'),
+                                      ],
+                                    ),
+                                  ),
+                          ),
+                          if (routeLabel != null)
+                            Text(
+                              routeLabel!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                fontSize: 11,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: colorScheme.onSurfaceVariant.withAlpha(120),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // ── Divider ──
+          Container(
+            width: 1,
+            height: 48,
+            color: colorScheme.outlineVariant.withAlpha(60),
+          ),
+          // ── Generate button ──
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: FilledButton.icon(
+              onPressed: onGenerate,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                disabledBackgroundColor:
+                    colorScheme.surfaceContainerHighest,
+                disabledForegroundColor:
+                    colorScheme.onSurfaceVariant.withAlpha(100),
+              ),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+              label: const Text('Generate'),
+            ),
+          ),
+        ],
       ),
     );
   }

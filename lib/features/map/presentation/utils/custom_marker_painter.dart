@@ -97,7 +97,13 @@ class CustomMarkerPainter {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     if (bytes == null) return BitmapDescriptor.defaultMarker;
 
-    return BitmapDescriptor.bytes(bytes.buffer.asUint8List());
+    // Divide physical pixel width by dps so Google Maps renders the bitmap
+    // at the correct logical size. Without this, a 300px image on a 3× screen
+    // is placed at 300 logical pixels → GPU upscales to 900 physical → blurry.
+    return BitmapDescriptor.bytes(
+      bytes.buffer.asUint8List(),
+      width: totalWidth / (devicePixelRatio * scale),
+    );
   }
 
   /// Creates a clean map marker with:
@@ -269,6 +275,9 @@ class CustomMarkerPainter {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     if (bytes == null) return BitmapDescriptor.defaultMarker;
 
-    return BitmapDescriptor.bytes(bytes.buffer.asUint8List());
+    return BitmapDescriptor.bytes(
+      bytes.buffer.asUint8List(),
+      width: totalWidth / dps,
+    );
   }
 }

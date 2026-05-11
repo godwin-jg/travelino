@@ -35,6 +35,7 @@ class MapViewScreen extends ConsumerStatefulWidget {
 
 class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   GoogleMapController? _mapController;
+  bool _hasAutoFitted = false;
   Stop? _selectedStop;
   bool _showNearbySheet = false;
   LatLng? _userLocation;
@@ -182,12 +183,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           child: GoogleMap(
             onMapCreated: (controller) {
               _mapController = controller;
-              // We start with the 'zoomed in' view from initialCameraPosition
-              // Instead of immediately fitting bounds which can be too zoomed out.
+              if (!_hasAutoFitted) {
+                _hasAutoFitted = true;
+                Future.delayed(const Duration(milliseconds: 400), () {
+                  if (mounted) _fitBounds(selectedStops);
+                });
+              }
             },
             initialCameraPosition: CameraPosition(
               target: initialTarget,
-              zoom: 14.5, // Much more 'zoomed in' feel as requested
+              zoom: 14.5,
             ),
             style: MapStyles.retroPaper,
             mapType: mapType,
@@ -274,47 +279,47 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                 curve: Curves.easeOut,
                 child: IgnorePointer(
                   ignoring: _directionsResult?.hasRoutes == true,
-                  child: Row(
-                    children: [
-                      Expanded(child: _buildDiscoverNearbyButton()),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        child: (selectedStops.length >= 2)
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const SizedBox(width: 8),
-                                  AnimatedSwitcher(
-                                    duration:
-                                        const Duration(milliseconds: 200),
-                                    child: _loadingDirections
-                                        ? const SizedBox(
-                                            key: ValueKey('loading'),
-                                            width: 44,
-                                            height: 44,
-                                            child: Center(
-                                              child: SizedBox(
-                                                width: 20,
-                                                height: 20,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                        strokeWidth: 2.5),
-                                              ),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: (selectedStops.length >= 2)
+                        ? Row(
+                            key: const ValueKey('with_route'),
+                            children: [
+                              _buildDiscoverNearbyButton(),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 200),
+                                  child: _loadingDirections
+                                      ? const SizedBox(
+                                          key: ValueKey('loading'),
+                                          height: 44,
+                                          child: Center(
+                                            child: SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2.5),
                                             ),
-                                          )
-                                        : SizedBox(
-                                            key: const ValueKey('route'),
-                                            width: 150,
-                                            child: _buildGetRouteButton(
-                                                trip, selectedStops),
                                           ),
-                                  ),
-                                ],
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
+                                        )
+                                      : SizedBox(
+                                          key: const ValueKey('route'),
+                                          width: double.infinity,
+                                          child: _buildGetRouteButton(
+                                              trip, selectedStops),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : SizedBox(
+                            key: const ValueKey('only_nearby'),
+                            width: double.infinity,
+                            child: _buildDiscoverNearbyButton(),
+                          ),
                   ),
                 ),
               ),
@@ -394,45 +399,52 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               userLat: _userLocation?.latitude ?? _defaultCenter.latitude,
               userLng: _userLocation?.longitude ?? _defaultCenter.longitude,
               onAddPlace: _addPlaceAsStop,
+              onClose: () => setState(() {
+                _showNearbySheet = false;
+                _selectedStop = null;
+              }),
             ),
           ),
 
-        Positioned(
-          bottom: _selectedStop != null ? 280 : 140,
-          right: 16,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_showNearbySheet)
-                _CircleButton(
-                  icon: Icons.close,
-                  onPressed: () => setState(() {
-                    _showNearbySheet = false;
-                    _selectedStop = null;
-                  }),
-                ),
-              // Hide locate + zoom-out when nearby sheet or route summary covers the map
-              if (!_showNearbySheet && !(_directionsResult != null && _directionsResult!.hasRoutes)) ...[
+        // ── Map control FABs — always visible, positioned above active sheet ──
+        Builder(builder: (context) {
+          final screenH = MediaQuery.of(context).size.height;
+          final hasRoute = _directionsResult?.hasRoutes == true;
+          final fabBottom = _selectedStop != null
+              ? 250.0
+              : hasRoute
+                  ? screenH * 0.37
+                  : 100.0;
+
+          return Positioned(
+            bottom: fabBottom,
+            right: 16,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 FloatingActionButton.small(
                   heroTag: 'locate',
-                  backgroundColor: colorScheme.primaryContainer,
-                  foregroundColor: colorScheme.onPrimaryContainer,
+                  backgroundColor: colorScheme.surface,
+                  foregroundColor: colorScheme.onSurface,
+                  elevation: 3,
                   onPressed: _goToUserLocation,
-                  child: const Icon(Icons.my_location),
+                  child: const Icon(Icons.my_location_rounded, size: 20),
                 ),
                 const SizedBox(height: 8),
                 if (stops.isNotEmpty)
                   FloatingActionButton.small(
                     heroTag: 'fit_route',
-                    backgroundColor: colorScheme.secondaryContainer,
-                    foregroundColor: colorScheme.onSecondaryContainer,
-                    onPressed: () => _fitBounds(selectedStops.isNotEmpty ? selectedStops : stops),
-                    child: const Icon(Icons.zoom_out_map_rounded),
+                    backgroundColor: colorScheme.surface,
+                    foregroundColor: colorScheme.onSurface,
+                    elevation: 3,
+                    onPressed: () => _fitBounds(
+                        selectedStops.isNotEmpty ? selectedStops : stops),
+                    child: const Icon(Icons.zoom_out_map_rounded, size: 20),
                   ),
               ],
-            ],
-          ),
-        ),
+            ),
+          );
+        }),
 
       ],
     );
@@ -945,23 +957,17 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   }
 
   Widget _buildDiscoverNearbyButton() {
-    return FilledButton.tonal(
+    return OutlinedButton.icon(
       onPressed: () => setState(() {
-              _showNearbySheet = true;
-              _selectedStop = null;
-            }),
-      style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        _showNearbySheet = true;
+        _selectedStop = null;
+      }),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.explore_rounded, size: 18),
-          SizedBox(width: 8),
-          Flexible(child: Text('Explore Nearby', overflow: TextOverflow.ellipsis)),
-        ],
-      ),
+      icon: const Icon(Icons.explore_rounded, size: 18),
+      label: const Text('Nearby'),
     );
   }
 
@@ -979,27 +985,59 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   Widget _buildPrimaryNavigationButton(List<Stop> selectedStops) {
     final colorScheme = Theme.of(context).colorScheme;
+    final replanState = ref.watch(replanProvider(widget.tripId));
+    final userPos = ref.watch(userLocationProvider);
+    final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
+    final trip = tripAsync.valueOrNull;
+
+    final progress = trip != null
+        ? ref.watch(tripProgressProvider((trip: trip, stops: selectedStops)))
+        : null;
+    final selected = selectedStops.where((s) => s.isSelected).toList()
+      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    final remaining = progress?.nextStopIndex != null
+        ? selected.sublist(progress!.nextStopIndex!)
+        : <Stop>[];
+    final canReplan = userPos != null && remaining.isNotEmpty;
+
+    void triggerReplan() {
+      if (!canReplan || trip == null) return;
+      final vehiclesAsync = ref.read(vehiclesProvider);
+      final vehicle = vehiclesAsync.valueOrNull?.isNotEmpty == true
+          ? vehiclesAsync.value!.first
+          : null;
+      ref.read(replanProvider(widget.tripId).notifier).replan(
+            trip: trip,
+            remainingStops: remaining,
+            currentPos: userPos,
+            vehicle: vehicle,
+          );
+    }
+
+    final btnShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+
     return Row(
       children: [
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          child: _showNearbySheet
-              ? const SizedBox.shrink()
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _CircleButton(
-                      icon: Icons.explore_rounded,
-                      onPressed: () => setState(() {
-                        _showNearbySheet = true;
-                        _selectedStop = null;
-                      }),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                ),
-        ),
+        if (canReplan) ...[
+          OutlinedButton.icon(
+            onPressed: replanState.isLoading ? null : triggerReplan,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              shape: btnShape,
+            ),
+            icon: replanState.isLoading
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Replan Route'),
+          ),
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: FilledButton.icon(
             onPressed: _startNavigation,
@@ -1007,7 +1045,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               backgroundColor: colorScheme.primary,
               foregroundColor: colorScheme.onPrimary,
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: btnShape,
               elevation: 2,
             ),
             icon: const Icon(Icons.navigation_rounded),
@@ -1095,9 +1133,6 @@ class _TripProgressChip extends ConsumerWidget {
         ref.watch(tripProgressProvider((trip: trip, stops: stops)));
     if (progress.totalStops == 0) return const SizedBox.shrink();
 
-    final replanState = ref.watch(replanProvider(tripId));
-    final userPos = ref.watch(userLocationProvider);
-
     // React to replan completion / errors with a snackbar.
     ref.listen(replanProvider(tripId), (_, next) {
       if (!context.mounted) return;
@@ -1121,27 +1156,6 @@ class _TripProgressChip extends ConsumerWidget {
     final distText = progress.distanceToNextKm != null
         ? _formatKmShort(progress.distanceToNextKm!)
         : null;
-
-    // Remaining unvisited stops — the ones Gemini should plan around.
-    final selected = stops.where((s) => s.isSelected).toList()
-      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
-    final remaining = progress.nextStopIndex != null
-        ? selected.sublist(progress.nextStopIndex!)
-        : <Stop>[];
-
-    void triggerReplan() {
-      if (userPos == null || remaining.isEmpty) return;
-      final vehiclesAsync = ref.read(vehiclesProvider);
-      final vehicle = vehiclesAsync.valueOrNull?.isNotEmpty == true
-          ? vehiclesAsync.value!.first
-          : null;
-      ref.read(replanProvider(tripId).notifier).replan(
-            trip: trip,
-            remainingStops: remaining,
-            currentPos: userPos,
-            vehicle: vehicle,
-          );
-    }
 
     return Material(
       elevation: 4,
@@ -1221,45 +1235,7 @@ class _TripProgressChip extends ConsumerWidget {
                         ],
                       ),
                     ),
-                  )
-                // Replan button — hidden when no GPS fix or nothing remaining.
-                else if (remaining.isNotEmpty && userPos != null)
-                  replanState.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : GestureDetector(
-                          onTap: triggerReplan,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppTheme.darkGreen.withAlpha(20),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: AppTheme.darkGreen.withAlpha(60),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.refresh_rounded,
-                                    size: 12, color: AppTheme.darkGreen),
-                                const SizedBox(width: 3),
-                                Text(
-                                  'Replan',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: AppTheme.darkGreen,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                  ),
               ],
             ),
             const SizedBox(height: 6),

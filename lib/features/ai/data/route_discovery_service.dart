@@ -13,39 +13,73 @@ class RouteDiscoveryService {
   final PlacesService _places;
 
   static const _nonTouristTypes = {
-    'pharmacy',
-    'hospital',
-    'doctor',
-    'dentist',
-    'gas_station',
-    'atm',
-    'bank',
-    'car_repair',
-    'car_wash',
-    'laundry',
-    'store',
-    'supermarket',
-    'convenience_store',
-    'electronics_store',
-    'hardware_store',
-    'home_goods_store',
-    'insurance_agency',
-    'lawyer',
-    'real_estate_agency',
-    'accounting',
-    'post_office',
-    'local_government_office',
+    // Health & services
+    'pharmacy', 'hospital', 'doctor', 'dentist',
+    'veterinary_care', 'physiotherapist',
+    // Money & legal
+    'atm', 'bank', 'insurance_agency', 'lawyer',
+    'real_estate_agency', 'accounting',
+    // Auto
+    'gas_station', 'car_repair', 'car_wash',
+    'car_dealer', 'car_rental',
+    // Daily life
+    'laundry', 'post_office', 'local_government_office',
+    // Education
+    'school', 'primary_school', 'secondary_school',
+    'university', 'kindergarten',
+    // Personal care
+    'gym', 'spa', 'beauty_salon', 'hair_care',
+    // Govt / safety / end-of-life
+    'courthouse', 'embassy', 'fire_station', 'police', 'funeral_home',
+    // Transit / parking
+    'transit_station', 'train_station', 'bus_station',
+    'subway_station', 'light_rail_station', 'taxi_stand', 'parking',
+    // Retail
+    'store', 'supermarket', 'convenience_store', 'electronics_store',
+    'hardware_store', 'home_goods_store',
+    'clothing_store', 'department_store', 'jewelry_store', 'shoe_store',
+    'shopping_mall', 'pet_store', 'book_store', 'florist', 'liquor_store',
+    'bicycle_store', 'furniture_store',
+    // Trade services
+    'moving_company', 'painter', 'plumber', 'electrician', 'locksmith',
+    'roofing_contractor', 'storage',
+    // Food delivery (not dine-in)
+    'meal_delivery', 'meal_takeaway',
+    // Travel ops
+    'travel_agency',
   };
+
+  /// Name-keyword rejection. Catches schools / coaching centres that get
+  /// mistyped as `point_of_interest` by Google. Bypassed if the place is
+  /// explicitly tagged `tourist_attraction` (so famous historic universities
+  /// still come through).
+  static const _nonTouristNameKeywords = <String>[
+    'school', 'college', 'academy', 'institute',
+    'coaching', 'tuition', 'training centre', 'training center',
+    'pg ', ' pg', 'hostel', 'lodge',
+  ];
+
+  /// Quality floor: rated places with this many reviews must clear this
+  /// rating to be kept. Unrated / few-reviewed places are NOT filtered —
+  /// they may be new or local gems.
+  static const _minRatingFloor = 3.5;
+  static const _minReviewsForRatingFloor = 50;
+
+  /// Soft cap on total places. Only kicks in on extreme routes (e.g. dense
+  /// coastal Tamil Nadu) where filtered results exceed this. Below the cap,
+  /// EVERYTHING that survives filtering is shown — no per-category quotas.
+  static const _softTotalCap = 150;
 
   static const _defaultProbeIntervalKm = 50.0;
   static const _denseProbeIntervalKm = 30.0;
   static const _skipOriginRadiusKm = 10.0;
-  static const _maxBalancedPlaces = 48;
-  static const _maxCategoryShare = 0.30;
-  static const _maxCategoryAbsolute = 10;
   static const _distanceSoftCapKm = 20.0;
-  static const _localShare = 0.25;
-  static const _minLocalPlaces = 4;
+
+  /// Radius around origin / destination that counts as the "endpoint area"
+  /// for the endpoint-proximity scoring bonus. Places inside this radius
+  /// get a boost so famous destination landmarks aren't outranked by
+  /// mid-route alternatives.
+  static const _endpointBonusRadiusKm = 25.0;
 
   /// Maximum number of concurrent Places API requests in flight at once.
   ///
@@ -176,6 +210,8 @@ class RouteDiscoveryService {
     final places = _rankAndBalancePlaces(
       placeMap.values.toList(),
       vibeTags: vibeTags,
+      origin: origin,
+      destination: destination,
     );
 
     // Places start deselected — the user opts in by tapping each one.
@@ -185,75 +221,58 @@ class RouteDiscoveryService {
     return RouteDiscoveryResult(routes: routes, places: places);
   }
 
+  /// Rank everything that survived filtering by composite score, then trim
+  /// only the lowest-scored tail if we'd otherwise exceed [_softTotalCap].
+  /// No per-category quotas — the API already returned these results because
+  /// they're relevant; capping by category was throwing away good destination
+  /// places to "balance" with mid-route filler.
   List<DiscoveredPlace> _rankAndBalancePlaces(
     List<DiscoveredPlace> candidates, {
     required List<String> vibeTags,
+    required LatLng origin,
+    required LatLng destination,
   }) {
     if (candidates.isEmpty) return const [];
 
-    final maxPlaces = min(_maxBalancedPlaces, candidates.length);
-    final maxPerCategory = min(
-      _maxCategoryAbsolute,
-      max(4, (maxPlaces * _maxCategoryShare).ceil()),
-    );
-
     final scored = candidates
-        .map((p) => (place: p, score: _placeScore(p, vibeTags)))
+        .map((p) => (
+              place: p,
+              score: _placeScore(p, vibeTags, origin, destination),
+            ))
         .toList()
       ..sort((a, b) => b.score.compareTo(a.score));
 
-    final selected = <DiscoveredPlace>[];
-    final categoryCounts = <String, int>{};
-    final selectedIds = <String>{};
+    final keep = scored.length > _softTotalCap
+        ? scored.sublist(0, _softTotalCap)
+        : scored;
 
-    // Keep Local mode useful: reserve a portion of slots for local gems.
-    final localCandidates = scored.where((e) => e.place.isLocal).toList();
-    final offbeatBoost = vibeTags.any((v) => v.toLowerCase() == 'offbeat');
-    final localTargetShare = offbeatBoost ? 0.35 : _localShare;
-    final localTarget = min(
-      localCandidates.length,
-      max(_minLocalPlaces, (maxPlaces * localTargetShare).round()),
-    );
-
-    for (final entry in localCandidates) {
-      if (selected.length >= localTarget) break;
-      final category = entry.place.displayCategory;
-      final used = categoryCounts[category] ?? 0;
-      if (used >= maxPerCategory) continue;
-      selected.add(entry.place);
-      selectedIds.add(entry.place.placeId);
-      categoryCounts[category] = used + 1;
-    }
-
-    for (final entry in scored) {
-      if (selected.length >= maxPlaces) break;
-      if (selectedIds.contains(entry.place.placeId)) continue;
-      final category = entry.place.displayCategory;
-      final used = categoryCounts[category] ?? 0;
-      if (used >= maxPerCategory) continue;
-      selected.add(entry.place);
-      selectedIds.add(entry.place.placeId);
-      categoryCounts[category] = used + 1;
-    }
-
-    if (selected.length < maxPlaces) {
-      for (final entry in scored) {
-        if (selected.length >= maxPlaces) break;
-        if (selectedIds.contains(entry.place.placeId)) continue;
-        selected.add(entry.place);
-        selectedIds.add(entry.place.placeId);
-      }
-    }
-
-    return selected;
+    return keep.map((e) => e.place).toList();
   }
 
-  double _placeScore(DiscoveredPlace place, List<String> vibeTags) {
+  double _placeScore(
+    DiscoveredPlace place,
+    List<String> vibeTags,
+    LatLng origin,
+    LatLng destination,
+  ) {
     final ratingNorm = ((place.rating ?? 0) / 5.0).clamp(0.0, 1.0);
     final reviews = (place.userRatingsTotal ?? 0).toDouble();
     final reviewsNorm = (log(1 + reviews) / log(1 + 5000)).clamp(0.0, 1.0);
     final distanceNorm =
         (1 - (place.distanceFromRouteKm / _distanceSoftCapKm)).clamp(0.0, 1.0);
+
+    // Endpoint-proximity bonus: places near origin or destination get a boost
+    // so famous landmarks at the journey's actual endpoints aren't outranked
+    // by mid-route picks. Destination is weighted higher than origin since
+    // users typically already know their home area.
+    final placeLatLng = LatLng(place.lat, place.lng);
+    final originBonus = 0.7 *
+        (1 - (_haversineKm(placeLatLng, origin) / _endpointBonusRadiusKm))
+            .clamp(0.0, 1.0);
+    final destBonus =
+        (1 - (_haversineKm(placeLatLng, destination) / _endpointBonusRadiusKm))
+            .clamp(0.0, 1.0);
+    final endpointProximity = max(originBonus, destBonus);
 
     final vibeBoost = _matchesVibe(place, vibeTags) ? 1.0 : 0.0;
     final openNow = place.openNow == null
@@ -261,9 +280,10 @@ class RouteDiscoveryService {
         : (place.openNow! ? 1.0 : 0.0);
     final mustVisitBonus = place.isMustVisit ? 0.08 : 0.0;
 
-    return 0.35 * distanceNorm +
-        0.30 * ratingNorm +
+    return 0.25 * distanceNorm +
+        0.25 * ratingNorm +
         0.20 * reviewsNorm +
+        0.15 * endpointProximity +
         0.10 * vibeBoost +
         0.05 * openNow +
         mustVisitBonus;
@@ -297,12 +317,25 @@ class RouteDiscoveryService {
     final placeId = place['place_id'] as String?;
     if (placeId == null) return;
 
+    final name = place['name'] as String? ?? '';
     final types = (place['types'] as List<dynamic>?)
             ?.map((e) => e.toString())
             .toList() ??
         [];
 
-    if (_isNonTouristPlace(types)) return;
+    if (_isNonTouristPlace(types, name)) return;
+
+    // Quality floor: drop places that are rated AND have enough reviews to
+    // be statistically meaningful AND fall below the rating threshold.
+    // Unrated / few-reviewed places pass through — they may be local gems.
+    final ratingRaw = (place['rating'] as num?)?.toDouble();
+    final reviewsRaw = place['user_ratings_total'] as int?;
+    if (ratingRaw != null &&
+        ratingRaw < _minRatingFloor &&
+        reviewsRaw != null &&
+        reviewsRaw > _minReviewsForRatingFloor) {
+      return;
+    }
 
     final geometry = place['geometry'] as Map<String, dynamic>?;
     final location = geometry?['location'] as Map<String, dynamic>?;
@@ -402,11 +435,15 @@ class RouteDiscoveryService {
       }
     }
 
-    // Always include destination
+    // Always include destination. Tightened the dedup radius from 10km to
+    // 5km so famous destination towns get their own focused probe even if a
+    // corridor probe happened to land nearby — that probe's radius covers
+    // the area, but a dedicated destination probe biases the search center
+    // to the actual endpoint and improves ranking of in-town landmarks.
     if (points.length > 1) {
       final lastPoint = points.last;
       final tooCloseToExisting = probes.any(
-        (p) => _haversineKm(p, lastPoint) < 10,
+        (p) => _haversineKm(p, lastPoint) < 5,
       );
       if (!tooCloseToExisting) {
         probes.add(lastPoint);
@@ -425,9 +462,17 @@ class RouteDiscoveryService {
         lower.contains('coast');
   }
 
-  bool _isNonTouristPlace(List<String> types) {
+  bool _isNonTouristPlace(List<String> types, String name) {
+    // `tourist_attraction` is Google's positive signal — let those through
+    // even if they also carry a "noisy" type (e.g. famous historic school).
     if (types.contains('tourist_attraction')) return false;
-    return types.any((t) => _nonTouristTypes.contains(t));
+    if (types.any((t) => _nonTouristTypes.contains(t))) return true;
+
+    final lower = name.toLowerCase();
+    for (final kw in _nonTouristNameKeywords) {
+      if (lower.contains(kw)) return true;
+    }
+    return false;
   }
 
   double _minDistanceToPolyline(LatLng point, List<LatLng> polyline) {

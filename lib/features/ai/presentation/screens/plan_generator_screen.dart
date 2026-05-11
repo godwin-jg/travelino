@@ -40,41 +40,26 @@ class PlanGeneratorScreen extends ConsumerStatefulWidget {
       _PlanGeneratorScreenState();
 }
 
-class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _shimmerController;
+class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
+  final _stickyDayNotifier = ValueNotifier<int?>(null);
   bool _isApplying = false;
   DateTime? _generateStartTime;
   int _estimatedSeconds = 25;
 
-  late final Set<String> _vibeSelections;
-  String _selectedPace = 'Moderate';
-
-  static const _vibeOptions = [
-    'Adventure', 'Spiritual', 'Scenic',
-    'Foodie', 'Budget', 'Offbeat',
-  ];
-
-  static const _paceOptions = ['Relaxed', 'Moderate', 'Full'];
-
   @override
   void initState() {
     super.initState();
-    _vibeSelections = widget.vibeTags.toSet();
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(planGeneratorProvider(widget.trip.id).notifier).clearPlan();
+        _generate();
       }
     });
   }
 
   @override
   void dispose() {
-    _shimmerController.dispose();
+    _stickyDayNotifier.dispose();
     super.dispose();
   }
 
@@ -132,7 +117,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
           vehicle: widget.vehicle,
           route: route,
           selectedPlaces: places,
-          vibeTags: [..._vibeSelections, 'Pace: $_selectedPace'],
+          vibeTags: widget.vibeTags,
         );
 
     stopwatch.stop();
@@ -194,9 +179,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
           SnackBar(content: Text(message)),
         );
 
-        // Save first, then land on the plan review screen with a clear
-        // next step: open the map when the user is ready to drive.
-        context.go('/trip/${widget.trip.id}/plan');
+        context.go('/trip/${widget.trip.id}/map');
       }
       totalStopwatch.stop();
       debugPrint(
@@ -221,74 +204,6 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     }
   }
 
-  Widget _buildCurateOptions(ThemeData theme, ColorScheme colorScheme) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withAlpha(80),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.tune_rounded, size: 18, color: colorScheme.primary),
-              const SizedBox(width: 8),
-              Text('Curate Your Plan', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text('Trip Pace', style: theme.textTheme.labelMedium),
-          const SizedBox(height: 8),
-          SegmentedButton<String>(
-            segments: _paceOptions.map((p) => ButtonSegment(value: p, label: Text(p))).toList(),
-            selected: {_selectedPace},
-            onSelectionChanged: (set) => setState(() => _selectedPace = set.first),
-            style: SegmentedButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              textStyle: theme.textTheme.labelSmall,
-            ),
-            showSelectedIcon: false,
-          ),
-          const SizedBox(height: 20),
-          Text('Vibes (optional)', style: theme.textTheme.labelMedium),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _vibeOptions.map((vibe) {
-              final isVSelected = _vibeSelections.contains(vibe);
-              return FilterChip(
-                label: Text(
-                  vibe,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: isVSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
-                    fontWeight: isVSelected ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
-                selected: isVSelected,
-                onSelected: (v) {
-                  setState(() {
-                    if (v) {
-                      _vibeSelections.add(vibe);
-                    } else {
-                      _vibeSelections.remove(vibe);
-                    }
-                  });
-                },
-                showCheckmark: false,
-                side: BorderSide.none,
-                backgroundColor: colorScheme.surface,
-                selectedColor: colorScheme.primary.withAlpha(30),
-              );
-            }).toList(),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -296,7 +211,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
     final planState = ref.watch(planGeneratorProvider(widget.trip.id));
 
     return Scaffold(
-      body: CustomScrollView(
+      body: Stack(
+        children: [
+          CustomScrollView(
         slivers: [
           SliverAppBar.large(
             title: const Text('Building Your Plan'),
@@ -347,32 +264,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                   const SizedBox(height: 24),
                   planState.when(
                     data: (plan) {
-                      if (plan == null) {
-                        return TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
-                          duration: const Duration(milliseconds: 500),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, value, child) {
-                            return Opacity(
-                              opacity: value,
-                              child: Transform.translate(
-                                offset: Offset(0, 30 * (1 - value)),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: Column(
-                            children: [
-                              _buildCurateOptions(theme, colorScheme),
-                              const SizedBox(height: 16),
-                              _GenerateButton(
-                                shimmerController: _shimmerController,
-                                onGenerate: _generate,
-                              ),
-                            ],
-                          ),
-                        );
-                      }
+                      if (plan == null) return const SizedBox.shrink();
 
                       final isStreaming = ref.watch(isPlanStreamingProvider(widget.trip.id));
 
@@ -382,6 +274,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                             plan: plan,
                             hasVehicle: widget.vehicle != null,
                             isApplying: _isApplying,
+                            stickyDayNotifier: _stickyDayNotifier,
                             onRegenerate: isStreaming ? null : _generate,
                             onApply: isStreaming
                                 ? null
@@ -459,6 +352,19 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen>
                 ],
               ),
             ),
+          ),
+        ],
+          ),
+          ValueListenableBuilder<int?>(
+            valueListenable: _stickyDayNotifier,
+            builder: (context, day, _) {
+              if (day == null) return const SizedBox.shrink();
+              return Positioned(
+                top: MediaQuery.of(context).padding.top + kToolbarHeight + 8,
+                left: 20,
+                child: IgnorePointer(child: _StickyDayChip(day: day)),
+              );
+            },
           ),
         ],
       ),
@@ -601,98 +507,12 @@ class _SummaryRow extends StatelessWidget {
   }
 }
 
-class _GenerateButton extends StatelessWidget {
-  const _GenerateButton({
-    required this.shimmerController,
-    required this.onGenerate,
-  });
-
-  final AnimationController shimmerController;
-  final VoidCallback onGenerate;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Center(
-      child: Column(
-        children: [
-          const SizedBox(height: 32),
-          Icon(
-            Icons.auto_awesome_rounded,
-            size: 56,
-            color: colorScheme.primary.withAlpha(150),
-          ),
-          const SizedBox(height: 16),
-          AnimatedBuilder(
-            animation: shimmerController,
-            builder: (context, child) {
-              return Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  gradient: LinearGradient(
-                    begin: Alignment(-1.0 + 2.0 * shimmerController.value, 0),
-                    end: Alignment(1.0 + 2.0 * shimmerController.value, 0),
-                    colors: [
-                      colorScheme.primary,
-                      colorScheme.tertiary,
-                      colorScheme.primary,
-                    ],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: colorScheme.primary.withAlpha(60),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: onGenerate,
-                    borderRadius: BorderRadius.circular(16),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 36,
-                        vertical: 16,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.auto_awesome_rounded,
-                            color: colorScheme.onPrimary,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Make My Journey',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              color: colorScheme.onPrimary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _PlanResult extends StatelessWidget {
   const _PlanResult({
     required this.plan,
     required this.hasVehicle,
     required this.isApplying,
+    this.stickyDayNotifier,
     this.onRegenerate,
     this.onApply,
   });
@@ -700,6 +520,7 @@ class _PlanResult extends StatelessWidget {
   final Map<String, dynamic> plan;
   final bool hasVehicle;
   final bool isApplying;
+  final ValueNotifier<int?>? stickyDayNotifier;
   final VoidCallback? onRegenerate;
   final VoidCallback? onApply;
 
@@ -915,7 +736,7 @@ class _PlanResult extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _AnimatedTimelineList(timeline: timeline),
+          _AnimatedTimelineList(timeline: timeline, stickyDayNotifier: stickyDayNotifier),
         ],
 
         if (warnings.isNotEmpty) ...[
@@ -1092,7 +913,7 @@ class _PlanResult extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.map_rounded, size: 20),
-                label: Text(isApplying ? 'Saving...' : 'Save Route'),
+                label: Text(isApplying ? 'Saving...' : 'Start Trip'),
               ),
             ),
           ],
@@ -1103,9 +924,10 @@ class _PlanResult extends StatelessWidget {
 }
 
 class _AnimatedTimelineList extends StatefulWidget {
-  const _AnimatedTimelineList({required this.timeline});
+  const _AnimatedTimelineList({required this.timeline, this.stickyDayNotifier});
 
   final List<Map<String, dynamic>> timeline;
+  final ValueNotifier<int?>? stickyDayNotifier;
 
   @override
   State<_AnimatedTimelineList> createState() => _AnimatedTimelineListState();
@@ -1115,8 +937,6 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
   final _items = <Map<String, dynamic>>[];
   final _dayStartKeys = <int, GlobalKey>{};
   ScrollPosition? _scrollPosition;
-  int? _stickyDay;
-  bool _showStickyDay = false;
 
   @override
   void initState() {
@@ -1161,42 +981,29 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
     final listVisible = listTop < viewportHeight && listBottom > 0;
 
     if (!listVisible) {
-      if (_showStickyDay) {
-        setState(() {
-          _showStickyDay = false;
-        });
-      }
+      widget.stickyDayNotifier?.value = null;
       return;
     }
 
     int? currentDay;
-    final firstDay = (_items.first['day'] as int?) ?? 1;
     for (var i = 0; i < _items.length; i++) {
       final day = _items[i]['day'] as int?;
       if (day == null) continue;
-      final isFirstInDay =
-          i == 0 || day != (_items[i - 1]['day'] as int?);
+      final isFirstInDay = i == 0 || day != (_items[i - 1]['day'] as int?);
       if (!isFirstInDay) continue;
 
       final key = _dayStartKeys[i];
       final rowBox = key?.currentContext?.findRenderObject() as RenderBox?;
       if (rowBox == null || !rowBox.hasSize) continue;
-      final rowYInList =
-          rowBox.localToGlobal(Offset.zero).dy - listTop;
+      final rowYInList = rowBox.localToGlobal(Offset.zero).dy - listTop;
       if (rowYInList <= 0) {
         currentDay = day;
       } else {
         break;
       }
     }
-    currentDay ??= firstDay;
 
-    if (_stickyDay != currentDay || !_showStickyDay) {
-      setState(() {
-        _stickyDay = currentDay;
-        _showStickyDay = true;
-      });
-    }
+    widget.stickyDayNotifier?.value = currentDay;
   }
 
   @override
@@ -1219,56 +1026,40 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: _items.length,
-          itemBuilder: (context, index) {
-            final event = _items[index];
-            final isFirstInDay = index == 0 ||
-                (event['day'] as int?) != (_items[index - 1]['day'] as int?);
-            if (isFirstInDay && !_dayStartKeys.containsKey(index)) {
-              _dayStartKeys[index] = GlobalKey();
-            }
-            final rowKey = isFirstInDay ? _dayStartKeys[index] : null;
+    return ListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: _items.length,
+      itemBuilder: (context, index) {
+        final event = _items[index];
+        final isFirstInDay = index == 0 ||
+            (event['day'] as int?) != (_items[index - 1]['day'] as int?);
+        if (isFirstInDay && !_dayStartKeys.containsKey(index)) {
+          _dayStartKeys[index] = GlobalKey();
+        }
+        final rowKey = isFirstInDay ? _dayStartKeys[index] : null;
 
-            return KeyedSubtree(
-              key: rowKey,
-              child: PlanTimelineCard(
-                time: event['time'] as String? ?? '',
-                endTime: event['end_time'] as String?,
-                title: event['title'] as String? ?? '',
-                subtitle: event['subtitle'] as String?,
-                type: event['type'] as String? ?? '',
-                durationMinutes: event['duration_minutes'] as num?,
-                distanceKm: event['distance_km'] as num?,
-                costEstimate: event['cost_estimate'] as num?,
-                roadInfo: event['road_info'] as String?,
-                tip: event['tip'] as String?,
-                isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-                isFirst: index == 0,
-                isLast: index == _items.length - 1,
-                day: event['day'] as int?,
-                isFirstInDay: isFirstInDay,
-              ),
-            );
-          },
-        ),
-        if (_showStickyDay && _stickyDay != null)
-          Positioned(
-            top: 0,
-            left: 0,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(0, 2, 10, 6),
-                color: Theme.of(context).scaffoldBackgroundColor.withAlpha(220),
-                child: _StickyDayChip(day: _stickyDay!),
-              ),
-            ),
+        return KeyedSubtree(
+          key: rowKey,
+          child: PlanTimelineCard(
+            time: event['time'] as String? ?? '',
+            endTime: event['end_time'] as String?,
+            title: event['title'] as String? ?? '',
+            subtitle: event['subtitle'] as String?,
+            type: event['type'] as String? ?? '',
+            durationMinutes: event['duration_minutes'] as num?,
+            distanceKm: event['distance_km'] as num?,
+            costEstimate: event['cost_estimate'] as num?,
+            roadInfo: event['road_info'] as String?,
+            tip: event['tip'] as String?,
+            isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+            isFirst: index == 0,
+            isLast: index == _items.length - 1,
+            day: event['day'] as int?,
+            isFirstInDay: isFirstInDay,
           ),
-      ],
+        );
+      },
     );
   }
 }

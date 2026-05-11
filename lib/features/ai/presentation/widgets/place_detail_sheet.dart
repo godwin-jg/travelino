@@ -159,8 +159,9 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     final phone = d['formatted_phone_number'] as String?;
     final mapsUrl = d['url'] as String?;
 
+    final bottomPadding = MediaQuery.of(context).padding.bottom + 16;
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      padding: EdgeInsets.fromLTRB(20, 8, 20, bottomPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -371,28 +372,27 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
   Widget _buildActionRow(ThemeData theme, ColorScheme colorScheme, String placeName, String? mapsUrl) {
     return Row(
       children: [
-        if (mapsUrl != null && mapsUrl.isNotEmpty)
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => _openUrl(mapsUrl),
-              icon: const Icon(Icons.map_outlined, size: 18),
-              label: const Text('Google Maps'),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
+        OutlinedButton.icon(
+          onPressed: () => _openWikipedia(placeName),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
-        if (mapsUrl != null && mapsUrl.isNotEmpty) const SizedBox(width: 10),
+          icon: const Icon(Icons.menu_book_outlined, size: 18),
+          label: const Text('Wikipedia'),
+        ),
+        const SizedBox(width: 12),
         Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () => _openWikipedia(placeName),
-            icon: const Icon(Icons.menu_book_outlined, size: 18),
-            label: const Text('Wikipedia'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: FilledButton.icon(
+            onPressed: mapsUrl != null && mapsUrl.isNotEmpty
+                ? () => _openUrl(mapsUrl)
+                : null,
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
+            icon: const Icon(Icons.map_rounded),
+            label: const Text('Google Maps'),
           ),
         ),
       ],

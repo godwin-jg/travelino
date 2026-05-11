@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/shared/models/stop.dart';
-import 'package:travelino/shared/widgets/squishy_button.dart';
 
 class StopInfoCard extends ConsumerWidget {
   const StopInfoCard({
@@ -196,43 +195,30 @@ class StopInfoCard extends ConsumerWidget {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      Expanded(
-                        child: SquishyButton(
-                          onPressed: onToggleRoute,
-                          child: Container(
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: isInRoute
-                                  ? colorScheme.error
-                                  : colorScheme.primary,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  isInRoute ? Icons.remove : Icons.add,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  isInRoute ? 'Remove' : 'Add to Route',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                      OutlinedButton.icon(
+                        onPressed: onToggleRoute,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          foregroundColor: isInRoute ? colorScheme.error : null,
+                          side: isInRoute
+                              ? BorderSide(color: colorScheme.error)
+                              : null,
                         ),
+                        icon: Icon(isInRoute ? Icons.remove : Icons.add, size: 18),
+                        label: Text(isInRoute ? 'Remove' : 'Add to Route'),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: onGetDetails,
-                        child: const Text('Details'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: onGetDetails,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          icon: const Icon(Icons.info_outline_rounded),
+                          label: const Text('Details'),
+                        ),
                       ),
                     ],
                   ),

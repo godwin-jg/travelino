@@ -156,7 +156,13 @@ class PlacesService {
       var nextPageToken = response.data?['next_page_token'] as String?;
       var page = 1;
 
-      while (nextPageToken != null && page < maxPages) {
+      // Only fetch the next page if the current page was full (≥18 of 20
+      // results). A partial page means Google has nothing more to give us for
+      // this probe/type combo — skipping saves the mandatory 2-second
+      // next_page_token delay without losing any real results.
+      while (nextPageToken != null &&
+          page < maxPages &&
+          allResults.length >= 18) {
         // Google requires a short delay before the next page token is valid.
         await Future.delayed(const Duration(milliseconds: 2000));
         final nextResponse = await _dio.get<Map<String, dynamic>>(

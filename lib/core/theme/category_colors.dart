@@ -12,7 +12,7 @@ Color categoryColor(String? category) {
     'restaurant' => const Color(0xFFEF6C00),
     'hotel' => const Color(0xFF5C6BC0),
     'petrol_station' => const Color(0xFF78909C),
-    'viewpoint' => AppTheme.softGreen,
+    'viewpoint' => const Color(0xFF0288D1),
     'park' => AppTheme.forestGreen,
     'cafe' => const Color(0xFF795548),
     'ev_station' => const Color(0xFF26A69A),

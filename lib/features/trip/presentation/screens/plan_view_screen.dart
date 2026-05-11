@@ -40,12 +40,14 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       ref.invalidate(recentTripsProvider);
 
       if (mounted) {
-        final message = result.alreadySaved
-            ? 'Route already saved and ready to open on the map.'
-            : 'Route saved and optimized.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        if (!result.alreadySaved) {
+          context.push('/trip/${widget.tripId}/map');
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Route already saved — opening map.')),
+          );
+          context.push('/trip/${widget.tripId}/map');
+        }
       }
     } catch (e) {
       debugPrint('Failed to apply saved plan for trip ${widget.tripId}: $e');
@@ -646,20 +648,22 @@ class _BottomActions extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: isApplying || isReplanning
-                  ? null
-                  : (canReplan ? onReplanFromHere : onRegenerate),
-              icon: isReplanning
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(canReplan ? Icons.my_location_rounded : Icons.refresh),
-              label: Text(canReplan ? 'Replan From Here' : 'Regenerate'),
+          OutlinedButton.icon(
+            onPressed: isApplying || isReplanning
+                ? null
+                : (canReplan ? onReplanFromHere : onRegenerate),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
+            icon: isReplanning
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(canReplan ? Icons.my_location_rounded : Icons.refresh, size: 18),
+            label: Text(canReplan ? 'Replan From Here' : 'Regenerate'),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -667,18 +671,20 @@ class _BottomActions extends StatelessWidget {
               onPressed: isApplying
                   ? null
                   : (isPlanSaved ? onOpenMap : onApply),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
               icon: isApplying
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Icon(isPlanSaved
-                      ? Icons.map_rounded
-                      : Icons.check),
+                  : Icon(isPlanSaved ? Icons.map_rounded : Icons.check),
               label: Text(isApplying
                   ? 'Applying...'
-                  : (isPlanSaved ? 'Open Map' : 'Save Route')),
+                  : (isPlanSaved ? 'Open Map' : 'Start Trip')),
             ),
           ),
         ],
