@@ -1011,35 +1011,34 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
       return;
     }
 
-    // The sticky chip floats just below the AppBar. The active day is the
-    // most recent one whose first event has scrolled above that line.
-    final viewportTop = mediaQuery.padding.top + kToolbarHeight;
+    // The chip is `Positioned` at AppBar-bottom + 8 and is ~32 px tall, so
+    // its bottom edge sits at AppBar-bottom + 40. Switch the day when a
+    // boundary crosses *that* line — anything earlier would leave the chip
+    // floating over the summary/stats with no day actually behind it.
+    final pillBottom = mediaQuery.padding.top + kToolbarHeight + 40;
 
     int? currentDay;
-    int? firstAvailableDay;
     for (var i = 0; i < _items.length; i++) {
       final day = _items[i]['day'] as int?;
       if (day == null) continue;
       final isFirstInDay = i == 0 || day != (_items[i - 1]['day'] as int?);
       if (!isFirstInDay) continue;
 
-      firstAvailableDay ??= day;
-
       final key = _dayStartKeys[i];
       final rowBox = key?.currentContext?.findRenderObject() as RenderBox?;
       if (rowBox == null || !rowBox.hasSize) continue;
       final rowGlobalY = rowBox.localToGlobal(Offset.zero).dy;
-      if (rowGlobalY <= viewportTop) {
+      if (rowGlobalY <= pillBottom) {
         currentDay = day;
       } else {
         break;
       }
     }
 
-    // Default to the first day so the chip is visible during streaming and
-    // when the user hasn't yet scrolled past Day 1's first event.
-    currentDay ??= firstAvailableDay;
-
+    // No fallback. While the user is still on the summary / "Why this
+    // works" / stats blocks above the itinerary, no day boundary has
+    // reached the pill — the chip stays hidden instead of being forced
+    // onto an out-of-context "Day 1" label.
     widget.stickyDayNotifier?.value = currentDay;
   }
 

@@ -35,6 +35,7 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   late DateTime _startDate;
   late List<TimeOfDay> _dailyTimes;
   bool _pickedCustomDate = false;
+  bool _customizePerDay = false;
 
   final _selectedVibes = <String>{};
   String _selectedPace = 'Moderate';
@@ -66,10 +67,13 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     _startDate = DateTime.now().add(const Duration(days: 1));
 
     final days = widget.trip.durationDays ?? 1;
-    _dailyTimes = List.generate(days, (_) => const TimeOfDay(hour: 7, minute: 0));
-    if (widget.trip.startedAt != null) {
-      _dailyTimes[0] = TimeOfDay.fromDateTime(widget.trip.startedAt!);
-    }
+    final initialTime = widget.trip.startedAt != null
+        ? TimeOfDay.fromDateTime(widget.trip.startedAt!)
+        : const TimeOfDay(hour: 7, minute: 0);
+    // Start with a uniform schedule across every day. Per-day overrides are
+    // opt-in via the "Customize per day" toggle so the default view stays
+    // calm even for a 10-day trip.
+    _dailyTimes = List.generate(days, (_) => initialTime);
 
     // Pre-fill from trip if vibes were already set (e.g. re-visiting prefs)
     _selectedVibes.addAll(widget.trip.vibeTags.where(
@@ -110,6 +114,29 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     if (picked != null && mounted) {
       setState(() => _dailyTimes[dayIndex] = picked);
     }
+  }
+
+  Future<void> _pickUniformTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _dailyTimes[0],
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dailyTimes = List.filled(_dailyTimes.length, picked);
+      });
+    }
+  }
+
+  void _toggleCustomizePerDay() {
+    setState(() {
+      if (_customizePerDay) {
+        // Collapsing back to uniform — flatten every day to Day 1's time so
+        // the collapsed row has a single, unambiguous value to display.
+        _dailyTimes = List.filled(_dailyTimes.length, _dailyTimes[0]);
+      }
+      _customizePerDay = !_customizePerDay;
+    });
   }
 
   bool _isSaving = false;
@@ -238,9 +265,12 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
                     onTap: () => _pickDayTime(0),
                   )
                 else
-                  _DailyTimesSection(
+                  _DailyTimesEditor(
                     dailyTimes: _dailyTimes,
-                    onPickTime: _pickDayTime,
+                    customizePerDay: _customizePerDay,
+                    onPickUniformTime: _pickUniformTime,
+                    onPickDayTime: _pickDayTime,
+                    onToggleCustomize: _toggleCustomizePerDay,
                   ),
                 const SizedBox(height: AppSpacing.xxxl),
 
@@ -696,8 +726,84 @@ class _DateShortcutChip extends StatelessWidget {
   }
 }
 
-class _DailyTimesSection extends StatelessWidget {
-  const _DailyTimesSection({
+class _DailyTimesEditor extends StatelessWidget {
+  const _DailyTimesEditor({
+    required this.dailyTimes,
+    required this.customizePerDay,
+    required this.onPickUniformTime,
+    required this.onPickDayTime,
+    required this.onToggleCustomize,
+  });
+
+  final List<TimeOfDay> dailyTimes;
+  final bool customizePerDay;
+  final VoidCallback onPickUniformTime;
+  final void Function(int dayIndex) onPickDayTime;
+  final VoidCallback onToggleCustomize;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dayCount = dailyTimes.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AnimatedSize(
+          duration: AppDurations.fast,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: customizePerDay
+              ? _PerDayList(
+                  dailyTimes: dailyTimes,
+                  onPickTime: onPickDayTime,
+                )
+              : _DateTimeCard(
+                  icon: Icons.schedule_rounded,
+                  label:
+                      '${dailyTimes[0].format(context)}  ·  all $dayCount days',
+                  sublabel: 'Daily start time',
+                  onTap: onPickUniformTime,
+                ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onToggleCustomize,
+            icon: Icon(
+              customizePerDay
+                  ? Icons.unfold_less_rounded
+                  : Icons.tune_rounded,
+              size: 16,
+            ),
+            label: Text(
+              customizePerDay
+                  ? 'Use same time every day'
+                  : 'Customize per day',
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: cs.primary,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: 4,
+              ),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PerDayList extends StatelessWidget {
+  const _PerDayList({
     required this.dailyTimes,
     required this.onPickTime,
   });

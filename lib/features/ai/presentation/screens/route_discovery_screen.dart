@@ -14,6 +14,7 @@ import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -41,6 +42,9 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   String? _activeCategory;
   final _sheetController = DraggableScrollableController();
   GoogleMapController? _mapController;
+  // Local mutable copy of the trip — lets the capacity-warning sheet bump
+  // the duration in place without bouncing the user back to preferences.
+  late Trip _trip = widget.trip;
 
   static const _routeColors = [
     AppTheme.limeGreen,
@@ -225,6 +229,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         tripDays: tripDays,
         selectedCount: selectedCount,
         onProceed: onProceed,
+        onDaysChange: _updateTripDays,
       ),
     );
   }
@@ -236,14 +241,31 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   ) {
     if (mounted) {
       context.push('/trip/${widget.trip.id}/generate', extra: {
-        'trip': widget.trip,
+        'trip': _trip,
         'stops': widget.stops,
         'vehicle': widget.vehicle,
         'discoveryResult': result,
         'selectedPlaces': selectedPlaces,
         'selectedRouteIndex': selectedRouteIdx,
-        'vibeTags': widget.trip.vibeTags,
+        'vibeTags': _trip.vibeTags,
       });
+    }
+  }
+
+  Future<void> _updateTripDays(int newDays) async {
+    final clamped = newDays.clamp(1, 30);
+    if (clamped == _trip.durationDays) return;
+    final updated = _trip.copyWith(durationDays: clamped);
+    setState(() => _trip = updated);
+    try {
+      await ref.read(tripDetailRepositoryProvider).updateTrip(updated);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Couldn\'t save the new trip length. Try again.'),
+        ),
+      );
     }
   }
 
@@ -339,8 +361,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
               ? _estimateDays(displayPlaces, selectedRoute)
               : 1;
           final exceedsTrip =
-              widget.trip.durationDays != null &&
-              estDays > (widget.trip.durationDays ?? 0);
+              _trip.durationDays != null &&
+              estDays > (_trip.durationDays ?? 0);
 
           final center = LatLng(
             (widget.trip.startLat + widget.trip.endLat) / 2,
@@ -444,7 +466,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             totalCount: totalCount,
                             estDays: estDays,
                             exceedsTrip: exceedsTrip,
-                            tripDays: widget.trip.durationDays,
+                            tripDays: _trip.durationDays,
                             route: selectedRoute,
                           ),
                         ),
@@ -700,7 +722,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                           if (exceedsTrip) {
                             _showCapacityWarning(
                               estDays: estDays,
-                              tripDays: widget.trip.durationDays!,
+                              tripDays: _trip.durationDays!,
                               selectedCount: selected.length,
                               onProceed: () {
                                 Navigator.of(context).pop();
@@ -1877,152 +1899,325 @@ class _StatPill extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Capacity warning sheet
 // ---------------------------------------------------------------------------
-class _CapacityWarningSheet extends StatelessWidget {
+class _CapacityWarningSheet extends StatefulWidget {
   const _CapacityWarningSheet({
     required this.estDays,
     required this.tripDays,
     required this.selectedCount,
     required this.onProceed,
+    required this.onDaysChange,
   });
 
   final int estDays;
   final int tripDays;
   final int selectedCount;
   final VoidCallback onProceed;
+  final ValueChanged<int> onDaysChange;
+
+  @override
+  State<_CapacityWarningSheet> createState() => _CapacityWarningSheetState();
+}
+
+class _CapacityWarningSheetState extends State<_CapacityWarningSheet> {
+  late int _days = widget.tripDays;
+
+  void _setDays(int next) {
+    final clamped = next.clamp(1, 30);
+    if (clamped == _days) return;
+    setState(() => _days = clamped);
+    widget.onDaysChange(clamped);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final overflowDays = estDays - tripDays;
+    final overflowDays = widget.estDays - _days;
+    final isOver = overflowDays > 0;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        24,
-        20,
-        24,
-        MediaQuery.of(context).padding.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Drag handle
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 20),
-            decoration: BoxDecoration(
-              color: colorScheme.outlineVariant,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          // Warning icon
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: colorScheme.errorContainer.withAlpha(100),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.event_busy_rounded,
-              color: colorScheme.error,
-              size: 30,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Too many stops for $tripDays day${tripDays > 1 ? 's' : ''}',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Your $selectedCount selected stops need ~$estDays days, but your trip is $tripDays day${tripDays > 1 ? 's' : ''} — that\'s $overflowDays day${overflowDays > 1 ? 's' : ''} over. The AI will try its best, but some stops may be rushed or skipped.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              height: 1.55,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 20),
-          // Stat row
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: colorScheme.errorContainer.withAlpha(40),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: colorScheme.error.withAlpha(40),
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          24,
+          20,
+          24,
+          MediaQuery.of(context).padding.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Drag handle
+            Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 20),
+              decoration: BoxDecoration(
+                color: colorScheme.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _WarningStatItem(
-                  label: 'Selected',
-                  value: '$selectedCount stop${selectedCount > 1 ? 's' : ''}',
-                ),
-                Container(
-                  width: 1,
-                  height: 34,
-                  color: colorScheme.outlineVariant,
-                ),
-                _WarningStatItem(
-                  label: 'Needs',
-                  value: '~$estDays day${estDays > 1 ? 's' : ''}',
-                ),
-                Container(
-                  width: 1,
-                  height: 34,
-                  color: colorScheme.outlineVariant,
-                ),
-                _WarningStatItem(
-                  label: 'Trip is',
-                  value: '$tripDays day${tripDays > 1 ? 's' : ''}',
-                  valueColor: colorScheme.error,
-                ),
-              ],
+            // Status icon — swaps tone once the trip is long enough.
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: isOver
+                    ? colorScheme.errorContainer.withAlpha(100)
+                    : colorScheme.primaryContainer.withAlpha(120),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isOver
+                    ? Icons.event_busy_rounded
+                    : Icons.event_available_rounded,
+                color: isOver ? colorScheme.error : colorScheme.primary,
+                size: 30,
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: const Text('Adjust Stops'),
+            const SizedBox(height: 16),
+            Text(
+              isOver
+                  ? 'Too many stops for $_days day${_days > 1 ? 's' : ''}'
+                  : 'You\'re good to go',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              isOver
+                  ? 'Your ${widget.selectedCount} selected stops need ~${widget.estDays} days, but your trip is $_days day${_days > 1 ? 's' : ''} — that\'s $overflowDays day${overflowDays > 1 ? 's' : ''} over. Add days below, or generate anyway and let the AI compress the plan.'
+                  : 'Your ${widget.selectedCount} stops fit comfortably in $_days days. The plan will have room to breathe.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                height: 1.55,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            // Stat row — "Trip is" becomes an inline stepper.
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              decoration: BoxDecoration(
+                color: isOver
+                    ? colorScheme.errorContainer.withAlpha(40)
+                    : colorScheme.primaryContainer.withAlpha(40),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (isOver ? colorScheme.error : colorScheme.primary)
+                      .withAlpha(40),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  onPressed: onProceed,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _WarningStatItem(
+                      label: 'Selected',
+                      value:
+                          '${widget.selectedCount} stop${widget.selectedCount > 1 ? 's' : ''}',
                     ),
-                    backgroundColor: colorScheme.error,
-                    foregroundColor: colorScheme.onError,
                   ),
-                  child: const Text('Generate Anyway'),
+                  Container(
+                    width: 1,
+                    height: 34,
+                    color: colorScheme.outlineVariant,
+                  ),
+                  Expanded(
+                    child: _WarningStatItem(
+                      label: 'Needs',
+                      value:
+                          '~${widget.estDays} day${widget.estDays > 1 ? 's' : ''}',
+                    ),
+                  ),
+                  Container(
+                    width: 1,
+                    height: 34,
+                    color: colorScheme.outlineVariant,
+                  ),
+                  Expanded(
+                    child: _DayStepper(
+                      days: _days,
+                      canDecrease: _days > 1,
+                      canIncrease: _days < 30,
+                      valueColor:
+                          isOver ? colorScheme.error : colorScheme.primary,
+                      onDecrease: () => _setDays(_days - 1),
+                      onIncrease: () => _setDays(_days + 1),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isOver) ...[
+              const SizedBox(height: 12),
+              // One-tap shortcut to match the AI's recommendation.
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: () => _setDays(widget.estDays),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                  label: Text(
+                    'Match ~${widget.estDays} days',
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colorScheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text('Adjust Stops'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: widget.onProceed,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      backgroundColor:
+                          isOver ? colorScheme.error : colorScheme.primary,
+                      foregroundColor:
+                          isOver ? colorScheme.onError : colorScheme.onPrimary,
+                    ),
+                    child: Text(isOver ? 'Generate Anyway' : 'Generate'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DayStepper extends StatelessWidget {
+  const _DayStepper({
+    required this.days,
+    required this.canDecrease,
+    required this.canIncrease,
+    required this.valueColor,
+    required this.onDecrease,
+    required this.onIncrease,
+  });
+
+  final int days;
+  final bool canDecrease;
+  final bool canIncrease;
+  final Color valueColor;
+  final VoidCallback onDecrease;
+  final VoidCallback onIncrease;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Trip is',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: cs.onSurfaceVariant,
+            fontSize: 10,
+            letterSpacing: 0.2,
           ),
-        ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _StepperButton(
+              icon: Icons.remove_rounded,
+              enabled: canDecrease,
+              onTap: onDecrease,
+            ),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 46,
+              child: Text(
+                '$days d',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: valueColor,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(width: 6),
+            _StepperButton(
+              icon: Icons.add_rounded,
+              enabled: canIncrease,
+              onTap: onIncrease,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _StepperButton extends StatelessWidget {
+  const _StepperButton({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Opacity(
+      opacity: enabled ? 1 : 0.35,
+      child: InkResponse(
+        onTap: enabled ? onTap : null,
+        radius: 18,
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withAlpha(120),
+            shape: BoxShape.circle,
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          alignment: Alignment.center,
+          child: Icon(icon, size: 14, color: cs.onSurface),
+        ),
       ),
     );
   }
@@ -2032,12 +2227,10 @@ class _WarningStatItem extends StatelessWidget {
   const _WarningStatItem({
     required this.label,
     required this.value,
-    this.valueColor,
   });
 
   final String label;
   final String value;
-  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
@@ -2049,7 +2242,7 @@ class _WarningStatItem extends StatelessWidget {
           value,
           style: theme.textTheme.titleSmall?.copyWith(
             fontWeight: FontWeight.w700,
-            color: valueColor ?? colorScheme.onSurface,
+            color: colorScheme.onSurface,
           ),
         ),
         const SizedBox(height: 2),

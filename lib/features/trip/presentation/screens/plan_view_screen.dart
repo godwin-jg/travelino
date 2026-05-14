@@ -762,15 +762,15 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
     super.dispose();
   }
 
+  // Pill is `Positioned(top: 8)` and ~32 px tall, so its bottom sits at ~40.
+  // Switching the day when a boundary crosses this line keeps the pill in
+  // sync with whatever content is visually entering from below the pill.
+  static const double _stickyThreshold = 40.0;
+
   void _updateStickyDay() {
     if (!mounted) return;
     final hostBox = context.findRenderObject() as RenderBox?;
     if (hostBox == null || !hostBox.hasSize) return;
-
-    // Threshold == 0 means "the top edge of the timeline area" (right below
-    // the AppBar). The current day is the most recent day whose first event
-    // has scrolled above this line.
-    const threshold = 0.0;
 
     final sortedDays = _dayStartKeys.keys.toList()..sort();
     int? currentDay;
@@ -779,19 +779,17 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
       final box = key.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) continue;
       final localY = box.localToGlobal(Offset.zero, ancestor: hostBox).dy;
-      if (localY <= threshold) {
+      if (localY <= _stickyThreshold) {
         currentDay = day;
       } else {
         break;
       }
     }
 
-    // Default to first day so the chip is visible even before the user has
-    // scrolled past Day 1's first event.
-    if (currentDay == null && sortedDays.isNotEmpty) {
-      currentDay = sortedDays.first;
-    }
-
+    // No fallback. While the overview header is still at the top, no day
+    // boundary has reached the pill yet — the pill stays hidden instead of
+    // being forced onto a "Day 1" label that overlaps the overview. As soon
+    // as Day 1's first card crosses the pill it animates in naturally.
     _stickyDayNotifier.value = currentDay;
   }
 
@@ -822,6 +820,19 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
     for (final day in days) {
       final events = grouped[day]!;
 
+      // Zero-height SliverToBoxAdapter as the day's position anchor.
+      // SliverToBoxAdapter's child is not managed by a builder delegate, so
+      // unlike SliverList items it is never recycled when scrolled outside
+      // the cache extent. That keeps the GlobalKey attached to a live
+      // RenderBox no matter how far the user has scrolled — without this,
+      // deep scrolls disposed the key-bearing card and the detector fell
+      // back to "Day 1".
+      if (multiDay) {
+        slivers.add(SliverToBoxAdapter(
+          child: SizedBox(key: _dayStartKeys[day], height: 0),
+        ));
+      }
+
       slivers.add(SliverList(
         delegate: SliverChildBuilderDelegate(
           (context, index) {
@@ -830,7 +841,6 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
             final event = item.event;
             final isFirstInDay = multiDay && index == 0;
             return Padding(
-              key: isFirstInDay ? _dayStartKeys[day] : null,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               child: PlanTimelineCard(
                 time: event['time'] as String? ?? '',
