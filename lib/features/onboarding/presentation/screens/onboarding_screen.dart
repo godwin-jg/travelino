@@ -43,8 +43,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       gradient: [Color(0xFFE37400), Color(0xFFBF360C)],
       title: 'Drive with confidence',
       body:
-          'Turn-by-turn navigation, live progress tracking, and a travel '
-          'journal that writes itself as you go.',
+          'Launch Google Maps with your full route in one tap. Track your '
+          'stops and let a travel journal write itself as you go.',
     ),
   ];
 

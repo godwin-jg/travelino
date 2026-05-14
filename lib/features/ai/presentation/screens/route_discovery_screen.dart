@@ -71,8 +71,6 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
   @override
   void dispose() {
-    PaintingBinding.instance.imageCache.clear();
-    PlacesService.clearAllCaches();
     ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
     ref.read(routeDiscoveryProvider(widget.trip.id).notifier).clear();
     _mapController?.dispose();

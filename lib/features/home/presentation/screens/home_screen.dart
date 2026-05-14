@@ -38,6 +38,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String? _startPlaceId;
   double? _startLat;
   double? _startLng;
+  bool _isUsingCurrentLocation = false;
 
   String? _endName;
   String? _endPlaceId;
@@ -60,10 +61,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _tryGetCurrentLocation() async {
-    // Update UI immediately so "Current Location" appears right away
     if (mounted) {
       setState(() {
         _startName = 'Current Location';
+        _isUsingCurrentLocation = true;
         _startLat = null;
         _startLng = null;
       });
@@ -81,6 +82,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         setState(() {
           _startName = null;
+          _isUsingCurrentLocation = false;
           _startLat = null;
           _startLng = null;
         });
@@ -95,7 +97,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   bool get _canPlanTrip =>
       _hasBothLocations &&
-      (_startName != 'Current Location' ||
+      (!_isUsingCurrentLocation ||
           (_startLat != null && _startLng != null));
 
   void _resetLocations() {
@@ -104,6 +106,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _startPlaceId = null;
       _startLat = null;
       _startLng = null;
+      _isUsingCurrentLocation = false;
       _endName = null;
       _endPlaceId = null;
       _endLat = null;
@@ -199,7 +202,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     hasBothLocations: _hasBothLocations,
                     canPlanTrip: _canPlanTrip,
                     isStartResolvingLocation:
-                        _startName == 'Current Location' &&
+                        _isUsingCurrentLocation &&
                         (_startLat == null || _startLng == null),
                     placesService: placesService,
                     onUseMyLocation: _tryGetCurrentLocation,
@@ -209,6 +212,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _startPlaceId = placeId;
                         _startLat = lat;
                         _startLng = lng;
+                        _isUsingCurrentLocation = false;
                       });
                     },
                     onEndSelected: (name, placeId, lat, lng) {
@@ -995,7 +999,8 @@ class _PlacesSlideshow extends StatefulWidget {
   State<_PlacesSlideshow> createState() => _PlacesSlideshowState();
 }
 
-class _PlacesSlideshowState extends State<_PlacesSlideshow> {
+class _PlacesSlideshowState extends State<_PlacesSlideshow>
+    with WidgetsBindingObserver {
   late final PageController _pageController;
   Timer? _autoScrollTimer;
   int _currentPage = 0;
@@ -1003,11 +1008,24 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController(viewportFraction: 0.82);
     _startAutoScroll();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_autoScrollTimer == null) _startAutoScroll();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _autoScrollTimer?.cancel();
+      _autoScrollTimer = null;
+    }
+  }
+
   void _startAutoScroll() {
+    _autoScrollTimer?.cancel();
     _autoScrollTimer = Timer.periodic(const Duration(seconds: 7), (_) {
       if (!mounted || widget.photos.isEmpty) return;
       _currentPage = (_currentPage + 1) % widget.photos.length;
@@ -1021,6 +1039,7 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autoScrollTimer?.cancel();
     _pageController.dispose();
     super.dispose();
@@ -1057,18 +1076,28 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
         const SizedBox(height: 12),
         SizedBox(
           height: 180,
-          child: PageView.builder(
-            controller: _pageController,
-            onPageChanged: (i) => setState(() => _currentPage = i),
-            itemCount: widget.photos.length,
-            itemBuilder: (context, index) {
-              final photo = widget.photos[index];
-              return AnimatedBuilder(
-                animation: _pageController,
-                photo: photo,
-                index: index,
-              );
+          child: Listener(
+            onPointerDown: (_) {
+              _autoScrollTimer?.cancel();
+              _autoScrollTimer = null;
             },
+            onPointerUp: (_) => Future.delayed(
+              const Duration(seconds: 3),
+              () { if (mounted && _autoScrollTimer == null) _startAutoScroll(); },
+            ),
+            child: PageView.builder(
+              controller: _pageController,
+              onPageChanged: (i) => setState(() => _currentPage = i),
+              itemCount: widget.photos.length,
+              itemBuilder: (context, index) {
+                final photo = widget.photos[index];
+                return _SlideshowPage(
+                  animation: _pageController,
+                  photo: photo,
+                  index: index,
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -1100,8 +1129,8 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow> {
   }
 }
 
-class AnimatedBuilder extends StatelessWidget {
-  const AnimatedBuilder({
+class _SlideshowPage extends StatelessWidget {
+  const _SlideshowPage({
     super.key,
     required this.animation,
     required this.photo,

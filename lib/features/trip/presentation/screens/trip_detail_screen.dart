@@ -91,6 +91,13 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
           );
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text("Let's set up your trip preferences"),
+                  duration: Duration(seconds: 2),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
               context.push('/trip/${trip.id}/preferences', extra: {
                 'trip': trip,
                 'stops': stops,

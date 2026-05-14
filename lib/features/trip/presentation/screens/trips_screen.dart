@@ -17,12 +17,16 @@ class TripsScreen extends ConsumerStatefulWidget {
 class _TripsScreenState extends ConsumerState<TripsScreen> {
   String _filter = 'all';
 
+  // Pending-delete state: the trip ID queued for deletion.
+  // Set to null on Undo to cancel the upcoming deletion.
+  String? _pendingDeleteId;
+
   static const _filters = ['all', 'draft', 'planned', 'active', 'completed'];
 
   String _filterLabel(String filter) {
     return switch (filter) {
       'all' => 'All',
-      'draft' => 'In Progress',
+      'draft' => 'Draft',
       'active' => 'Active',
       'planned' => 'Planned',
       'completed' => 'Completed',
@@ -173,37 +177,54 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                           ),
                         ),
                         confirmDismiss: (_) async {
-                          return await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Delete trip?'),
+                          // Always allow the dismiss animation to proceed.
+                          return true;
+                        },
+                        onDismissed: (_) {
+                          final tripId = trip.id;
+                          final tripLabel = trip.title ??
+                              '${trip.startLocationName} → ${trip.endLocationName}';
+
+                          // Mark this trip as pending-delete (cancels any
+                          // prior pending delete for a different trip).
+                          _pendingDeleteId = tripId;
+
+                          // Schedule actual deletion after 4 s.
+                          Future.delayed(
+                            const Duration(seconds: 4),
+                            () async {
+                              if (_pendingDeleteId == tripId) {
+                                _pendingDeleteId = null;
+                                await ref
+                                    .read(tripRepositoryProvider)
+                                    .deleteTrip(tripId);
+                                ref.invalidate(recentTripsProvider);
+                              }
+                            },
+                          );
+
+                          ScaffoldMessenger.of(context)
+                              .clearSnackBars();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
                               content: Text(
-                                'Delete "${trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}'}"? This cannot be undone.',
+                                '"$tripLabel" deleted',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.pop(ctx, false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor:
-                                        colorScheme.error,
-                                  ),
-                                  onPressed: () =>
-                                      Navigator.pop(ctx, true),
-                                  child: const Text('Delete'),
-                                ),
-                              ],
+                              duration: const Duration(seconds: 4),
+                              action: SnackBarAction(
+                                label: 'Undo',
+                                onPressed: () {
+                                  if (_pendingDeleteId == tripId) {
+                                    _pendingDeleteId = null;
+                                  }
+                                  // Re-fetch so the item reappears.
+                                  ref.invalidate(recentTripsProvider);
+                                },
+                              ),
                             ),
                           );
-                        },
-                        onDismissed: (_) async {
-                          await ref
-                              .read(tripRepositoryProvider)
-                              .deleteTrip(trip.id);
-                          ref.invalidate(recentTripsProvider);
                         },
                         child: TweenAnimationBuilder<double>(
                           tween: Tween(begin: 0, end: 1),

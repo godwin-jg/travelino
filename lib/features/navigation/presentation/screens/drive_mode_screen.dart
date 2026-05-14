@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -47,9 +48,23 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
   }
 
   Future<void> _loadVisited() async {
+    // Load from local prefs first for instant UI, then sync from Supabase.
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getStringList(_prefsKey) ?? [];
-    if (mounted) setState(() => _visitedStops = saved.toSet());
+    final localSaved = prefs.getStringList(_prefsKey) ?? [];
+    if (mounted) setState(() => _visitedStops = localSaved.toSet());
+
+    try {
+      final client = ref.read(supabaseClientProvider);
+      final userId = client.auth.currentUser?.id;
+      if (userId == null) return;
+      final rows = await client
+          .from('stop_visits')
+          .select('stop_id')
+          .eq('user_id', userId);
+      final remoteIds = (rows as List).map((r) => r['stop_id'] as String).toSet();
+      if (mounted) setState(() => _visitedStops = {...localSaved, ...remoteIds});
+      await prefs.setStringList(_prefsKey, _visitedStops.toList());
+    } catch (_) {}
   }
 
   Future<void> _saveVisited() async {
@@ -57,15 +72,38 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     await prefs.setStringList(_prefsKey, _visitedStops.toList());
   }
 
+  Future<void> _persistVisit(String stopId, {required bool visited}) async {
+    try {
+      final client = ref.read(supabaseClientProvider);
+      if (visited) {
+        await client.from('stop_visits').upsert(
+          {'stop_id': stopId},
+          onConflict: 'stop_id,user_id',
+        );
+      } else {
+        final userId = client.auth.currentUser?.id;
+        if (userId != null) {
+          await client
+              .from('stop_visits')
+              .delete()
+              .eq('stop_id', stopId)
+              .eq('user_id', userId);
+        }
+      }
+    } catch (_) {}
+  }
+
   void _toggleVisited(String stopId) {
+    final wasVisited = _visitedStops.contains(stopId);
     setState(() {
-      if (_visitedStops.contains(stopId)) {
+      if (wasVisited) {
         _visitedStops.remove(stopId);
       } else {
         _visitedStops.add(stopId);
       }
     });
     _saveVisited();
+    _persistVisit(stopId, visited: !wasVisited);
   }
 
   void _onAppResumed() {
@@ -88,6 +126,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
         onMarkAll: () {
           setState(() => _visitedStops.addAll(segmentStopIds));
           _saveVisited();
+          for (final id in segmentStopIds) _persistVisit(id, visited: true);
           // Auto-advance to the next segment if one exists.
           if (_activeLegIndex < _cachedLegs.length - 1) {
             setState(() => _activeLegIndex = _lastLaunchedLegIndex + 1);

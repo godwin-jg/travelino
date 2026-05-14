@@ -458,7 +458,7 @@ class _TripSummaryCard extends StatelessWidget {
             _SummaryRow(
               icon: Icons.directions_car_rounded,
               label: 'Vehicle',
-              value: '${vehicle!.name} (${vehicle!.mileageKmPerLiter} km/l)',
+              value: '${vehicle!.name} (${vehicle!.mileageKmPerLiter} km/L)',
               color: colorScheme.secondary,
             ),
           ],

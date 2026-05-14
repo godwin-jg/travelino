@@ -91,6 +91,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         ),
       ),
     );
+    controller.dispose();
 
     if (result != null && result.isNotEmpty) {
       final nearbyStopId = await _findNearbyStopId();
@@ -161,6 +162,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         ),
       ),
     );
+    controller.dispose();
 
     if (result != null && result.isNotEmpty) {
       try {

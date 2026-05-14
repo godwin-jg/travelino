@@ -48,7 +48,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   int _lastBuiltZoomLevel = 14;
   Timer? _zoomDebounce;
 
-  static const _defaultCenter = LatLng(12.9716, 77.5946);
 
   Map<String, BitmapDescriptor> _customMarkerIcons = {};
 
@@ -177,9 +176,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     final markers = _buildMarkers(stops, travelEstimates, tripCurrency: tripCurrency, profileCurrency: profileCurrency);
     final polylines = _buildPolylines(selectedRouteIndex);
 
+    final tripStartLatLng = (trip.startLat != 0.0 || trip.startLng != 0.0)
+        ? LatLng(trip.startLat, trip.startLng)
+        : null;
     final initialTarget = stops.isNotEmpty
         ? LatLng(stops.first.lat, stops.first.lng)
-        : _userLocation ?? _defaultCenter;
+        : _userLocation ?? tripStartLatLng ?? const LatLng(20.5937, 78.9629);
 
     return Stack(
       children: [
@@ -402,10 +404,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         if (_showNearbySheet)
           Positioned.fill(
             child: NearbyPlacesSheet(
-              lat: _userLocation?.latitude ?? (stops.isNotEmpty ? stops.first.lat : _defaultCenter.latitude),
-              lng: _userLocation?.longitude ?? (stops.isNotEmpty ? stops.first.lng : _defaultCenter.longitude),
-              userLat: _userLocation?.latitude ?? _defaultCenter.latitude,
-              userLng: _userLocation?.longitude ?? _defaultCenter.longitude,
+              lat: _userLocation?.latitude ?? (stops.isNotEmpty ? stops.first.lat : trip.startLat),
+              lng: _userLocation?.longitude ?? (stops.isNotEmpty ? stops.first.lng : trip.startLng),
+              userLat: _userLocation?.latitude ?? trip.startLat,
+              userLng: _userLocation?.longitude ?? trip.startLng,
               onAddPlace: _addPlaceAsStop,
               onClose: () => setState(() {
                 _showNearbySheet = false;
@@ -785,10 +787,23 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       
       // Keep within max 25 limits by evenly sampling if over limit
       if (waypoints.length > 25) {
+        final originalCount = waypoints.length;
         final step = waypoints.length / 25.0;
         final sampledIndexes = List.generate(25, (i) => (i * step).floor());
         waypoints = sampledIndexes.map((i) => waypoints[i]).toList();
         waypointStops = sampledIndexes.map((i) => waypointStops[i]).toList();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Showing 25 of $originalCount stops due to map limits. '
+                'All stops are saved to your plan.',
+              ),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
       }
 
       final result = await service.getDirections(

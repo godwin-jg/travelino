@@ -170,7 +170,7 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
                 TextFormField(
                   controller: _mileageController,
                   decoration: const InputDecoration(
-                    labelText: 'Mileage (km/l)',
+                    labelText: 'Mileage (km/L)',
                     hintText: 'e.g. 15',
                   ),
                   keyboardType:
@@ -183,6 +183,9 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
                     if (parsed == null || parsed <= 0) {
                       return 'Enter a valid mileage greater than 0';
                     }
+                    if (parsed > 100) {
+                      return 'Check your mileage — 100 km/L is unusually high';
+                    }
                     return null;
                   },
                 ),
@@ -190,7 +193,7 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
                 TextFormField(
                   controller: _tankController,
                   decoration: const InputDecoration(
-                    labelText: 'Fuel tank capacity (liters)',
+                    labelText: 'Fuel tank capacity (L)',
                     hintText: 'Optional',
                   ),
                   keyboardType:
@@ -200,6 +203,9 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
                       final parsed = double.tryParse(value.trim());
                       if (parsed == null || parsed <= 0) {
                         return 'Enter a valid capacity';
+                      }
+                      if (parsed > 250) {
+                        return 'Tank capacity over 250 L seems too large';
                       }
                     }
                     return null;

@@ -1,6 +1,11 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/rendering.dart';
+import 'package:path_provider/path_provider.dart';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/journal/presentation/widgets/trip_story_card.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/trip.dart';
 
 class PostTripReelScreen extends ConsumerStatefulWidget {
@@ -68,23 +74,40 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
 
   double _toRad(double deg) => deg * math.pi / 180;
 
-  void _shareStory(String narrative) {
+  Future<void> _shareStory(String narrative) async {
     final dateFormat = DateFormat('MMM d, yyyy');
     final text = StringBuffer()
       ..writeln('${_trip.title ?? "My Trip"} — Travel Story')
       ..writeln()
-      ..writeln(
-          '${_trip.startLocationName} -> ${_trip.endLocationName}')
+      ..writeln('${_trip.startLocationName} -> ${_trip.endLocationName}')
       ..writeln(
           '${dateFormat.format(_trip.startedAt ?? _trip.createdAt)} – ${dateFormat.format(_trip.completedAt ?? DateTime.now())}')
       ..writeln('Duration: $_duration')
-      ..writeln('Spent: Rs.${_trip.budgetSpent.toStringAsFixed(0)}')
+      ..writeln('Spent: ${formatPrice(_trip.budgetSpent, currencyCode: _trip.currency ?? 'INR')}')
       ..writeln()
       ..writeln(narrative)
       ..writeln()
       ..writeln('— Shared via Travelino');
 
-    Share.share(text.toString());
+    XFile? imageFile;
+    try {
+      final boundary = _storyCardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary != null) {
+        final image = await boundary.toImage(pixelRatio: 3.0);
+        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        final Uint8List pngBytes = byteData!.buffer.asUint8List();
+        final dir = await getTemporaryDirectory();
+        final file = File('${dir.path}/trip_story.png');
+        await file.writeAsBytes(pngBytes);
+        imageFile = XFile(file.path);
+      }
+    } catch (_) {}
+
+    if (imageFile != null) {
+      await Share.shareXFiles([imageFile], text: text.toString());
+    } else {
+      await Share.share(text.toString());
+    }
   }
 
   @override

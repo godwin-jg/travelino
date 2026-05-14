@@ -73,7 +73,7 @@ class VehicleCard extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          '${vehicle.mileageKmPerLiter} km/l',
+                          '${vehicle.mileageKmPerLiter} km/L',
                           style: theme.textTheme.bodySmall,
                         ),
                         if (vehicle.fuelTankCapacityLiters != null) ...[

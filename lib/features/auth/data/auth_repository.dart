@@ -51,6 +51,14 @@ class AuthRepository {
     return _client.auth.signOut();
   }
 
+  /// Permanently deletes the current user's account and all associated data.
+  /// Requires a `delete_user` SQL function in Supabase that deletes the caller's row
+  /// from auth.users (using `auth.uid()`), which cascades to all related tables.
+  Future<void> deleteAccount() async {
+    await _client.rpc('delete_user');
+    await _client.auth.signOut();
+  }
+
   Future<void> resetPassword(String email) {
     return _client.auth.resetPasswordForEmail(email);
   }

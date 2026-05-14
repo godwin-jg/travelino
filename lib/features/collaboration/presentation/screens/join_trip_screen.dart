@@ -117,7 +117,9 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: () => context.go('/login'),
+                  onPressed: () => context.go(
+                    '/login?returnTo=${Uri.encodeComponent('/trip/join/${widget.shareCode}')}',
+                  ),
                   child: const Text('Sign In'),
                 ),
               ],

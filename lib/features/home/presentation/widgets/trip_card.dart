@@ -13,10 +13,6 @@ import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
 
-String _placeholderImageUrl(Trip trip) {
-  final seed = trip.id.hashCode.abs() % 100000;
-  return 'https://picsum.photos/seed/$seed/800/320';
-}
 
 class TripCard extends ConsumerStatefulWidget {
   const TripCard({
@@ -43,8 +39,8 @@ class _TripCardState extends ConsumerState<TripCard> {
     final coverAsync = ref.watch(tripCoverImageUrlProvider(widget.trip.id));
 
     coverAsync.whenData((url) {
-      final imageUrl = (url != null && url.isNotEmpty) ? url : _placeholderImageUrl(widget.trip);
-      if (imageUrl != _lastImageUrl) {
+      final imageUrl = (url != null && url.isNotEmpty) ? url : null;
+      if (imageUrl != null && imageUrl != _lastImageUrl) {
         _lastImageUrl = imageUrl;
         _updatePalette(imageUrl);
       }
@@ -52,10 +48,19 @@ class _TripCardState extends ConsumerState<TripCard> {
 
     final countsAsync = ref.watch(tripStopCountsProvider(widget.trip.id));
     final title = widget.trip.title ?? '${widget.trip.startLocationName} → ${widget.trip.endLocationName}';
-    final date = DateFormat('MMM d, y').format(widget.trip.createdAt);
     final status = widget.trip.effectiveStatus;
+    final fmt = DateFormat('MMM d, y');
+    final String date;
+    if (status == 'completed' && widget.trip.completedAt != null && widget.trip.startedAt != null) {
+      date = '${fmt.format(widget.trip.startedAt!)} – ${fmt.format(widget.trip.completedAt!)}';
+    } else if (widget.trip.startedAt != null) {
+      date = fmt.format(widget.trip.startedAt!);
+    } else {
+      date = fmt.format(widget.trip.createdAt);
+    }
     final statusColor = tripStatusColor(status);
     final accentColor = _extractedColor ?? colorScheme.primary;
+    final accentTextColor = _darkenForReadableText(accentColor, colorScheme);
 
     // Build metadata string for the image overlay
     final metaParts = <String>[date];
@@ -241,7 +246,7 @@ class _TripCardState extends ConsumerState<TripCard> {
                               style: theme.textTheme.labelSmall?.copyWith(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: accentColor.withValues(alpha: 0.85),
+                                color: accentTextColor,
                                 letterSpacing: 0.1,
                               ),
                             ),
@@ -263,14 +268,14 @@ class _TripCardState extends ConsumerState<TripCard> {
                           Icon(
                             _nextActionIcon(widget.trip),
                             size: 16,
-                            color: accentColor,
+                            color: accentTextColor,
                           ),
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
                               _nextActionLabel(widget.trip),
                               style: theme.textTheme.labelLarge?.copyWith(
-                                color: accentColor,
+                                color: accentTextColor,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.1,
                               ),
@@ -279,7 +284,7 @@ class _TripCardState extends ConsumerState<TripCard> {
                           Icon(
                             Icons.arrow_forward_rounded,
                             size: 16,
-                            color: accentColor.withValues(alpha: 0.6),
+                            color: accentTextColor.withValues(alpha: 0.72),
                           ),
                         ],
                       ),
@@ -313,7 +318,8 @@ class _TripCardState extends ConsumerState<TripCard> {
   Widget _buildImage(AsyncValue<String?> coverAsync, ColorScheme colorScheme) {
     return coverAsync.when(
       data: (url) {
-        final imageUrl = (url != null && url.isNotEmpty) ? url : _placeholderImageUrl(widget.trip);
+        final imageUrl = (url != null && url.isNotEmpty) ? url : null;
+        if (imageUrl == null) return _gradientFallback(colorScheme);
         return CachedNetworkImage(
           imageUrl: imageUrl,
           cacheManager: HomeImageCacheManager.instance,
@@ -382,6 +388,24 @@ class _TripCardState extends ConsumerState<TripCard> {
         ),
       ),
     );
+  }
+
+  // Keep text/icons legible over soft tinted card sections.
+  static Color _darkenForReadableText(Color base, ColorScheme colorScheme) {
+    final hsl = HSLColor.fromColor(base);
+    final darker = hsl
+        .withLightness((hsl.lightness * 0.45).clamp(0.16, 0.34))
+        .withSaturation((hsl.saturation * 0.95).clamp(0.35, 1.0))
+        .toColor();
+
+    // If extracted color is already very dark, avoid crushing contrast.
+    if (base.computeLuminance() < 0.14) {
+      return Color.alphaBlend(
+        colorScheme.onSurface.withValues(alpha: 0.28),
+        base,
+      );
+    }
+    return darker;
   }
 }
 

@@ -188,6 +188,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                 _RouteSummary(
                   startName: widget.startName,
                   endName: widget.endName,
+                  waypoints: widget.waypoints,
                 ),
                 const SizedBox(height: 28),
 
@@ -240,7 +241,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      ...[1, 2, 3, 4, 5, 7].map((days) {
+                      ...[1, 2, 3, 4, 5, 6, 7].map((days) {
                         final isSelected = _durationDays == days;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -258,11 +259,11 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
                           label: Text(
-                            ![1,2,3,5,7].contains(_durationDays)
+                            ![1,2,3,4,5,6,7].contains(_durationDays)
                                 ? '$_durationDays days'
                                 : 'Custom',
                           ),
-                          selected: ![1,2,3,5,7].contains(_durationDays),
+                          selected: ![1,2,3,4,5,6,7].contains(_durationDays),
                           avatar: const Icon(Icons.edit_rounded, size: 14),
                           onSelected: (_) async {
                             final result = await showDialog<int>(
@@ -284,7 +285,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                                         const SizedBox(width: 8),
                                         IconButton(
                                           icon: const Icon(Icons.add_rounded),
-                                          onPressed: () => setstate(() => val++),
+                                          onPressed: val < 30 ? () => setstate(() => val++) : null,
                                         ),
                                       ],
                                     ),
@@ -413,7 +414,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                               items: vehicles
                                   .map((v) => DropdownMenuItem(
                                         value: v.id,
-                                        child: Text('${v.name} · ${v.mileageKmPerLiter} km/l'),
+                                        child: Text('${v.name} · ${v.mileageKmPerLiter} km/L'),
                                       ))
                                   .toList(),
                               onChanged: (val) =>
@@ -462,15 +463,25 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 }
 
 class _RouteSummary extends StatelessWidget {
-  const _RouteSummary({this.startName, this.endName});
+  const _RouteSummary({this.startName, this.endName, this.waypoints});
 
   final String? startName;
   final String? endName;
+  final List<dynamic>? waypoints;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+
+    // Show at most 3 waypoints; if more, show a "+N more" label.
+    final allWaypoints = waypoints ?? const [];
+    final displayWaypoints = allWaypoints.take(3).toList();
+    final extraCount = allWaypoints.length - displayWaypoints.length;
+
+    // Each segment between stops needs a connector line.
+    // Total segments = 1 (start→wp1) + (wpN→end); height scales with count.
+    final connectorHeight = 24.0;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -480,9 +491,12 @@ class _RouteSummary extends StatelessWidget {
         border: Border.all(color: colorScheme.secondary.withAlpha(30)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Left gutter: dots and connectors
           Column(
             children: [
+              // Start dot
               Container(
                 width: 10,
                 height: 10,
@@ -491,9 +505,28 @@ class _RouteSummary extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
               ),
+              // Connector + waypoint dot for each waypoint
+              ...displayWaypoints.map((_) => Column(
+                    children: [
+                      Container(
+                        width: 1.5,
+                        height: connectorHeight,
+                        color: colorScheme.secondary.withAlpha(60),
+                      ),
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: colorScheme.secondary.withAlpha(160),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  )),
+              // Connector to end
               Container(
                 width: 1.5,
-                height: 28,
+                height: connectorHeight,
                 color: colorScheme.secondary.withAlpha(60),
               ),
               Icon(Icons.location_on_rounded,
@@ -501,6 +534,7 @@ class _RouteSummary extends StatelessWidget {
             ],
           ),
           const SizedBox(width: 14),
+          // Right column: labels
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -513,7 +547,37 @@ class _RouteSummary extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 16),
+                ...displayWaypoints.map((wp) {
+                  final name =
+                      (wp as Map<String, dynamic>)['name'] as String? ?? '';
+                  return Padding(
+                    padding: EdgeInsets.only(top: connectorHeight - 4),
+                    child: Text(
+                      name,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                }),
+                if (extraCount > 0)
+                  Padding(
+                    padding: EdgeInsets.only(top: connectorHeight - 4),
+                    child: Text(
+                      '+ $extraCount more',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                SizedBox(
+                  height: (displayWaypoints.isEmpty && extraCount == 0)
+                      ? connectorHeight
+                      : connectorHeight - 4,
+                ),
                 Text(
                   endName ?? 'Destination',
                   style: theme.textTheme.bodyMedium?.copyWith(

@@ -99,11 +99,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isPublicPath = publicPaths.contains(currentPath) || isJoinPath;
 
       if (!isLoggedIn && !isPublicPath) {
-        return '/login';
+        return '/login?returnTo=${Uri.encodeComponent(state.uri.toString())}';
       }
 
       if (isLoggedIn &&
           (currentPath == '/login' || currentPath == '/signup')) {
+        final returnTo = state.uri.queryParameters['returnTo'];
+        if (returnTo != null && returnTo.isNotEmpty) {
+          return Uri.decodeComponent(returnTo);
+        }
         return '/home';
       }
 

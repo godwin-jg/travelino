@@ -164,6 +164,26 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> deleteAccount() async {
+    state = const AuthState(status: AuthStatus.loading);
+    try {
+      await _repository.deleteAccount();
+
+      _ref.invalidate(recentTripsProvider);
+      _ref.invalidate(vehiclesProvider);
+      _ref.invalidate(currentProfileProvider);
+
+      PlacesService.clearAllCaches();
+      DirectionsService.clearCache();
+      GeminiService.clearCache();
+      _ref.read(tripCacheServiceProvider).clear();
+
+      state = const AuthState(status: AuthStatus.success);
+    } catch (e) {
+      state = AuthState(status: AuthStatus.error, error: e.toString());
+    }
+  }
+
   Future<void> resetPassword(String email) async {
     state = const AuthState(status: AuthStatus.loading);
     try {

@@ -38,6 +38,8 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
   Timer? _debounce;
   String _sessionToken = const Uuid().v4();
   bool _isLoading = false;
+  bool _hasError = false;
+  String _lastQuery = '';
 
   @override
   void initState() {
@@ -63,17 +65,18 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
 
   void _onSearchChanged(String query) {
     _debounce?.cancel();
+    _lastQuery = query;
 
     if (query.length < 2) {
       _removeOverlay();
-      setState(() => _suggestions = []);
+      setState(() { _suggestions = []; _hasError = false; });
       return;
     }
 
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
 
-      setState(() => _isLoading = true);
+      setState(() { _isLoading = true; _hasError = false; });
 
       try {
         final results = await widget.placesService.autocomplete(
@@ -90,15 +93,16 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
 
         _showOverlay();
       } catch (_) {
-        if (mounted) setState(() => _isLoading = false);
+        if (mounted) {
+          setState(() { _isLoading = false; _hasError = true; _suggestions = []; });
+          _showOverlay();
+        }
       }
     });
   }
 
   void _showOverlay() {
     _removeOverlay();
-
-    if (_suggestions.isEmpty) return;
 
     final renderBox = context.findRenderObject() as RenderBox?;
     if (renderBox == null) return;
@@ -107,6 +111,83 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
     _overlayEntry = OverlayEntry(
       builder: (context) {
         final colorScheme = Theme.of(context).colorScheme;
+        final theme = Theme.of(context);
+
+        Widget content;
+        if (_hasError) {
+          content = Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(children: [
+              Icon(Icons.error_outline, size: 18, color: colorScheme.error),
+              const SizedBox(width: 8),
+              Text('Search failed. Check your connection.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.error)),
+            ]),
+          );
+        } else if (_suggestions.isEmpty && _lastQuery.length >= 2) {
+          content = Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(children: [
+              Icon(Icons.search_off_rounded, size: 18, color: colorScheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Text('No results for "$_lastQuery"',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+            ]),
+          );
+        } else if (_suggestions.isEmpty) {
+          return const SizedBox.shrink();
+        } else {
+          content = ListView.builder(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            shrinkWrap: true,
+            itemCount: _suggestions.length,
+            itemBuilder: (context, index) {
+              final place = _suggestions[index];
+              final mainText = place['structured_formatting']?['main_text'] as String? ??
+                  place['description'] as String? ?? '';
+              final secondaryText = place['structured_formatting']?['secondary_text'] as String? ?? '';
+
+              return InkWell(
+                onTap: () => _onSuggestionTapped(place),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(Icons.location_on_outlined, color: colorScheme.primary, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              mainText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            if (secondaryText.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                secondaryText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
 
         return Positioned(
           width: size.width,
@@ -121,73 +202,7 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
               clipBehavior: Clip.antiAlias,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 280),
-                child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  shrinkWrap: true,
-                  itemCount: _suggestions.length,
-                  itemBuilder: (context, index) {
-                    final place = _suggestions[index];
-                    final mainText = place['structured_formatting']
-                            ?['main_text'] as String? ??
-                        place['description'] as String? ??
-                        '';
-                    final secondaryText = place['structured_formatting']
-                            ?['secondary_text'] as String? ??
-                        '';
-
-                    return InkWell(
-                      onTap: () => _onSuggestionTapped(place),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.location_on_outlined,
-                              color: colorScheme.primary,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    mainText,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  if (secondaryText.isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      secondaryText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            color:
-                                                colorScheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                child: content,
               ),
             ),
           ),
@@ -256,6 +271,10 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
           controller: _controller,
           focusNode: _focusNode,
           onChanged: _onSearchChanged,
+          onTapOutside: (_) {
+            _focusNode.unfocus();
+            _removeOverlay();
+          },
           style: Theme.of(context).textTheme.bodyLarge,
           decoration: InputDecoration(
             hintText: widget.hintText,

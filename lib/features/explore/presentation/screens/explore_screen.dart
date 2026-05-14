@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
@@ -30,12 +31,22 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     setState(() => _isSearching = true);
     try {
       final placesService = ref.read(placesServiceProvider);
-      final suggestions = await placesService.autocomplete(
-        query: q,
-      );
+      final suggestions = await placesService.autocomplete(query: q);
       if (suggestions.isEmpty || !mounted) return;
 
-      final placeId = suggestions.first['place_id'] as String?;
+      Map<String, dynamic> chosen;
+      if (suggestions.length == 1) {
+        chosen = suggestions.first;
+      } else {
+        final picked = await showModalBottomSheet<Map<String, dynamic>>(
+          context: context,
+          builder: (ctx) => _CityPickerSheet(suggestions: suggestions),
+        );
+        if (picked == null || !mounted) return;
+        chosen = picked;
+      }
+
+      final placeId = chosen['place_id'] as String?;
       if (placeId == null) return;
 
       final details = await placesService.getPlaceDetails(placeId: placeId);
@@ -46,7 +57,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       final lat = (location['lat'] as num).toDouble();
       final lng = (location['lng'] as num).toDouble();
       final label = details['name'] as String? ??
-          suggestions.first['structured_formatting']?['main_text'] as String? ??
+          chosen['structured_formatting']?['main_text'] as String? ??
           q;
 
       ref.read(exploreSearchLocationProvider.notifier).state =
@@ -196,10 +207,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           if (!hasLocation)
             SliverToBoxAdapter(
               child: _LocationPrompt(
-                onEnable: () {
-                  // Trigger the location stream by watching the provider.
-                  // The provider auto-subscribes when consumed.
-                  ref.read(userPositionStreamProvider);
+                onEnable: () async {
+                  final permission = await Geolocator.checkPermission();
+                  if (permission == LocationPermission.deniedForever) {
+                    await Geolocator.openAppSettings();
+                  } else {
+                    ref.read(userPositionStreamProvider);
+                  }
                 },
               ),
             )
@@ -721,19 +735,15 @@ class _PlaceCard extends ConsumerWidget {
 
     return GestureDetector(
       onTap: () {
-        // Navigate to home tab with this place in mind — for now just show
-        // a quick info snackbar; deep-linking to trip create comes later.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(name),
-            action: SnackBarAction(
-              label: 'Plan trip',
-              onPressed: () =>
-                  StatefulNavigationShell.of(context).goBranch(0),
-            ),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        final geometry = place['geometry'] as Map<String, dynamic>?;
+        final location = geometry?['location'] as Map<String, dynamic>?;
+        final lat = (location?['lat'] as num?)?.toDouble();
+        final lng = (location?['lng'] as num?)?.toDouble();
+        context.push('/trip/create', extra: {
+          'endName': name,
+          if (lat != null) 'endLat': lat,
+          if (lng != null) 'endLng': lng,
+        });
       },
       child: Container(
         decoration: BoxDecoration(
@@ -1000,6 +1010,44 @@ class _NearbyEmpty extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CityPickerSheet extends StatelessWidget {
+  const _CityPickerSheet({required this.suggestions});
+
+  final List<Map<String, dynamic>> suggestions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Text(
+              'Select a location',
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          ...suggestions.take(5).map((s) {
+            final main = s['structured_formatting']?['main_text'] as String? ??
+                s['description'] as String? ?? '';
+            final secondary = s['structured_formatting']?['secondary_text'] as String?;
+            return ListTile(
+              leading: const Icon(Icons.location_on_outlined),
+              title: Text(main),
+              subtitle: secondary != null ? Text(secondary, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
+              onTap: () => Navigator.pop(context, s),
+            );
+          }),
+          const SizedBox(height: 8),
         ],
       ),
     );
