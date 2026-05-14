@@ -123,6 +123,8 @@ class RouteDiscoveryService {
     List<LatLng>? existingWaypoints,
     double? searchRadiusMeters,
     List<String> vibeTags = const [],
+    void Function(DiscoveredPlace place)? onPlaceDiscovered,
+    void Function(int done, int total)? onProbeProgress,
   }) async {
     // Assemble the effective search types: base + any vibe-specific boosts.
     final effectiveTypes = <String>{
@@ -185,6 +187,9 @@ class RouteDiscoveryService {
       // [_maxConcurrentRequests] Places API calls in flight at once.
       // Legacy API: maxPages: 2 gives us up to 40 results per call.
       final tasks = <Future<void> Function()>[];
+      var probesDone = 0;
+      final probesTotal = uniqueProbes.length * effectiveTypes.length;
+      onProbeProgress?.call(0, probesTotal);
       for (final probe in uniqueProbes) {
         for (final searchType in effectiveTypes) {
           tasks.add(() async {
@@ -197,10 +202,13 @@ class RouteDiscoveryService {
                 maxPages: 2,
               );
               for (final place in results) {
-                _processPlace(place, route, placeMap);
+                _processPlace(place, route, placeMap, onPlaceDiscovered);
               }
             } catch (_) {
               // Non-fatal: skip failed probe/type
+            } finally {
+              probesDone++;
+              onProbeProgress?.call(probesDone, probesTotal);
             }
           });
         }
@@ -314,6 +322,7 @@ class RouteDiscoveryService {
     Map<String, dynamic> place,
     RouteOption route,
     Map<String, DiscoveredPlace> placeMap,
+    void Function(DiscoveredPlace place)? onPlaceDiscovered,
   ) {
     final placeId = place['place_id'] as String?;
     if (placeId == null) return;
@@ -375,7 +384,7 @@ class RouteDiscoveryService {
       final openNow = openingHours?['open_now'] as bool?;
       final priceLevel = place['price_level'] as int?;
 
-      placeMap[placeId] = DiscoveredPlace(
+      final discovered = DiscoveredPlace(
         placeId: placeId,
         name: place['name'] as String? ?? 'Unknown',
         lat: placeLat,
@@ -389,6 +398,8 @@ class RouteDiscoveryService {
         openNow: openNow,
         priceLevel: priceLevel,
       );
+      placeMap[placeId] = discovered;
+      onPlaceDiscovered?.call(discovered);
     }
   }
 

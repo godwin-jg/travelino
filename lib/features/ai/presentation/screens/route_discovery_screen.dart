@@ -259,9 +259,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     return Scaffold(
       body: discoveryState.when(
         loading: () => _LoadingView(
+          tripId: widget.trip.id,
           trip: widget.trip,
-          theme: theme,
-          colorScheme: colorScheme,
           onCancel: () => context.pop(),
         ),
         error: (e, _) => _ErrorView(
@@ -724,40 +723,40 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 }
 
 // ---------------------------------------------------------------------------
-// Loading view
+// Loading view — modern streaming discovery feed
 // ---------------------------------------------------------------------------
-class _LoadingView extends StatefulWidget {
+//
+// Replaces the old "spinner + rotating message" loader. Subscribes to
+// [discoveryProgressProvider] so each place the service emits appears
+// instantly as a card with a thumbnail, and a category-count grid below
+// gives a real-time read on what's been found. The hero header pulses
+// while work is in flight and the progress bar reflects probes completed.
+class _LoadingView extends ConsumerStatefulWidget {
   const _LoadingView({
+    required this.tripId,
     required this.trip,
-    required this.theme,
-    required this.colorScheme,
     required this.onCancel,
   });
+
+  final String tripId;
   final Trip trip;
-  final ThemeData theme;
-  final ColorScheme colorScheme;
   final VoidCallback onCancel;
 
   @override
-  State<_LoadingView> createState() => _LoadingViewState();
+  ConsumerState<_LoadingView> createState() => _LoadingViewState();
 }
 
-class _LoadingViewState extends State<_LoadingView>
+class _LoadingViewState extends ConsumerState<_LoadingView>
     with SingleTickerProviderStateMixin {
-  late AnimationController _pulseController;
-  int _messageIndex = 0;
+  late final AnimationController _pulseController;
   bool _showCancelOptions = false;
-  int _estimatedSeconds = 10;
-  int _secondsPassed = 0;
 
-  final List<String> _engagingMessages = [
-    'Plotting the perfect course...',
-    'Finding hidden gems nearby...',
-    'Searching for scenic spots...',
-    'Locating popular temples & parks...',
-    'Checking out local favorites...',
-    'Calculating optimal paths...',
-    'Almost there, sorting the best stops...',
+  static const _rotatingHints = <String>[
+    'Tracing your route across the map',
+    'Sweeping for hidden gems nearby',
+    'Pulling photos & ratings',
+    'Mixing scenic, foodie, and offbeat picks',
+    'Polishing the final lineup',
   ];
 
   @override
@@ -765,50 +764,10 @@ class _LoadingViewState extends State<_LoadingView>
     super.initState();
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(milliseconds: 1800),
     )..repeat(reverse: true);
-
-    _calculateEstimation();
-    _startMessageCycle();
-  }
-
-  void _calculateEstimation() {
-    // Rough straight-line distance
-    final p = 0.017453292519943295;
-    final a =
-        0.5 -
-        cos((widget.trip.endLat - widget.trip.startLat) * p) / 2 +
-        cos(widget.trip.startLat * p) *
-            cos(widget.trip.endLat * p) *
-            (1 - cos((widget.trip.endLng - widget.trip.startLng) * p)) /
-            2;
-    final distanceKm = 12742 * asin(sqrt(a));
-
-    // Estimate based on actual work: probes × search types × avg call time,
-    // divided by concurrency cap. With smart pagination, avg call is ~1.2s
-    // (dense probes paginate at ~2.8s, sparse skip page 2 at ~0.4s).
-    // Formula: ceil(distKm/50) * 8 types * 1.2s / 5 concurrent ≈ probes * 1.9s
-    final numProbes = (distanceKm / 50).ceil().clamp(1, 30);
-    setState(() {
-      _estimatedSeconds = (numProbes * 2 + 5).clamp(8, 90);
-    });
-  }
-
-  void _startMessageCycle() {
-    Future.doWhile(() async {
-      await Future.delayed(const Duration(seconds: 1));
-      if (!mounted) return false;
-
-      setState(() {
-        _secondsPassed++;
-        if (_secondsPassed % 3 == 0) {
-          _messageIndex = (_messageIndex + 1) % _engagingMessages.length;
-        }
-        if (_secondsPassed > 5) {
-          _showCancelOptions = true;
-        }
-      });
-      return true;
+    Future.delayed(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _showCancelOptions = true);
     });
   }
 
@@ -820,139 +779,739 @@ class _LoadingViewState extends State<_LoadingView>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final progress = ref.watch(discoveryProgressProvider(widget.tripId));
+    final fraction = progress.probesTotal == 0
+        ? 0.0
+        : (progress.probesDone / progress.probesTotal).clamp(0.0, 1.0);
+
+    // Hint cycles every 3s once we have anything; tied to the place count
+    // so it advances naturally with progress without needing a timer.
+    final hintIndex = progress.places.isEmpty
+        ? 0
+        : (progress.places.length ~/ 4) % _rotatingHints.length;
+
     return Scaffold(
-      backgroundColor: widget.colorScheme.surface,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        leading: _showCancelOptions
-            ? IconButton(
-                icon: const Icon(Icons.close_rounded),
-                onPressed: widget.onCancel,
-              )
-            : null,
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedBuilder(
-                animation: _pulseController,
-                builder: (context, child) {
-                  return Transform.scale(
-                    scale: 1.0 + (_pulseController.value * 0.1),
-                    child: child,
-                  );
-                },
-                child: Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    color: widget.colorScheme.primaryContainer.withAlpha(100),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Center(
-                    child: SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: CircularProgressIndicator(
-                        color: widget.colorScheme.primary,
-                        strokeWidth: 4,
-                        strokeCap: StrokeCap.round,
-                      ),
-                    ),
-                  ),
-                ),
+      backgroundColor: cs.surface,
+      body: SafeArea(
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: _DiscoveryHeader(
+                trip: widget.trip,
+                placesFound: progress.places.length,
+                progress: fraction,
+                hint: _rotatingHints[hintIndex],
+                pulse: _pulseController,
+                onCancel: _showCancelOptions ? widget.onCancel : null,
               ),
-              const SizedBox(height: 32),
-              Text(
-                'Discovering your route',
-                style: widget.theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 500),
-                child: Text(
-                  _engagingMessages[_messageIndex],
-                  key: ValueKey(_messageIndex),
-                  style: widget.theme.textTheme.bodyMedium?.copyWith(
-                    color: widget.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              const SizedBox(height: 32),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: widget.colorScheme.surfaceContainerHighest.withAlpha(
-                    100,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.timer_outlined,
-                          size: 16,
-                          color: widget.colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _secondsPassed < _estimatedSeconds
-                              ? 'Estimated time: ~${_estimatedSeconds}s'
-                              : 'Taking longer than usual...',
-                          style: widget.theme.textTheme.labelMedium?.copyWith(
-                            color: widget.colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_secondsPassed > 0) ...[
-                      const SizedBox(height: 12),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: (_secondsPassed / _estimatedSeconds).clamp(
-                            0.0,
-                            0.95,
-                          ),
-                          backgroundColor: widget.colorScheme.outlineVariant
-                              .withAlpha(50),
-                          color: widget.colorScheme.primary,
-                          minHeight: 4,
+            ),
+            if (progress.places.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.bolt_rounded,
+                          size: 16, color: cs.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Latest finds',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-              if (_showCancelOptions) ...[
-                const SizedBox(height: 32),
-                TextButton.icon(
-                  onPressed: widget.onCancel,
-                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  label: const Text('Go back & try later'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: widget.colorScheme.onSurfaceVariant,
+              SliverToBoxAdapter(
+                child: _LatestFindsRail(places: progress.places),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.dashboard_customize_rounded,
+                          size: 16, color: cs.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'By category',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: _CategoryGrid(places: progress.places),
+              ),
+            ] else
+              SliverToBoxAdapter(
+                child: _WarmupState(pulse: _pulseController),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DiscoveryHeader extends StatelessWidget {
+  const _DiscoveryHeader({
+    required this.trip,
+    required this.placesFound,
+    required this.progress,
+    required this.hint,
+    required this.pulse,
+    required this.onCancel,
+  });
+
+  final Trip trip;
+  final int placesFound;
+  final double progress;
+  final String hint;
+  final Animation<double> pulse;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [
+                  cs.primary.withValues(alpha: 0.22),
+                  cs.tertiary.withValues(alpha: 0.10),
+                ]
+              : [
+                  cs.primary.withValues(alpha: 0.16),
+                  cs.tertiary.withValues(alpha: 0.08),
+                ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: cs.primary.withValues(alpha: 0.10),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          // Soft animated highlight that drifts across the card
+          Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: AnimatedBuilder(
+                animation: pulse,
+                builder: (context, _) {
+                  return Align(
+                    alignment: Alignment(-1 + pulse.value * 2, -1),
+                    child: Container(
+                      width: 220,
+                      height: 220,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            cs.primary.withValues(alpha: 0.18),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _PulseDot(animation: pulse, color: cs.primary),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Discovering',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: cs.primary,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (onCancel != null)
+                      IconButton(
+                        onPressed: onCancel,
+                        icon: const Icon(Icons.close_rounded),
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              cs.surface.withValues(alpha: 0.6),
+                          foregroundColor: cs.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${trip.startLocationName}  →  ${trip.endLocationName}',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _AnimatedCounter(
+                      value: placesFound,
+                      style: theme.textTheme.displaySmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        height: 1,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        placesFound == 1 ? 'place found' : 'places found',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: progress),
+                    duration: const Duration(milliseconds: 500),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, v, _) => LinearProgressIndicator(
+                      value: v == 0 ? null : v,
+                      minHeight: 6,
+                      backgroundColor:
+                          cs.onSurface.withValues(alpha: 0.08),
+                      valueColor: AlwaysStoppedAnimation(cs.primary),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  switchInCurve: Curves.easeOut,
+                  child: Text(
+                    hint,
+                    key: ValueKey(hint),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PulseDot extends StatelessWidget {
+  const _PulseDot({required this.animation, required this.color});
+  final Animation<double> animation;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        return SizedBox(
+          width: 14,
+          height: 14,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: 14 * (0.6 + animation.value * 0.6),
+                height: 14 * (0.6 + animation.value * 0.6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.25 * (1 - animation.value)),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AnimatedCounter extends StatelessWidget {
+  const _AnimatedCounter({required this.value, required this.style});
+  final int value;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: value.toDouble()),
+      duration: const Duration(milliseconds: 600),
+      curve: Curves.easeOutCubic,
+      builder: (context, v, _) => Text(v.toInt().toString(), style: style),
+    );
+  }
+}
+
+class _LatestFindsRail extends ConsumerWidget {
+  const _LatestFindsRail({required this.places});
+  final List<DiscoveredPlace> places;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Show newest first, capped so the rail doesn't grow unbounded.
+    final newest = places.reversed.take(14).toList();
+    final placesService = ref.read(placesServiceProvider);
+
+    return SizedBox(
+      height: 168,
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        scrollDirection: Axis.horizontal,
+        itemCount: newest.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, i) {
+          return _StreamingPlaceCard(
+            key: ValueKey(newest[i].placeId),
+            place: newest[i],
+            placesService: placesService,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _StreamingPlaceCard extends StatefulWidget {
+  const _StreamingPlaceCard({
+    super.key,
+    required this.place,
+    required this.placesService,
+  });
+
+  final DiscoveredPlace place;
+  final PlacesService placesService;
+
+  @override
+  State<_StreamingPlaceCard> createState() => _StreamingPlaceCardState();
+}
+
+class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _entry.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final p = widget.place;
+    final photoUrl = p.photoReference != null
+        ? widget.placesService.getPlacePhotoUrl(
+            photoReference: p.photoReference!,
+            maxWidth: 280,
+          )
+        : null;
+    final categoryIcon = _iconForCategory(p.category);
+
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: _entry, curve: Curves.easeOut),
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.15, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: _entry, curve: Curves.easeOutCubic)),
+        child: Container(
+          width: 136,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            color: cs.surfaceContainerLow,
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 96,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (photoUrl != null)
+                      CachedNetworkImage(
+                        imageUrl: photoUrl,
+                        fit: BoxFit.cover,
+                        placeholder: (_, _) => _PhotoFallback(
+                          icon: categoryIcon,
+                          color: cs.primary,
+                        ),
+                        errorWidget: (_, _, _) => _PhotoFallback(
+                          icon: categoryIcon,
+                          color: cs.primary,
+                        ),
+                      )
+                    else
+                      _PhotoFallback(icon: categoryIcon, color: cs.primary),
+                    Positioned(
+                      left: 8,
+                      top: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(categoryIcon, color: Colors.white, size: 11),
+                            const SizedBox(width: 4),
+                            Text(
+                              _shortCategory(p.displayCategory),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    if (p.rating != null)
+                      Row(
+                        children: [
+                          Icon(Icons.star_rounded,
+                              size: 13, color: Colors.amber.shade700),
+                          const SizedBox(width: 3),
+                          Text(
+                            p.rating!.toStringAsFixed(1),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (p.userRatingsTotal != null) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              '(${_compact(p.userRatingsTotal!)})',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      )
+                    else
+                      Text(
+                        'New find',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+}
+
+class _PhotoFallback extends StatelessWidget {
+  const _PhotoFallback({required this.icon, required this.color});
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            color.withValues(alpha: 0.18),
+            color.withValues(alpha: 0.06),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Icon(icon, size: 28, color: color.withValues(alpha: 0.7)),
+      ),
+    );
+  }
+}
+
+class _CategoryGrid extends StatelessWidget {
+  const _CategoryGrid({required this.places});
+  final List<DiscoveredPlace> places;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final counts = <String, int>{};
+    for (final p in places) {
+      counts.update(p.displayCategory, (v) => v + 1, ifAbsent: () => 1);
+    }
+    final entries = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final e in entries)
+            AnimatedSize(
+              duration: const Duration(milliseconds: 250),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_iconForDisplayCategory(e.key),
+                        size: 14, color: cs.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      _shortCategory(e.key),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${e.value}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.primary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WarmupState extends StatelessWidget {
+  const _WarmupState({required this.pulse});
+  final Animation<double> pulse;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 40, 20, 8),
+      child: Column(
+        children: [
+          AnimatedBuilder(
+            animation: pulse,
+            builder: (context, _) => Transform.scale(
+              scale: 1.0 + pulse.value * 0.06,
+              child: Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: cs.primary.withValues(alpha: 0.10),
+                ),
+                child: Icon(Icons.travel_explore_rounded,
+                    color: cs.primary, size: 30),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Warming up the route…',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Pulling photos & ratings — first picks land in a moment.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _shortCategory(String displayCategory) {
+  if (displayCategory.contains('&')) {
+    return displayCategory.split('&').first.trim();
+  }
+  return displayCategory;
+}
+
+String _compact(int n) {
+  if (n >= 1000) return '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k';
+  return '$n';
+}
+
+IconData _iconForCategory(String? category) {
+  switch (category) {
+    case 'temple':
+      return Icons.temple_hindu_rounded;
+    case 'landmark':
+      return Icons.fort_rounded;
+    case 'museum':
+      return Icons.museum_rounded;
+    case 'park':
+      return Icons.park_rounded;
+    case 'nature':
+      return Icons.landscape_rounded;
+    case 'attraction':
+      return Icons.attractions_rounded;
+    case 'poi':
+      return Icons.explore_rounded;
+    default:
+      return Icons.place_rounded;
+  }
+}
+
+IconData _iconForDisplayCategory(String displayCategory) {
+  switch (displayCategory) {
+    case 'Temples & Worship':
+      return Icons.temple_hindu_rounded;
+    case 'Heritage & Landmarks':
+      return Icons.fort_rounded;
+    case 'Museums':
+      return Icons.museum_rounded;
+    case 'Parks & Gardens':
+      return Icons.park_rounded;
+    case 'Nature & Scenic':
+      return Icons.landscape_rounded;
+    case 'Attractions':
+      return Icons.attractions_rounded;
+    case 'Points of Interest':
+      return Icons.explore_rounded;
+    default:
+      return Icons.place_rounded;
   }
 }
 
