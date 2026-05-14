@@ -105,6 +105,7 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     required String tripId,
     required String content,
     String? stopId,
+    Future<String?>? stopIdFuture,
   }) async {
     final user = _ref.read(currentUserProvider);
     if (user == null) throw Exception('Not authenticated');
@@ -126,8 +127,13 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     state = const AsyncLoading();
 
     try {
+      final resolvedStopId = stopId ?? await stopIdFuture;
       final coords = await _tryLocation();
-      final toSave = optimistic.copyWith(lat: coords.lat, lng: coords.lng);
+      final toSave = optimistic.copyWith(
+        stopId: resolvedStopId,
+        lat: coords.lat,
+        lng: coords.lng,
+      );
       final real = await _repo.addEntry(toSave);
       _entries(tripId).replaceLocal(tempId, real);
       state = const AsyncData(null);

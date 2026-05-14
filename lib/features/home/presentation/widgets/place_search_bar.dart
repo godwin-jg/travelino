@@ -271,10 +271,6 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
           controller: _controller,
           focusNode: _focusNode,
           onChanged: _onSearchChanged,
-          onTapOutside: (_) {
-            _focusNode.unfocus();
-            _removeOverlay();
-          },
           style: Theme.of(context).textTheme.bodyLarge,
           decoration: InputDecoration(
             hintText: widget.hintText,

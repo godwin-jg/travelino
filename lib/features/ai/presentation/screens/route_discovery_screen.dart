@@ -831,6 +831,36 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
             if (progress.places.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                  child: _DiscoveryHighlights(
+                    places: progress.places,
+                    progress: fraction,
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded,
+                          size: 16, color: cs.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Trending mix',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: _CategoryGrid(places: progress.places),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
                   child: Row(
                     children: [
@@ -843,25 +873,12 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _LatestFindsRail(places: progress.places),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.dashboard_customize_rounded,
-                          size: 16, color: cs.primary),
-                      const SizedBox(width: 6),
+                      const Spacer(),
                       Text(
-                        'By category',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
+                        '${progress.places.length} total',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
@@ -869,7 +886,7 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
                 ),
               ),
               SliverToBoxAdapter(
-                child: _CategoryGrid(places: progress.places),
+                child: _LatestFindsRail(places: progress.places),
               ),
             ] else
               SliverToBoxAdapter(
@@ -1123,6 +1140,128 @@ class _AnimatedCounter extends StatelessWidget {
   }
 }
 
+class _DiscoveryHighlights extends StatelessWidget {
+  const _DiscoveryHighlights({
+    required this.places,
+    required this.progress,
+  });
+
+  final List<DiscoveredPlace> places;
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final counts = <String, int>{};
+    var ratedCount = 0;
+    var ratingSum = 0.0;
+
+    for (final p in places) {
+      counts.update(p.displayCategory, (v) => v + 1, ifAbsent: () => 1);
+      if (p.rating != null) {
+        ratedCount += 1;
+        ratingSum += p.rating!;
+      }
+    }
+
+    final topCategory = counts.entries.isEmpty
+        ? null
+        : (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first;
+    final avgRating = ratedCount == 0 ? null : (ratingSum / ratedCount);
+    final progressPct = (progress * 100).round().clamp(0, 100);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Expanded(
+            child: _HighlightTile(
+              icon: Icons.local_fire_department_rounded,
+              label: 'Top category',
+              value: topCategory == null
+                  ? 'Discovering...'
+                  : '${_shortCategory(topCategory.key)}  ${topCategory.value}',
+              tint: cs.primary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _HighlightTile(
+              icon: Icons.star_rounded,
+              label: 'Avg rating',
+              value: avgRating == null ? '—' : avgRating.toStringAsFixed(1),
+              tint: cs.tertiary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _HighlightTile(
+              icon: Icons.timeline_rounded,
+              label: 'Coverage',
+              value: '$progressPct%',
+              tint: cs.secondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HighlightTile extends StatelessWidget {
+  const _HighlightTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.tint,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tint.withValues(alpha: 0.22)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 14, color: tint),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: cs.onSurface,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LatestFindsRail extends ConsumerWidget {
   const _LatestFindsRail({required this.places});
   final List<DiscoveredPlace> places;
@@ -1369,6 +1508,8 @@ class _CategoryGrid extends StatelessWidget {
     }
     final entries = counts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
+    final visible = entries.take(8).toList();
+    final hiddenCount = entries.length - visible.length;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -1376,7 +1517,7 @@ class _CategoryGrid extends StatelessWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final e in entries)
+          for (var i = 0; i < visible.length; i++)
             AnimatedSize(
               duration: const Duration(milliseconds: 250),
               child: Container(
@@ -1385,20 +1526,20 @@ class _CategoryGrid extends StatelessWidget {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: cs.surfaceContainerLow,
+                  color: cs.primary.withValues(alpha: i < 3 ? 0.11 : 0.07),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: cs.outlineVariant.withValues(alpha: 0.5),
+                    color: cs.primary.withValues(alpha: i < 3 ? 0.34 : 0.20),
                   ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(_iconForDisplayCategory(e.key),
+                    Icon(_iconForDisplayCategory(visible[i].key),
                         size: 14, color: cs.primary),
                     const SizedBox(width: 6),
                     Text(
-                      _shortCategory(e.key),
+                      _shortCategory(visible[i].key),
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -1414,7 +1555,7 @@ class _CategoryGrid extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '${e.value}',
+                        '${visible[i].value}',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: cs.primary,
                           fontWeight: FontWeight.w800,
@@ -1422,6 +1563,24 @@ class _CategoryGrid extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+              ),
+            ),
+          if (hiddenCount > 0)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.6),
+                ),
+              ),
+              child: Text(
+                '+$hiddenCount more',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),

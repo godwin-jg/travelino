@@ -149,7 +149,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       ref.invalidate(recentTripsProvider);
       if (mounted) {
         final vehicle = ref.read(vehiclesProvider).valueOrNull?.where((v) => v.id == _selectedVehicleId).firstOrNull;
-        context.go('/trip/${created.id}/preferences', extra: {
+        context.push('/trip/${created.id}/preferences', extra: {
           'trip': created,
           'stops': stopsToAdd,
           'vehicle': vehicle,

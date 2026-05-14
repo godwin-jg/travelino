@@ -314,6 +314,33 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                   segmentStopIds.every(_visitedStops.contains);
               final canContinueToNext =
                   _lastLaunchedLegIndex >= activeLegIndex || segmentAllVisited;
+              Future<void> completeTrip() async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Complete this trip?'),
+                    content: const Text(
+                      'This will mark the trip as finished and open your summary.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Not yet'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Complete'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed != true || !mounted) return;
+                await ref
+                    .read(tripPlanningProvider(widget.tripId).notifier)
+                    .updateTripStatus('completed');
+                if (!context.mounted) return;
+                context.go('/trip/${widget.tripId}/summary');
+              }
 
               return Column(
                 children: [
@@ -590,6 +617,23 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                           ),
                         ),
 
+                        if (legs.length <= 1) ...[
+                          const SizedBox(height: 8),
+                          FilledButton.icon(
+                            onPressed: allStopsVisited ? completeTrip : null,
+                            icon: const Icon(Icons.check_circle_rounded,
+                                size: 18),
+                            label: const Text('Mark trip complete'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF2E7D32),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ],
+
                         // Secondary row (multi-segment only)
                         if (legs.length > 1) ...[
                           const SizedBox(height: 8),
@@ -641,50 +685,8 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                                         ),
                                       )
                                     : FilledButton.icon(
-                                        onPressed: allStopsVisited
-                                            ? () async {
-                                                final confirmed =
-                                                    await showDialog<bool>(
-                                                  context: context,
-                                                  builder: (ctx) => AlertDialog(
-                                                    title: const Text(
-                                                        'Complete this trip?'),
-                                                    content: const Text(
-                                                      'This will mark the trip as finished and open your summary.',
-                                                    ),
-                                                    actions: [
-                                                      TextButton(
-                                                        onPressed: () =>
-                                                            Navigator.pop(
-                                                                ctx, false),
-                                                        child: const Text(
-                                                            'Not yet'),
-                                                      ),
-                                                      FilledButton(
-                                                        onPressed: () =>
-                                                            Navigator.pop(
-                                                                ctx, true),
-                                                        child: const Text(
-                                                            'Complete'),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                                if (confirmed != true ||
-                                                    !mounted) {
-                                                  return;
-                                                }
-                                                await ref
-                                                    .read(tripPlanningProvider(
-                                                            widget.tripId)
-                                                        .notifier)
-                                                    .updateTripStatus(
-                                                        'completed');
-                                                if (!context.mounted) return;
-                                                context.go(
-                                                    '/trip/${widget.tripId}/summary');
-                                              }
-                                            : null,
+                                        onPressed:
+                                            allStopsVisited ? completeTrip : null,
                                         icon: const Icon(
                                             Icons.check_circle_rounded,
                                             size: 18),

@@ -94,12 +94,12 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     controller.dispose();
 
     if (result != null && result.isNotEmpty) {
-      final nearbyStopId = await _findNearbyStopId();
+      final nearbyStopIdFuture = _findNearbyStopId();
       try {
         await ref.read(journalNotifierProvider.notifier).addNote(
               tripId: widget.tripId,
               content: result,
-              stopId: nearbyStopId,
+              stopIdFuture: nearbyStopIdFuture,
             );
       } catch (e) {
         if (mounted) {
