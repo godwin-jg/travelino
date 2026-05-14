@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/category_colors.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/features/trip/presentation/widgets/budget_tracker.dart';
@@ -207,7 +209,12 @@ class _TripDetailView extends StatelessWidget {
       }
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: Navigator.of(context).canPop(),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) context.go('/home');
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: Navigator.of(context).canPop()
             ? null
@@ -358,12 +365,16 @@ class _TripDetailView extends StatelessWidget {
                             ),
                           ),
                         if (trip.budget != null) ...[
-                          Text(
-                            '₹${trip.budget!.toStringAsFixed(0)} budget',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
+                          Consumer(builder: (context, ref, _) {
+                            final profileCurrency =
+                                ref.watch(profileCurrencyProvider);
+                            return Text(
+                              '${formatPrice(trip.budget!, currencyCode: trip.currency ?? profileCurrency, profileCurrencyCode: profileCurrency)} budget',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            );
+                          }),
                         ],
                       ],
                     ),
@@ -377,11 +388,16 @@ class _TripDetailView extends StatelessWidget {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                child: BudgetTracker(
-                  budget: trip.budget!,
-                  spent: trip.budgetSpent,
-                  burnRate: burnRate,
-                ),
+                child: Consumer(builder: (context, ref, _) {
+                  final profileCurrency = ref.watch(profileCurrencyProvider);
+                  return BudgetTracker(
+                    budget: trip.budget!,
+                    spent: trip.budgetSpent,
+                    burnRate: burnRate,
+                    currencyCode: trip.currency ?? profileCurrency,
+                    profileCurrencyCode: profileCurrency,
+                  );
+                }),
               ),
             ),
 
@@ -524,14 +540,22 @@ class _TripDetailView extends StatelessWidget {
               onReorder: onReorder,
               itemBuilder: (context, index) {
                 final stop = stops[index];
-                return StopListTile(
+                return Consumer(
                   key: ValueKey(stop.id),
-                  stop: stop,
-                  listIndex: index,
-                  estimatedArrival: arrivalMap[stop.id],
-                  needsFuelStop: fuelStopIds.contains(stop.id),
-                  onToggleSelection: () => onToggleSelection(stop.id),
-                  onDelete: () => onDeleteStop(stop.id),
+                  builder: (context, ref, _) {
+                    final profileCurrency =
+                        ref.watch(profileCurrencyProvider);
+                    return StopListTile(
+                      stop: stop,
+                      listIndex: index,
+                      estimatedArrival: arrivalMap[stop.id],
+                      needsFuelStop: fuelStopIds.contains(stop.id),
+                      currencyCode: trip.currency ?? profileCurrency,
+                      profileCurrencyCode: profileCurrency,
+                      onToggleSelection: () => onToggleSelection(stop.id),
+                      onDelete: () => onDeleteStop(stop.id),
+                    );
+                  },
                 );
               },
             ),
@@ -545,6 +569,7 @@ class _TripDetailView extends StatelessWidget {
         vehicle: vehicle,
         onStatusChange: onStatusChange,
       ),
+    ),
     );
   }
 }
@@ -632,6 +657,17 @@ class _ActionBar extends StatelessWidget {
               ),
             ),
           if (effectiveStatus == 'completed') ...[
+            if (trip.aiItinerary != null) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: _outlinedStyle,
+                  onPressed: () => context.push('/trip/${trip.id}/plan'),
+                  icon: const Icon(Icons.auto_awesome, size: 18),
+                  label: const Text('Plan', overflow: TextOverflow.ellipsis, maxLines: 1),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: OutlinedButton.icon(
                 style: _outlinedStyle,

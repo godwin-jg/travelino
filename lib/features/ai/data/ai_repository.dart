@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:travelino/core/services/gemini_service.dart';
 import 'package:travelino/core/services/supabase_service.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -95,6 +96,7 @@ class AIRepository {
     try {
       final buffer = StringBuffer();
       final streamStopwatch = Stopwatch()..start();
+      final tripCurrency = trip.currency ?? 'INR';
       final rawStream = _gemini.generatePlanStream(
         startLocation: start,
         endLocation: end,
@@ -106,6 +108,8 @@ class AIRepository {
         vibeTags: vTags,
         stayPreference: trip.stayPreference,
         travelDate: _effectiveDepartureTime(trip),
+        currencyCode: tripCurrency,
+        currencySymbol: currencySymbol(tripCurrency),
       );
 
       await for (final chunk in rawStream) {
@@ -402,6 +406,7 @@ class AIRepository {
     required Map<String, dynamic>? vehicleMap,
     required List<String> vibeTags,
   }) {
+    final tripCurrency = trip.currency ?? 'INR';
     return _gemini.generatePlan(
       startLocation: start,
       endLocation: end,
@@ -413,6 +418,8 @@ class AIRepository {
       vibeTags: vibeTags,
       stayPreference: trip.stayPreference,
       travelDate: _effectiveDepartureTime(trip),
+      currencyCode: tripCurrency,
+      currencySymbol: currencySymbol(tripCurrency),
     );
   }
 

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
@@ -179,7 +181,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
           SnackBar(content: Text(message)),
         );
 
-        context.go('/trip/${widget.trip.id}/map');
+        context.go('/trip/${widget.trip.id}');
       }
       totalStopwatch.stop();
       debugPrint(
@@ -209,6 +211,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final planState = ref.watch(planGeneratorProvider(widget.trip.id));
+    final profileCurrency = ref.watch(profileCurrencyProvider);
+    final tripCurrency = widget.trip.currency ?? profileCurrency;
 
     return Scaffold(
       body: Stack(
@@ -260,6 +264,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                     stopsCount:
                         (widget.selectedPlaces?.length ?? widget.stops.length),
                     vehicle: widget.vehicle,
+                    currencyCode: tripCurrency,
+                    profileCurrencyCode: profileCurrency,
                   ),
                   const SizedBox(height: 24),
                   planState.when(
@@ -279,6 +285,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                             onApply: isStreaming
                                 ? null
                                 : () => _applyToTrip(plan),
+                            currencyCode: tripCurrency,
+                            profileCurrencyCode: profileCurrency,
                           ),
                           if (isStreaming) ...[
                             const SizedBox(height: 16),
@@ -362,7 +370,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
               return Positioned(
                 top: MediaQuery.of(context).padding.top + kToolbarHeight + 8,
                 left: 20,
-                child: IgnorePointer(child: _StickyDayChip(day: day)),
+                child: IgnorePointer(child: _AnimatedDayBadge(day: day)),
               );
             },
           ),
@@ -377,11 +385,15 @@ class _TripSummaryCard extends StatelessWidget {
     required this.trip,
     required this.stopsCount,
     this.vehicle,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final Trip trip;
   final int stopsCount;
   final Vehicle? vehicle;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -437,7 +449,7 @@ class _TripSummaryCard extends StatelessWidget {
             _SummaryRow(
               icon: Icons.account_balance_wallet_rounded,
               label: 'Budget',
-              value: '₹${trip.budget!.toStringAsFixed(0)}',
+              value: formatPrice(trip.budget!, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
               color: const Color(0xFFFF9800),
             ),
           ],
@@ -515,6 +527,8 @@ class _PlanResult extends StatelessWidget {
     this.stickyDayNotifier,
     this.onRegenerate,
     this.onApply,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final Map<String, dynamic> plan;
@@ -523,6 +537,8 @@ class _PlanResult extends StatelessWidget {
   final ValueNotifier<int?>? stickyDayNotifier;
   final VoidCallback? onRegenerate;
   final VoidCallback? onApply;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -655,7 +671,7 @@ class _PlanResult extends StatelessWidget {
             Expanded(
               child: _StatCard(
                 icon: Icons.local_gas_station_rounded,
-                value: '₹${fuelCost.toStringAsFixed(0)}',
+                value: formatPrice(fuelCost, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                 label: 'Fuel',
                 color: const Color(0xFF607D8B),
               ),
@@ -666,7 +682,7 @@ class _PlanResult extends StatelessWidget {
             flex: hasVehicle && fuelCost != null ? 2 : 1,
             child: _StatCard(
               icon: Icons.account_balance_wallet_rounded,
-              value: '₹${totalCost.toStringAsFixed(0)}',
+              value: formatPrice(totalCost, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
               label: 'Est. Total Cost',
               color: const Color(0xFFFF9800),
             ),
@@ -736,7 +752,7 @@ class _PlanResult extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _AnimatedTimelineList(timeline: timeline, stickyDayNotifier: stickyDayNotifier),
+          _AnimatedTimelineList(timeline: timeline, stickyDayNotifier: stickyDayNotifier, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
         ],
 
         if (warnings.isNotEmpty) ...[
@@ -881,6 +897,8 @@ class _PlanResult extends StatelessWidget {
           _BudgetBreakdownCard(
             breakdown: budgetBreakdown,
             showFuel: hasVehicle,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
           ),
         ],
 
@@ -913,7 +931,7 @@ class _PlanResult extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.map_rounded, size: 20),
-                label: Text(isApplying ? 'Saving...' : 'Start Trip'),
+                label: Text(isApplying ? 'Starting trip…' : 'Start Trip'),
               ),
             ),
           ],
@@ -924,10 +942,17 @@ class _PlanResult extends StatelessWidget {
 }
 
 class _AnimatedTimelineList extends StatefulWidget {
-  const _AnimatedTimelineList({required this.timeline, this.stickyDayNotifier});
+  const _AnimatedTimelineList({
+    required this.timeline,
+    this.stickyDayNotifier,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
+  });
 
   final List<Map<String, dynamic>> timeline;
   final ValueNotifier<int?>? stickyDayNotifier;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   State<_AnimatedTimelineList> createState() => _AnimatedTimelineListState();
@@ -975,9 +1000,10 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
     final listBox = context.findRenderObject() as RenderBox?;
     if (listBox == null || !listBox.hasSize) return;
 
+    final mediaQuery = MediaQuery.of(context);
     final listTop = listBox.localToGlobal(Offset.zero).dy;
     final listBottom = listTop + listBox.size.height;
-    final viewportHeight = MediaQuery.of(context).size.height;
+    final viewportHeight = mediaQuery.size.height;
     final listVisible = listTop < viewportHeight && listBottom > 0;
 
     if (!listVisible) {
@@ -985,23 +1011,34 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
       return;
     }
 
+    // The sticky chip floats just below the AppBar. The active day is the
+    // most recent one whose first event has scrolled above that line.
+    final viewportTop = mediaQuery.padding.top + kToolbarHeight;
+
     int? currentDay;
+    int? firstAvailableDay;
     for (var i = 0; i < _items.length; i++) {
       final day = _items[i]['day'] as int?;
       if (day == null) continue;
       final isFirstInDay = i == 0 || day != (_items[i - 1]['day'] as int?);
       if (!isFirstInDay) continue;
 
+      firstAvailableDay ??= day;
+
       final key = _dayStartKeys[i];
       final rowBox = key?.currentContext?.findRenderObject() as RenderBox?;
       if (rowBox == null || !rowBox.hasSize) continue;
-      final rowYInList = rowBox.localToGlobal(Offset.zero).dy - listTop;
-      if (rowYInList <= 0) {
+      final rowGlobalY = rowBox.localToGlobal(Offset.zero).dy;
+      if (rowGlobalY <= viewportTop) {
         currentDay = day;
       } else {
         break;
       }
     }
+
+    // Default to the first day so the chip is visible during streaming and
+    // when the user hasn't yet scrolled past Day 1's first event.
+    currentDay ??= firstAvailableDay;
 
     widget.stickyDayNotifier?.value = currentDay;
   }
@@ -1057,6 +1094,8 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
             isLast: index == _items.length - 1,
             day: event['day'] as int?,
             isFirstInDay: isFirstInDay,
+            currencyCode: widget.currencyCode,
+            profileCurrencyCode: widget.profileCurrencyCode,
           ),
         );
       },
@@ -1064,26 +1103,85 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
   }
 }
 
+class _AnimatedDayBadge extends StatefulWidget {
+  const _AnimatedDayBadge({required this.day});
+  final int day;
+
+  @override
+  State<_AnimatedDayBadge> createState() => _AnimatedDayBadgeState();
+}
+
+class _AnimatedDayBadgeState extends State<_AnimatedDayBadge> {
+  int _prevDay = 0;
+
+  @override
+  void didUpdateWidget(_AnimatedDayBadge old) {
+    super.didUpdateWidget(old);
+    _prevDay = old.day;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final forward = widget.day >= _prevDay;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, anim) {
+        final isIncoming = (child.key as ValueKey<int>).value == widget.day;
+        final inOffset = forward ? const Offset(0, 1) : const Offset(0, -1);
+        final outOffset = forward ? const Offset(0, -1) : const Offset(0, 1);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: isIncoming ? inOffset : outOffset,
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        );
+      },
+      child: _StickyDayChip(key: ValueKey(widget.day), day: widget.day),
+    );
+  }
+}
+
 class _StickyDayChip extends StatelessWidget {
-  const _StickyDayChip({required this.day});
+  const _StickyDayChip({super.key, required this.day});
   final int day;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: colorScheme.primary.withAlpha(30),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: colorScheme.primary.withAlpha(70)),
-      ),
-      child: Text(
-        'Day $day',
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: colorScheme.primary,
-          fontWeight: FontWeight.w800,
+    final cs = theme.colorScheme;
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(999),
+      shadowColor: cs.shadow.withAlpha(80),
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: cs.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.calendar_today_rounded, size: 14, color: cs.primary),
+            const SizedBox(width: 6),
+            Text(
+              'Day $day',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: cs.primary,
+                letterSpacing: -0.2,
+                height: 1.0,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1091,9 +1189,16 @@ class _StickyDayChip extends StatelessWidget {
 }
 
 class _BudgetBreakdownCard extends StatelessWidget {
-  const _BudgetBreakdownCard({required this.breakdown, this.showFuel = true});
+  const _BudgetBreakdownCard({
+    required this.breakdown,
+    this.showFuel = true,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
+  });
   final Map<String, dynamic> breakdown;
   final bool showFuel;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -1139,21 +1244,29 @@ class _BudgetBreakdownCard extends StatelessWidget {
               label: 'Fuel',
               amount: fuel,
               color: const Color(0xFF607D8B),
+              currencyCode: currencyCode,
+              profileCurrencyCode: profileCurrencyCode,
             ),
           _BudgetRow(
             label: 'Food & Drinks',
             amount: food,
             color: const Color(0xFFFF9800),
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
           ),
           _BudgetRow(
             label: 'Entry Fees',
             amount: entryFees,
             color: colorScheme.tertiary,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
           ),
           _BudgetRow(
             label: 'Tolls',
             amount: tolls,
             color: colorScheme.secondary,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
           ),
           const SizedBox(height: 8),
           Divider(color: colorScheme.outlineVariant.withAlpha(100)),
@@ -1168,7 +1281,7 @@ class _BudgetBreakdownCard extends StatelessWidget {
                 ),
               ),
               Text(
-                '₹${total.toStringAsFixed(0)}',
+                formatPrice(total, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: colorScheme.primary,
@@ -1187,10 +1300,14 @@ class _BudgetRow extends StatelessWidget {
     required this.label,
     required this.amount,
     required this.color,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
   final String label;
   final double amount;
   final Color color;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -1215,7 +1332,7 @@ class _BudgetRow extends StatelessWidget {
             ),
           ),
           Text(
-            '₹${amount.toStringAsFixed(0)}',
+            formatPrice(amount, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
             style: theme.textTheme.bodySmall?.copyWith(
               fontWeight: FontWeight.w600,
             ),

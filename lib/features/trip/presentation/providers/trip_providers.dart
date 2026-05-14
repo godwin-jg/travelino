@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
+import 'package:travelino/core/services/geocoding_service.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/trip_cache_service.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
@@ -17,7 +19,22 @@ final tripDetailProvider =
     FutureProvider.family<Trip?, String>((ref, tripId) async {
   final cache = ref.watch(tripCacheServiceProvider);
   try {
-    final trip = await ref.watch(tripDetailRepositoryProvider).getTrip(tripId);
+    var trip = await ref.watch(tripDetailRepositoryProvider).getTrip(tripId);
+    if (trip != null && trip.currency == null) {
+      // One-shot backfill for older trips that predate the currency column.
+      // Best-effort: failure leaves currency null, and the UI falls back to
+      // the user's profile currency.
+      final country = await ref
+          .read(geocodingServiceProvider)
+          .countryCodeForCoordinates(trip.startLat, trip.startLng);
+      final detected = currencyForCountry(country);
+      if (detected != null) {
+        await ref
+            .read(tripDetailRepositoryProvider)
+            .updateCurrency(tripId, detected);
+        trip = trip.copyWith(currency: detected);
+      }
+    }
     if (trip != null) cache.cacheTrip(trip);
     return trip;
   } catch (e) {
@@ -218,8 +235,14 @@ final tripProgressProvider =
   const arrivedRadiusKm = 0.3;
   final arrived = minDist <= arrivedRadiusKm;
 
-  final visited = arrived ? nearestIdx + 1 : nearestIdx;
-  final nextIdx = arrived ? nearestIdx + 1 : nearestIdx;
+  // If the user is more than 100 km from the nearest stop, they're not on
+  // this route yet (e.g. browsing a trip from a different country). Don't
+  // count any stops as visited in that case.
+  const onRouteRadiusKm = 100.0;
+  final nearRoute = minDist <= onRouteRadiusKm;
+
+  final visited = nearRoute ? (arrived ? nearestIdx + 1 : nearestIdx) : 0;
+  final nextIdx = nearRoute ? (arrived ? nearestIdx + 1 : nearestIdx) : 0;
   final Stop? nextStop = nextIdx < selected.length ? selected[nextIdx] : null;
   final distToNext = nextStop == null
       ? null

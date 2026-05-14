@@ -94,11 +94,23 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     if (result != null && result.isNotEmpty) {
       final nearbyStopId = await _findNearbyStopId();
-      await ref.read(journalNotifierProvider.notifier).addNote(
-            tripId: widget.tripId,
-            content: result,
-            stopId: nearbyStopId,
+      try {
+        await ref.read(journalNotifierProvider.notifier).addNote(
+              tripId: widget.tripId,
+              content: result,
+              stopId: nearbyStopId,
+            );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not save note: $e'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
           );
+        }
+      }
     }
   }
 
@@ -151,11 +163,23 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
 
     if (result != null && result.isNotEmpty) {
-      await ref.read(journalNotifierProvider.notifier).editNote(
-            tripId: widget.tripId,
-            entry: entry,
-            newContent: result,
+      try {
+        await ref.read(journalNotifierProvider.notifier).editNote(
+              tripId: widget.tripId,
+              entry: entry,
+              newContent: result,
+            );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not update note: $e'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
           );
+        }
+      }
     }
   }
 
@@ -182,10 +206,22 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
 
     if (confirmed == true) {
-      await ref.read(journalNotifierProvider.notifier).deleteEntry(
-            tripId: widget.tripId,
-            entryId: entry.id,
+      try {
+        await ref.read(journalNotifierProvider.notifier).deleteEntry(
+              tripId: widget.tripId,
+              entryId: entry.id,
+            );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not delete entry: $e'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
           );
+        }
+      }
     }
   }
 
@@ -239,8 +275,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                   style: theme.textTheme.bodyLarge),
               const SizedBox(height: 8),
               FilledButton.tonal(
-                onPressed: () =>
-                    ref.invalidate(journalEntriesProvider(widget.tripId)),
+                onPressed: () => ref
+                    .read(journalEntriesProvider(widget.tripId).notifier)
+                    .refresh(),
                 child: const Text('Retry'),
               ),
             ],
@@ -279,9 +316,8 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           }
 
           return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(journalEntriesProvider(widget.tripId));
-            },
+            onRefresh: () =>
+                ref.read(journalEntriesProvider(widget.tripId).notifier).refresh(),
             child: Stack(
               children: [
                 ListView.builder(

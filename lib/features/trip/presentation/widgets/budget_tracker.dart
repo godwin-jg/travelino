@@ -1,17 +1,21 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 
 class BudgetTracker extends StatelessWidget {
   const BudgetTracker({
     super.key,
     required this.budget,
     required this.spent,
+    required this.currencyCode,
+    required this.profileCurrencyCode,
     this.burnRate,
   });
 
   final double budget;
   final double spent;
   final double? burnRate;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -62,16 +66,22 @@ class BudgetTracker extends StatelessWidget {
                   label: 'Spent',
                   amount: spent,
                   color: colorScheme.onSurface,
+                  currencyCode: currencyCode,
+                  profileCurrencyCode: profileCurrencyCode,
                 ),
                 _AmountLabel(
                   label: 'Total',
                   amount: budget,
                   color: colorScheme.onSurfaceVariant,
+                  currencyCode: currencyCode,
+                  profileCurrencyCode: profileCurrencyCode,
                 ),
                 _AmountLabel(
                   label: 'Remaining',
                   amount: remaining,
                   color: progressColor,
+                  currencyCode: currencyCode,
+                  profileCurrencyCode: profileCurrencyCode,
                 ),
               ],
             ),
@@ -126,11 +136,15 @@ class _AmountLabel extends StatelessWidget {
     required this.label,
     required this.amount,
     required this.color,
+    required this.currencyCode,
+    required this.profileCurrencyCode,
   });
 
   final String label;
   final double amount;
   final Color color;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +152,11 @@ class _AmountLabel extends StatelessWidget {
     return Column(
       children: [
         Text(
-          '₹${NumberFormat('#,##,##0', 'en_IN').format(amount.toInt())}',
+          formatPrice(
+            amount,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
+          ),
           style: theme.textTheme.titleMedium?.copyWith(
             color: color,
             fontWeight: FontWeight.bold,

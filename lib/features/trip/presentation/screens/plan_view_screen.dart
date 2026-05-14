@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
@@ -69,6 +71,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
     final replanState = ref.watch(replanProvider(widget.tripId));
     final userPos = ref.watch(userLocationProvider);
+    final profileCurrency = ref.watch(profileCurrencyProvider);
     final allStops = stopsAsync.valueOrNull ?? const [];
     final hasSelectedStops = allStops.any((stop) => stop.isSelected);
 
@@ -130,11 +133,14 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             return _EmptyState(tripId: widget.tripId);
           }
 
+          final tripCurrency = trip.currency ?? profileCurrency;
           final overview = _PlanOverviewHeader(
             totalDist: totalDist,
             totalTripHrs: totalTripHrs,
             totalCost: totalCost,
             summary: summary,
+            currencyCode: tripCurrency,
+            profileCurrencyCode: profileCurrency,
           );
           final actions = _BottomActions(
             isApplying: _isApplying,
@@ -190,6 +196,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               recommendedDays: itinerary['recommended_days'] as int? ?? 1,
               topContent: overview,
               footer: actions,
+              currencyCode: tripCurrency,
+              profileCurrencyCode: profileCurrency,
             );
           }
 
@@ -209,6 +217,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                 stop: stop,
                 index: index - 1,
                 isLast: index == legacyStops.length,
+                currencyCode: tripCurrency,
+                profileCurrencyCode: profileCurrency,
               );
             },
           );
@@ -274,12 +284,16 @@ class _PlanOverviewHeader extends StatelessWidget {
     required this.totalTripHrs,
     required this.totalCost,
     required this.summary,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final num? totalDist;
   final num? totalTripHrs;
   final num? totalCost;
   final String? summary;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +333,7 @@ class _PlanOverviewHeader extends StatelessWidget {
                 Expanded(
                   child: _StatPill(
                     icon: Icons.account_balance_wallet_rounded,
-                    value: '₹${totalCost!.toStringAsFixed(0)}',
+                    value: formatPrice(totalCost!, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                     label: 'Est. Cost',
                     color: colorScheme.tertiaryContainer,
                     onColor: colorScheme.onTertiaryContainer,
@@ -366,11 +380,15 @@ class _LegacyTimelineItem extends StatelessWidget {
     required this.stop,
     required this.index,
     required this.isLast,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final Map<String, dynamic> stop;
   final int index;
   final bool isLast;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context) {
@@ -490,12 +508,12 @@ class _LegacyTimelineItem extends StatelessWidget {
                             const SizedBox(width: 12),
                           ],
                           if (fee > 0) ...[
-                            Icon(Icons.currency_rupee,
+                            Icon(Icons.account_balance_wallet_outlined,
                                 size: 14,
                                 color: colorScheme.onSurfaceVariant),
                             const SizedBox(width: 2),
                             Text(
-                              fee.toStringAsFixed(0),
+                              formatPrice(fee, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: colorScheme.onSurfaceVariant,
                               ),
@@ -694,7 +712,7 @@ class _BottomActions extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Day-grouped timeline — sticky day headers + per-day event lists
+// Day-grouped timeline — single overlay sticky day chip + inline day labels
 // ---------------------------------------------------------------------------
 
 class _DayEvent {
@@ -703,47 +721,106 @@ class _DayEvent {
   final int globalIndex;
 }
 
-class _DayGroupedTimeline extends StatelessWidget {
+class _DayGroupedTimeline extends StatefulWidget {
   const _DayGroupedTimeline({
     required this.timeline,
     required this.recommendedDays,
     required this.topContent,
     required this.footer,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final List<Map<String, dynamic>> timeline;
   final int recommendedDays;
   final Widget topContent;
   final Widget footer;
+  final String currencyCode;
+  final String profileCurrencyCode;
+
+  @override
+  State<_DayGroupedTimeline> createState() => _DayGroupedTimelineState();
+}
+
+class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
+  final _scrollController = ScrollController();
+  final _stickyDayNotifier = ValueNotifier<int?>(null);
+  final _dayStartKeys = <int, GlobalKey>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_updateStickyDay);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateStickyDay());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_updateStickyDay);
+    _scrollController.dispose();
+    _stickyDayNotifier.dispose();
+    super.dispose();
+  }
+
+  void _updateStickyDay() {
+    if (!mounted) return;
+    final hostBox = context.findRenderObject() as RenderBox?;
+    if (hostBox == null || !hostBox.hasSize) return;
+
+    // Threshold == 0 means "the top edge of the timeline area" (right below
+    // the AppBar). The current day is the most recent day whose first event
+    // has scrolled above this line.
+    const threshold = 0.0;
+
+    final sortedDays = _dayStartKeys.keys.toList()..sort();
+    int? currentDay;
+    for (final day in sortedDays) {
+      final key = _dayStartKeys[day]!;
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final localY = box.localToGlobal(Offset.zero, ancestor: hostBox).dy;
+      if (localY <= threshold) {
+        currentDay = day;
+      } else {
+        break;
+      }
+    }
+
+    // Default to first day so the chip is visible even before the user has
+    // scrolled past Day 1's first event.
+    if (currentDay == null && sortedDays.isNotEmpty) {
+      currentDay = sortedDays.first;
+    }
+
+    _stickyDayNotifier.value = currentDay;
+  }
 
   @override
   Widget build(BuildContext context) {
     // Group events by day, preserving insertion order.
     final grouped = <int, List<_DayEvent>>{};
-    for (var i = 0; i < timeline.length; i++) {
-      final event = timeline[i];
+    for (var i = 0; i < widget.timeline.length; i++) {
+      final event = widget.timeline[i];
       final day = event['day'] as int? ?? 1;
       grouped.putIfAbsent(day, () => []).add(_DayEvent(event: event, globalIndex: i));
     }
 
     final days = grouped.keys.toList()..sort();
-    final totalEvents = timeline.length;
-    final multiDay = recommendedDays > 1 && days.length > 1;
+    final totalEvents = widget.timeline.length;
+    final multiDay = widget.recommendedDays > 1 && days.length > 1;
+
+    for (final day in days) {
+      _dayStartKeys.putIfAbsent(day, () => GlobalKey());
+    }
+    _dayStartKeys.removeWhere((day, _) => !days.contains(day));
 
     final slivers = <Widget>[
-      SliverToBoxAdapter(child: topContent),
+      SliverToBoxAdapter(child: widget.topContent),
       const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.lg)),
     ];
 
     for (final day in days) {
       final events = grouped[day]!;
-
-      if (multiDay) {
-        slivers.add(SliverPersistentHeader(
-          pinned: true,
-          delegate: _DayHeaderDelegate(day: day),
-        ));
-      }
 
       slivers.add(SliverList(
         delegate: SliverChildBuilderDelegate(
@@ -751,7 +828,9 @@ class _DayGroupedTimeline extends StatelessWidget {
             final item = events[index];
             final globalIdx = item.globalIndex;
             final event = item.event;
+            final isFirstInDay = multiDay && index == 0;
             return Padding(
+              key: isFirstInDay ? _dayStartKeys[day] : null,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               child: PlanTimelineCard(
                 time: event['time'] as String? ?? '',
@@ -768,7 +847,9 @@ class _DayGroupedTimeline extends StatelessWidget {
                 isFirst: globalIdx == 0,
                 isLast: globalIdx == totalEvents - 1,
                 day: day,
-                isFirstInDay: false, // sticky header handles day label
+                isFirstInDay: isFirstInDay,
+                currencyCode: widget.currencyCode,
+                profileCurrencyCode: widget.profileCurrencyCode,
               ),
             );
           },
@@ -786,75 +867,118 @@ class _DayGroupedTimeline extends StatelessWidget {
             AppSpacing.lg,
             AppSpacing.xl,
           ),
-          child: footer,
+          child: widget.footer,
         ),
       ),
     );
 
-    return CustomScrollView(slivers: slivers);
+    final scrollView = CustomScrollView(
+      controller: _scrollController,
+      slivers: slivers,
+    );
+
+    if (!multiDay) return scrollView;
+
+    return Stack(
+      children: [
+        scrollView,
+        Positioned(
+          top: 8,
+          left: AppSpacing.lg,
+          child: ValueListenableBuilder<int?>(
+            valueListenable: _stickyDayNotifier,
+            builder: (context, day, _) {
+              if (day == null) return const SizedBox.shrink();
+              return IgnorePointer(child: _AnimatedDayBadge(day: day));
+            },
+          ),
+        ),
+      ],
+    );
   }
 }
 
-class _DayHeaderDelegate extends SliverPersistentHeaderDelegate {
-  const _DayHeaderDelegate({required this.day});
+class _AnimatedDayBadge extends StatefulWidget {
+  const _AnimatedDayBadge({required this.day});
   final int day;
 
-  static const _height = 56.0;
+  @override
+  State<_AnimatedDayBadge> createState() => _AnimatedDayBadgeState();
+}
+
+class _AnimatedDayBadgeState extends State<_AnimatedDayBadge> {
+  int _prevDay = 0;
 
   @override
-  double get minExtent => _height;
+  void didUpdateWidget(_AnimatedDayBadge old) {
+    super.didUpdateWidget(old);
+    _prevDay = old.day;
+  }
 
   @override
-  double get maxExtent => _height;
+  Widget build(BuildContext context) {
+    final forward = widget.day >= _prevDay;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, anim) {
+        final isIncoming = (child.key as ValueKey<int>).value == widget.day;
+        final inOffset = forward ? const Offset(0, 1) : const Offset(0, -1);
+        final outOffset = forward ? const Offset(0, -1) : const Offset(0, 1);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: isIncoming ? inOffset : outOffset,
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        );
+      },
+      child: _StickyDayChip(key: ValueKey(widget.day), day: widget.day),
+    );
+  }
+}
+
+class _StickyDayChip extends StatelessWidget {
+  const _StickyDayChip({super.key, required this.day});
+  final int day;
 
   @override
-  bool shouldRebuild(_DayHeaderDelegate oldDelegate) => oldDelegate.day != day;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-
-    return ColoredBox(
-      color: theme.scaffoldBackgroundColor,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.xs,
-          AppSpacing.lg,
-          AppSpacing.sm,
+    return Material(
+      elevation: 6,
+      borderRadius: AppRadii.brPill,
+      shadowColor: cs.shadow.withAlpha(80),
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs + 1,
+        ),
+        decoration: BoxDecoration(
+          color: cs.surface,
+          borderRadius: AppRadii.brPill,
+          border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
         ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.xs + 1,
-              ),
-              decoration: BoxDecoration(
-                color: cs.primary.withValues(alpha: 0.12),
-                borderRadius: AppRadii.brPill,
-                border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.calendar_today_rounded, size: 14, color: cs.primary),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    'Day $day',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: cs.primary,
-                      letterSpacing: -0.2,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
+            Icon(Icons.calendar_today_rounded, size: 14, color: cs.primary),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              'Day $day',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: cs.primary,
+                letterSpacing: -0.2,
+                height: 1.0,
               ),
             ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(child: Container(height: 1, color: cs.outlineVariant)),
           ],
         ),
       ),

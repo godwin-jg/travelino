@@ -20,6 +20,7 @@ class Trip extends Equatable {
     required this.vibeTags,
     required this.stayPreference,
     this.durationDays,
+    this.currency,
     this.startedAt,
     this.completedAt,
     required this.createdAt,
@@ -44,6 +45,11 @@ class Trip extends Equatable {
   final List<String> vibeTags;
   final String stayPreference;
   final int? durationDays;
+
+  /// ISO 4217 currency code (e.g. "INR", "USD") for the trip's region.
+  /// Inferred from the start location at creation. Null on older rows; the
+  /// UI backfills these on first load.
+  final String? currency;
   final DateTime? startedAt;
   final DateTime? completedAt;
   final DateTime createdAt;
@@ -83,6 +89,7 @@ class Trip extends Equatable {
           (json['vibe_tags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? [],
       stayPreference: json['stay_preference'] as String? ?? 'without',
       durationDays: json['duration_days'] as int?,
+      currency: json['currency'] as String?,
       startedAt: json['started_at'] != null ? DateTime.parse(json['started_at'] as String) : null,
       completedAt:
           json['completed_at'] != null ? DateTime.parse(json['completed_at'] as String) : null,
@@ -111,6 +118,7 @@ class Trip extends Equatable {
       'vibe_tags': vibeTags,
       'stay_preference': stayPreference,
       'duration_days': durationDays,
+      'currency': currency,
       'started_at': startedAt?.toIso8601String(),
       'completed_at': completedAt?.toIso8601String(),
       'created_at': createdAt.toIso8601String(),
@@ -137,6 +145,7 @@ class Trip extends Equatable {
     List<String>? vibeTags,
     String? stayPreference,
     int? durationDays,
+    String? currency,
     DateTime? startedAt,
     DateTime? completedAt,
     DateTime? createdAt,
@@ -161,6 +170,7 @@ class Trip extends Equatable {
       vibeTags: vibeTags ?? this.vibeTags,
       stayPreference: stayPreference ?? this.stayPreference,
       durationDays: durationDays ?? this.durationDays,
+      currency: currency ?? this.currency,
       startedAt: startedAt ?? this.startedAt,
       completedAt: completedAt ?? this.completedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -188,6 +198,7 @@ class Trip extends Equatable {
         vibeTags,
         stayPreference,
         durationDays,
+        currency,
         startedAt,
         completedAt,
         createdAt,

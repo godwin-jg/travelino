@@ -1,8 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/shared/models/stop.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PlaceDetailSheet extends ConsumerStatefulWidget {
@@ -53,25 +55,28 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final height = MediaQuery.of(context).size.height * 0.65;
+    final maxHeight = MediaQuery.of(context).size.height * 0.85;
 
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          _buildHandle(colorScheme),
-          Expanded(
-            child: _loading
-                ? _buildLoading(colorScheme)
-                : _error != null
-                    ? _buildError(theme, colorScheme)
-                    : _buildContent(theme, colorScheme),
-          ),
-        ],
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildHandle(colorScheme),
+            Flexible(
+              child: _loading
+                  ? _buildLoading(colorScheme)
+                  : _error != null
+                      ? _buildError(theme, colorScheme)
+                      : _buildContent(theme, colorScheme),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -91,46 +96,52 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
   }
 
   Widget _buildLoading(ColorScheme colorScheme) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 32,
-            height: 32,
-            child: CircularProgressIndicator(strokeWidth: 2.5, color: colorScheme.primary),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Loading details…',
-            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 14),
-          ),
-        ],
+    return SizedBox(
+      height: 220,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: colorScheme.primary),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Loading details…',
+              style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 14),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildError(ThemeData theme, ColorScheme colorScheme) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cloud_off_rounded, size: 40, color: colorScheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(
-              'Couldn\'t load details',
-              style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            TextButton.icon(
-              onPressed: _loadDetails,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Retry'),
-            ),
-          ],
+    return SizedBox(
+      height: 220,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off_rounded, size: 40, color: colorScheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                'Couldn\'t load details',
+                style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              TextButton.icon(
+                onPressed: _loadDetails,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -370,33 +381,100 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
   }
 
   Widget _buildActionRow(ThemeData theme, ColorScheme colorScheme, String placeName, String? mapsUrl) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OutlinedButton.icon(
-          onPressed: () => _openWikipedia(placeName),
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        FilledButton.icon(
+          onPressed: () => _openDetails(),
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
-          icon: const Icon(Icons.menu_book_outlined, size: 18),
-          label: const Text('Wikipedia'),
+          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+          label: const Text('Details'),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: mapsUrl != null && mapsUrl.isNotEmpty
-                ? () => _openUrl(mapsUrl)
-                : null,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _openWikipedia(placeName),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.menu_book_outlined, size: 18),
+                label: const Text('Wikipedia'),
+              ),
             ),
-            icon: const Icon(Icons.map_rounded),
-            label: const Text('Google Maps'),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: mapsUrl != null && mapsUrl.isNotEmpty
+                    ? () => _openUrl(mapsUrl)
+                    : null,
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.map_rounded, size: 18),
+                label: const Text('Google Maps'),
+              ),
+            ),
+          ],
         ),
       ],
     );
+  }
+
+  void _openDetails() {
+    final place = widget.place;
+    final d = _details ?? const <String, dynamic>{};
+
+    final placesService = ref.read(placesServiceProvider);
+    final photoUrls = <String>[];
+    final photos = (d['photos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    for (final p in photos.take(5)) {
+      final photoRef = p['photo_reference'] as String?;
+      if (photoRef != null) {
+        photoUrls.add(
+          placesService.getPlacePhotoUrl(photoReference: photoRef, maxWidth: 800),
+        );
+      }
+    }
+    if (photoUrls.isEmpty && place.photoReference != null) {
+      photoUrls.add(
+        placesService.getPlacePhotoUrl(
+          photoReference: place.photoReference!,
+          maxWidth: 800,
+        ),
+      );
+    }
+
+    final now = DateTime.now();
+    final stop = Stop(
+      id: place.placeId,
+      tripId: '',
+      placeId: place.placeId,
+      name: place.name,
+      lat: place.lat,
+      lng: place.lng,
+      category: place.category,
+      entryFee: 0,
+      vibeTags: const [],
+      isHiddenGem: false,
+      isSelected: false,
+      orderIndex: 0,
+      reviewCount: place.userRatingsTotal,
+      averageRating: place.rating,
+      openingHours: d['opening_hours'] as Map<String, dynamic>?,
+      photoUrls: photoUrls,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    Navigator.of(context).pop();
+    context.push('/landmark-qa', extra: {'stop': stop});
   }
 
   Future<void> _openUrl(String url) async {

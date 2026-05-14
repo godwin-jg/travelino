@@ -1,10 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/shared/models/trip.dart';
 
-class TripStoryCard extends StatelessWidget {
+class TripStoryCard extends ConsumerWidget {
   const TripStoryCard({
     super.key,
     required this.trip,
@@ -34,9 +37,11 @@ class TripStoryCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final dateFormat = DateFormat('MMM d, yyyy');
+    final profileCurrency = ref.watch(profileCurrencyProvider);
+    final tripCurrency = trip.currency ?? profileCurrency;
 
     return Container(
       decoration: BoxDecoration(
@@ -144,7 +149,11 @@ class TripStoryCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   _StatChip(
                     icon: Icons.account_balance_wallet,
-                    value: '₹${trip.budgetSpent.toStringAsFixed(0)}',
+                    value: formatPrice(
+                      trip.budgetSpent,
+                      currencyCode: tripCurrency,
+                      profileCurrencyCode: profileCurrency,
+                    ),
                     label: 'Spent',
                   ),
                 ],

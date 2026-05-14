@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:travelino/core/theme/category_colors.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/stop.dart';
 
 class StopListTile extends StatelessWidget {
@@ -8,6 +9,8 @@ class StopListTile extends StatelessWidget {
     super.key,
     required this.stop,
     required this.listIndex,
+    required this.currencyCode,
+    required this.profileCurrencyCode,
     this.estimatedArrival,
     this.needsFuelStop = false,
     required this.onToggleSelection,
@@ -18,6 +21,8 @@ class StopListTile extends StatelessWidget {
   final int listIndex;
   final DateTime? estimatedArrival;
   final bool needsFuelStop;
+  final String currencyCode;
+  final String profileCurrencyCode;
   final VoidCallback onToggleSelection;
   final VoidCallback onDelete;
 
@@ -128,7 +133,11 @@ class StopListTile extends StatelessWidget {
               if (stop.entryFee > 0) ...[
 
                 Text(
-                  '₹${stop.entryFee.toStringAsFixed(0)}',
+                  formatPrice(
+                    stop.entryFee,
+                    currencyCode: currencyCode,
+                    profileCurrencyCode: profileCurrencyCode,
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),

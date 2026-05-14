@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 
 final _visitedStopsProvider =
@@ -32,6 +34,7 @@ class TripSummaryScreen extends ConsumerWidget {
 
     final tripAsync = ref.watch(tripDetailProvider(tripId));
     final stopsAsync = ref.watch(tripStopsProvider(tripId));
+    final profileCurrency = ref.watch(profileCurrencyProvider);
 
     return Scaffold(
       body: tripAsync.when(
@@ -115,7 +118,7 @@ class TripSummaryScreen extends ConsumerWidget {
                       _StatCard(
                         icon: Icons.account_balance_wallet_rounded,
                         label: 'Budget used',
-                        value: '₹${_fmtInr(spent)} / ₹${_fmtInr(budget)}',
+                        value: '${formatPrice(spent, currencyCode: trip.currency ?? profileCurrency, profileCurrencyCode: profileCurrency)} / ${formatPrice(budget, currencyCode: trip.currency ?? profileCurrency, profileCurrencyCode: profileCurrency)}',
                         color: spent <= budget
                             ? AppTheme.limeGreen.withAlpha(40)
                             : colorScheme.errorContainer,
@@ -295,9 +298,6 @@ class TripSummaryScreen extends ConsumerWidget {
     );
   }
 
-  static String _fmtInr(double v) =>
-      NumberFormat('#,##,##0', 'en_IN').format(v.toInt());
-
   String _formatDuration(Duration d) {
     final h = d.inHours;
     final m = d.inMinutes.remainder(60);
@@ -360,7 +360,7 @@ class _CelebrationHeader extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Trip complete!',
+            'Thank you for the journey!',
             style: theme.textTheme.headlineSmall?.copyWith(
               color: Colors.white,
               fontWeight: FontWeight.w900,

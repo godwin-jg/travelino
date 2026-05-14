@@ -29,7 +29,8 @@ class TripRepository {
     final payload = trip.toJson()
       ..remove('id')
       ..remove('created_at')
-      ..remove('updated_at');
+      ..remove('updated_at')
+      ..removeWhere((_, v) => v == null);
     final data = await _client
         .from('trips')
         .insert(payload)

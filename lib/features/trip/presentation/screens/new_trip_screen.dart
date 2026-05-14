@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:travelino/core/services/geocoding_service.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
@@ -85,6 +87,13 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       final budgetText = _budgetController.text.trim();
       final budget = budgetText.isNotEmpty ? double.tryParse(budgetText) : null;
 
+      // Detect the trip's currency from the start location. Best-effort —
+      // null on failure, in which case the UI falls back to profile currency.
+      final detectedCountry = await ref
+          .read(geocodingServiceProvider)
+          .countryCodeForCoordinates(widget.startLat!, widget.startLng!);
+      final tripCurrency = currencyForCountry(detectedCountry);
+
       final trip = Trip(
         id: const Uuid().v4(),
         userId: user.id,
@@ -104,6 +113,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
         vibeTags: const [],
         stayPreference: _stayPreference,
         durationDays: _durationDays,
+        currency: tripCurrency,
         createdAt: now,
         updatedAt: now,
       );
@@ -341,7 +351,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                           controller: _budgetController,
                           decoration: InputDecoration(
                             hintText: 'Budget (optional)',
-                            prefixIcon: Icon(Icons.currency_rupee,
+                            prefixIcon: Icon(Icons.account_balance_wallet_outlined,
                                 color: colorScheme.onSurfaceVariant, size: 20),
                             filled: true,
                           ),

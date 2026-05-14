@@ -1767,7 +1767,7 @@ class _PlaceCardState extends State<_PlaceCard> {
                       ),
                       if (widget.place.priceLevel != null && (widget.place.priceLevel ?? 0) > 0)
                         _Badge(
-                          label: '₹' * (widget.place.priceLevel ?? 0),
+                          label: '\$' * (widget.place.priceLevel ?? 0),
                           bg: const Color(0xFF2E7D32).withAlpha(200),
                           fg: Colors.white,
                           fontSize: 9,

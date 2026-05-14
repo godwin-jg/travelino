@@ -8,10 +8,55 @@ import 'package:travelino/features/journal/data/journal_repository.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
 
-final journalEntriesProvider =
-    FutureProvider.family<List<JournalEntry>, String>((ref, tripId) {
-  return ref.watch(journalRepositoryProvider).getEntriesForTrip(tripId);
-});
+/// Holds the journal entries for a trip in local state so that adds/edits/
+/// deletes can be reflected in the UI before the round-trip to Supabase
+/// completes. Mutations are applied optimistically and reverted on failure;
+/// errors are rethrown so callers can show the user what went wrong instead
+/// of silently swallowing them.
+class JournalEntriesNotifier
+    extends FamilyAsyncNotifier<List<JournalEntry>, String> {
+  @override
+  Future<List<JournalEntry>> build(String tripId) {
+    return ref.read(journalRepositoryProvider).getEntriesForTrip(tripId);
+  }
+
+  void addLocal(JournalEntry entry) {
+    final current = state.valueOrNull ?? const [];
+    final next = [...current, entry]
+      ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+    state = AsyncValue.data(next);
+  }
+
+  void replaceLocal(String oldId, JournalEntry newEntry) {
+    final current = state.valueOrNull ?? const [];
+    state = AsyncValue.data(
+      current.map((e) => e.id == oldId ? newEntry : e).toList(),
+    );
+  }
+
+  void updateLocal(JournalEntry updated) {
+    final current = state.valueOrNull ?? const [];
+    state = AsyncValue.data(
+      current.map((e) => e.id == updated.id ? updated : e).toList(),
+    );
+  }
+
+  void removeLocal(String id) {
+    final current = state.valueOrNull ?? const [];
+    state = AsyncValue.data(current.where((e) => e.id != id).toList());
+  }
+
+  Future<void> refresh() async {
+    final entries =
+        await ref.read(journalRepositoryProvider).getEntriesForTrip(arg);
+    state = AsyncValue.data(entries);
+  }
+}
+
+final journalEntriesProvider = AsyncNotifierProvider.family<
+    JournalEntriesNotifier, List<JournalEntry>, String>(
+  JournalEntriesNotifier.new,
+);
 
 final tripSummaryProvider =
     FutureProvider.family<String, String>((ref, tripId) async {
@@ -40,34 +85,57 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
   GeminiService get _gemini => _ref.read(geminiServiceProvider);
   LocationService get _location => _ref.read(locationServiceProvider);
 
+  JournalEntriesNotifier _entries(String tripId) =>
+      _ref.read(journalEntriesProvider(tripId).notifier);
+
+  String _tempId() => 'temp_${DateTime.now().microsecondsSinceEpoch}';
+
+  /// Best-effort location lookup — returns nulls on failure so adds never
+  /// block on GPS. The entry will simply be saved without coordinates.
+  Future<({double? lat, double? lng})> _tryLocation() async {
+    try {
+      final pos = await _location.getCurrentLocation();
+      return (lat: pos.latitude, lng: pos.longitude);
+    } catch (_) {
+      return (lat: null, lng: null);
+    }
+  }
+
   Future<void> addNote({
     required String tripId,
     required String content,
     String? stopId,
   }) async {
+    final user = _ref.read(currentUserProvider);
+    if (user == null) throw Exception('Not authenticated');
+
+    final tempId = _tempId();
+    final now = DateTime.now();
+    final optimistic = JournalEntry(
+      id: tempId,
+      tripId: tripId,
+      stopId: stopId,
+      userId: user.id,
+      entryType: 'note',
+      content: content,
+      recordedAt: now,
+      createdAt: now,
+    );
+
+    _entries(tripId).addLocal(optimistic);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final user = _ref.read(currentUserProvider);
-      if (user == null) throw Exception('Not authenticated');
 
-      final position = await _location.getCurrentLocation();
-
-      final entry = JournalEntry(
-        id: '',
-        tripId: tripId,
-        stopId: stopId,
-        userId: user.id,
-        entryType: 'note',
-        content: content,
-        recordedAt: DateTime.now(),
-        lat: position.latitude,
-        lng: position.longitude,
-        createdAt: DateTime.now(),
-      );
-
-      await _repo.addEntry(entry);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+    try {
+      final coords = await _tryLocation();
+      final toSave = optimistic.copyWith(lat: coords.lat, lng: coords.lng);
+      final real = await _repo.addEntry(toSave);
+      _entries(tripId).replaceLocal(tempId, real);
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).removeLocal(tempId);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> addPhotoEntry({
@@ -76,30 +144,40 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     required String fileName,
     String? stopId,
   }) async {
+    final user = _ref.read(currentUserProvider);
+    if (user == null) throw Exception('Not authenticated');
+
+    final tempId = _tempId();
+    final now = DateTime.now();
+    final optimistic = JournalEntry(
+      id: tempId,
+      tripId: tripId,
+      stopId: stopId,
+      userId: user.id,
+      entryType: 'photo',
+      recordedAt: now,
+      createdAt: now,
+    );
+
+    _entries(tripId).addLocal(optimistic);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final user = _ref.read(currentUserProvider);
-      if (user == null) throw Exception('Not authenticated');
 
-      final position = await _location.getCurrentLocation();
+    try {
+      final coords = await _tryLocation();
       final photoUrl = await _repo.uploadPhoto(tripId, bytes, fileName);
-
-      final entry = JournalEntry(
-        id: '',
-        tripId: tripId,
-        stopId: stopId,
-        userId: user.id,
-        entryType: 'photo',
+      final toSave = optimistic.copyWith(
         photoUrl: photoUrl,
-        recordedAt: DateTime.now(),
-        lat: position.latitude,
-        lng: position.longitude,
-        createdAt: DateTime.now(),
+        lat: coords.lat,
+        lng: coords.lng,
       );
-
-      await _repo.addEntry(entry);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+      final real = await _repo.addEntry(toSave);
+      _entries(tripId).replaceLocal(tempId, real);
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).removeLocal(tempId);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> autoLogVisit({
@@ -107,65 +185,81 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     required String stopId,
     required String stopName,
   }) async {
+    final user = _ref.read(currentUserProvider);
+    if (user == null) throw Exception('Not authenticated');
+
+    final tempId = _tempId();
+    final now = DateTime.now();
+    final optimistic = JournalEntry(
+      id: tempId,
+      tripId: tripId,
+      stopId: stopId,
+      userId: user.id,
+      entryType: 'visit',
+      content: 'Arrived at $stopName',
+      recordedAt: now,
+      createdAt: now,
+    );
+
+    _entries(tripId).addLocal(optimistic);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final user = _ref.read(currentUserProvider);
-      if (user == null) throw Exception('Not authenticated');
 
-      final position = await _location.getCurrentLocation();
-
-      final entry = JournalEntry(
-        id: '',
-        tripId: tripId,
-        stopId: stopId,
-        userId: user.id,
-        entryType: 'visit',
-        content: 'Arrived at $stopName',
-        recordedAt: DateTime.now(),
-        lat: position.latitude,
-        lng: position.longitude,
-        createdAt: DateTime.now(),
-      );
-
-      await _repo.addEntry(entry);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+    try {
+      final coords = await _tryLocation();
+      final toSave = optimistic.copyWith(lat: coords.lat, lng: coords.lng);
+      final real = await _repo.addEntry(toSave);
+      _entries(tripId).replaceLocal(tempId, real);
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).removeLocal(tempId);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> addMilestone({
     required String tripId,
     required String milestoneText,
   }) async {
+    final user = _ref.read(currentUserProvider);
+    if (user == null) throw Exception('Not authenticated');
+
+    final tempId = _tempId();
+    final now = DateTime.now();
+    final optimistic = JournalEntry(
+      id: tempId,
+      tripId: tripId,
+      userId: user.id,
+      entryType: 'milestone',
+      content: milestoneText,
+      recordedAt: now,
+      createdAt: now,
+    );
+
+    _entries(tripId).addLocal(optimistic);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final user = _ref.read(currentUserProvider);
-      if (user == null) throw Exception('Not authenticated');
 
-      final position = await _location.getCurrentLocation();
-
-      final entry = JournalEntry(
-        id: '',
-        tripId: tripId,
-        userId: user.id,
-        entryType: 'milestone',
-        content: milestoneText,
-        recordedAt: DateTime.now(),
-        lat: position.latitude,
-        lng: position.longitude,
-        createdAt: DateTime.now(),
-      );
-
-      await _repo.addEntry(entry);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+    try {
+      final coords = await _tryLocation();
+      final toSave = optimistic.copyWith(lat: coords.lat, lng: coords.lng);
+      final real = await _repo.addEntry(toSave);
+      _entries(tripId).replaceLocal(tempId, real);
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).removeLocal(tempId);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> generateSummaryForEntry({
     required String tripId,
     required JournalEntry entry,
   }) async {
+    final previous = entry;
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+
+    try {
       final rawData = StringBuffer()
         ..writeln('Type: ${entry.entryType}')
         ..writeln('Time: ${entry.recordedAt.toIso8601String()}')
@@ -175,22 +269,41 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
       final summary = await _gemini.summarizeJournalEntry(
         rawData: rawData.toString(),
       );
-
       final updated = entry.copyWith(aiSummary: summary);
+      _entries(tripId).updateLocal(updated);
       await _repo.updateEntry(updated);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).updateLocal(previous);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> deleteEntry({
     required String tripId,
     required String entryId,
   }) async {
+    final current = _ref.read(journalEntriesProvider(tripId)).valueOrNull ?? const [];
+    JournalEntry? removed;
+    for (final e in current) {
+      if (e.id == entryId) {
+        removed = e;
+        break;
+      }
+    }
+
+    _entries(tripId).removeLocal(entryId);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+
+    try {
       await _repo.deleteEntry(entryId);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+      state = const AsyncData(null);
+    } catch (e, st) {
+      if (removed != null) _entries(tripId).addLocal(removed);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> editNote({
@@ -198,12 +311,20 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
     required JournalEntry entry,
     required String newContent,
   }) async {
+    final previous = entry;
+    final updated = entry.copyWith(content: newContent);
+
+    _entries(tripId).updateLocal(updated);
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final updated = entry.copyWith(content: newContent);
+
+    try {
       await _repo.updateEntry(updated);
-      _ref.invalidate(journalEntriesProvider(tripId));
-    });
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).updateLocal(previous);
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<void> checkProximityAndLog({
@@ -223,7 +344,9 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
         );
 
         if (distance <= 0.2) {
-          final entries = await _repo.getEntriesForTrip(tripId);
+          final entries =
+              _ref.read(journalEntriesProvider(tripId)).valueOrNull ??
+                  const [];
           final alreadyLogged = entries.any(
             (e) =>
                 e.stopId == stop.id &&

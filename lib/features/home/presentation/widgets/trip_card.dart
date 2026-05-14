@@ -6,8 +6,10 @@ import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/theme/category_colors.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
 
@@ -61,7 +63,12 @@ class _TripCardState extends ConsumerState<TripCard> {
       metaParts.add('${widget.trip.durationDays} day${widget.trip.durationDays! > 1 ? 's' : ''}');
     }
     if (widget.trip.budget != null) {
-      metaParts.add('₹${widget.trip.budget!.toStringAsFixed(0)}');
+      final profileCurrency = ref.watch(profileCurrencyProvider);
+      metaParts.add(formatPrice(
+        widget.trip.budget!,
+        currencyCode: widget.trip.currency ?? profileCurrency,
+        profileCurrencyCode: profileCurrency,
+      ));
     }
     final metaLine = metaParts.join('  ·  ');
 

@@ -113,6 +113,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
+    String currencyCode = 'INR',
+    String currencySymbol = '₹',
   }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
     final hasVehicle =
@@ -125,7 +127,13 @@ class GeminiService {
 
     final prompt = StringBuffer()
       ..writeln(
-        'You are an elite Indian road-trip planner who has personally driven every major route in India. Create a detailed, optimized timeline for this trip.',
+        'You are an elite road-trip planner with deep local knowledge of routes worldwide. Create a detailed, optimized timeline for this trip.',
+      )
+      ..writeln()
+      ..writeln(
+        'CURRENCY: All monetary values (cost_estimate, fuel_cost_estimate, '
+        'budget_breakdown, total_cost_estimate) MUST be in $currencyCode '
+        '($currencySymbol). Use local price levels typical for the trip region.',
       )
       ..writeln()
       ..writeln('CRITICAL RULES:')
@@ -199,7 +207,7 @@ class GeminiService {
     }
     if (budgetAmount != null) {
       prompt.writeln(
-        '9. BUDGET: Stay under ₹${budgetAmount.toStringAsFixed(0)}.',
+        '9. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
       );
     }
     
@@ -274,6 +282,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
+    String currencyCode = 'INR',
+    String currencySymbol = '₹',
   }) async* {
     final promptStr = _buildPlanPrompt(
       startLocation: startLocation,
@@ -286,6 +296,8 @@ class GeminiService {
       vibeTags: vibeTags,
       stayPreference: stayPreference,
       travelDate: travelDate,
+      currencyCode: currencyCode,
+      currencySymbol: currencySymbol,
     );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
@@ -371,6 +383,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
+    String currencyCode = 'INR',
+    String currencySymbol = '₹',
   }) async {
     final promptStr = _buildPlanPrompt(
       startLocation: startLocation,
@@ -383,6 +397,8 @@ class GeminiService {
       vibeTags: vibeTags,
       stayPreference: stayPreference,
       travelDate: travelDate,
+      currencyCode: currencyCode,
+      currencySymbol: currencySymbol,
     );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);

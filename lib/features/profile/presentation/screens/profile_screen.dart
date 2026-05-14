@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -60,6 +62,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final vehiclesAsync = ref.watch(vehiclesProvider);
     final themeMode = ref.watch(themeProvider);
     final tripsAsync = ref.watch(recentTripsProvider);
+    final profileCurrency = ref.watch(profileCurrencyProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -259,6 +262,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 themeMode: themeMode,
                 onChanged: (mode) =>
                     ref.read(themeProvider.notifier).state = mode,
+              ),
+              const SizedBox(height: 32),
+
+              // Preferences
+              _SectionHeader(title: 'Preferences'),
+              const SizedBox(height: 8),
+              _CurrencySelector(
+                currentCode: profileCurrency,
+                onChanged: (code) => ref.read(profileCurrencyProvider.notifier).setCurrency(code),
               ),
               const SizedBox(height: 32),
 
@@ -497,6 +509,197 @@ class _AppearanceSelector extends StatelessWidget {
           onTap: () => onChanged(ThemeMode.dark),
         ),
       ],
+    );
+  }
+}
+
+const _currencyNames = <String, String>{
+  'INR': 'Indian Rupee',
+  'USD': 'US Dollar',
+  'EUR': 'Euro',
+  'GBP': 'British Pound',
+  'JPY': 'Japanese Yen',
+  'CNY': 'Chinese Yuan',
+  'AUD': 'Australian Dollar',
+  'CAD': 'Canadian Dollar',
+  'SGD': 'Singapore Dollar',
+  'AED': 'UAE Dirham',
+  'THB': 'Thai Baht',
+  'IDR': 'Indonesian Rupiah',
+  'MYR': 'Malaysian Ringgit',
+  'PHP': 'Philippine Peso',
+  'VND': 'Vietnamese Dong',
+  'LKR': 'Sri Lankan Rupee',
+  'NPR': 'Nepalese Rupee',
+  'BDT': 'Bangladeshi Taka',
+  'PKR': 'Pakistani Rupee',
+  'CHF': 'Swiss Franc',
+  'SEK': 'Swedish Krona',
+  'NOK': 'Norwegian Krone',
+  'DKK': 'Danish Krone',
+  'NZD': 'New Zealand Dollar',
+  'ZAR': 'South African Rand',
+  'BRL': 'Brazilian Real',
+  'MXN': 'Mexican Peso',
+  'TRY': 'Turkish Lira',
+  'KRW': 'South Korean Won',
+  'HKD': 'Hong Kong Dollar',
+  'TWD': 'Taiwan Dollar',
+  'EGP': 'Egyptian Pound',
+  'SAR': 'Saudi Riyal',
+  'RUB': 'Russian Ruble',
+};
+
+class _CurrencySelector extends StatelessWidget {
+  const _CurrencySelector({
+    required this.currentCode,
+    required this.onChanged,
+  });
+
+  final String currentCode;
+  final void Function(String) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final symbol = currencySymbol(currentCode);
+    final name = _currencyNames[currentCode] ?? currentCode;
+
+    return InkWell(
+      onTap: () => _showPicker(context),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest.withAlpha(50),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: colorScheme.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.account_balance_wallet_outlined,
+                size: 20, color: colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Home Currency',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '$symbol  $currentCode · $name',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                size: 20, color: colorScheme.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showPicker(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => DraggableScrollableSheet(
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        minChildSize: 0.4,
+        expand: false,
+        builder: (context, scrollController) {
+          return Column(
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant.withAlpha(80),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Text(
+                  'Home Currency',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: ListView(
+                  controller: scrollController,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  children: _currencyNames.entries.map((entry) {
+                    final code = entry.key;
+                    final name = entry.value;
+                    final sym = currencySymbol(code);
+                    final isSelected = code == currentCode;
+                    final colorScheme = Theme.of(context).colorScheme;
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? colorScheme.primary.withAlpha(20)
+                              : colorScheme.surfaceContainerHighest.withAlpha(60),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          sym.trim(),
+                          style: TextStyle(
+                            fontSize: sym.trim().length > 2 ? 11 : 16,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected ? colorScheme.primary : colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        name,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                          color: isSelected ? colorScheme.primary : null,
+                        ),
+                      ),
+                      subtitle: Text(code,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          )),
+                      trailing: isSelected
+                          ? Icon(Icons.check_rounded, color: colorScheme.primary)
+                          : null,
+                      onTap: () {
+                        onChanged(code);
+                        Navigator.of(context).pop();
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

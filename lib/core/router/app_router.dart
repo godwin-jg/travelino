@@ -238,6 +238,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/landmark-qa',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return LandmarkQAScreen(
+            stop: extra['stop'] as Stop,
+          );
+        },
+      ),
+      GoRoute(
         path: '/trip/:id',
         pageBuilder: (context, state) {
           final id = state.pathParameters['id']!;
@@ -293,65 +302,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
           GoRoute(
-            path: 'preferences',
-            builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>? ?? {};
-              final tripData = extra['trip'];
-              final stopsData = extra['stops'] as List<dynamic>?;
-              final vehicleData = extra['vehicle'];
-
-              return TripPreferencesScreen(
-                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
-                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
-                vehicle: vehicleData == null
-                  ? null
-                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
-              );
-            },
-          ),
-          GoRoute(
-            path: 'discover',
-            builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>? ?? {};
-              final tripData = extra['trip'];
-              final stopsData = extra['stops'] as List<dynamic>?;
-              final vehicleData = extra['vehicle'];
-
-              return RouteDiscoveryScreen(
-                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
-                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
-                vehicle: vehicleData == null
-                  ? null
-                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
-              );
-            },
-          ),
-          GoRoute(
-            path: 'generate',
-            builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>? ?? {};
-              final tripData = extra['trip'];
-              final stopsData = extra['stops'] as List<dynamic>?;
-              final vehicleData = extra['vehicle'];
-              final discoveryResultData = extra['discoveryResult'];
-              final selectedPlacesData = extra['selectedPlaces'] as List<dynamic>?;
-
-              return PlanGeneratorScreen(
-                trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {}) as Map<String, dynamic>),
-                stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
-                vehicle: vehicleData == null
-                  ? null
-                  : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
-                discoveryResult: discoveryResultData == null
-                  ? null
-                  : (discoveryResultData is RouteDiscoveryResult ? discoveryResultData : RouteDiscoveryResult.fromJson((discoveryResultData ?? {}) as Map<String, dynamic>)),
-                selectedPlaces: selectedPlacesData?.map((e) => e is DiscoveredPlace ? e : DiscoveredPlace.fromJson(e as Map<String, dynamic>)).toList(),
-                selectedRouteIndex: extra['selectedRouteIndex'] as int?,
-                vibeTags: (extra['vibeTags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? const [],
-              );
-            },
-          ),
-          GoRoute(
             path: 'vibe',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
@@ -382,6 +332,69 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
         ],
+      ),
+      // AI flow — top-level so navigating here never pushes TripDetailScreen
+      GoRoute(
+        path: '/trip/:id/preferences',
+        builder: (context, state) {
+          final id = state.pathParameters['id']!;
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          final tripData = extra['trip'];
+          final stopsData = extra['stops'] as List<dynamic>?;
+          final vehicleData = extra['vehicle'];
+
+          return TripPreferencesScreen(
+            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
+            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            vehicle: vehicleData == null
+              ? null
+              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/trip/:id/discover',
+        builder: (context, state) {
+          final id = state.pathParameters['id']!;
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          final tripData = extra['trip'];
+          final stopsData = extra['stops'] as List<dynamic>?;
+          final vehicleData = extra['vehicle'];
+
+          return RouteDiscoveryScreen(
+            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
+            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            vehicle: vehicleData == null
+              ? null
+              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/trip/:id/generate',
+        builder: (context, state) {
+          final id = state.pathParameters['id']!;
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          final tripData = extra['trip'];
+          final stopsData = extra['stops'] as List<dynamic>?;
+          final vehicleData = extra['vehicle'];
+          final discoveryResultData = extra['discoveryResult'];
+          final selectedPlacesData = extra['selectedPlaces'] as List<dynamic>?;
+
+          return PlanGeneratorScreen(
+            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
+            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            vehicle: vehicleData == null
+              ? null
+              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+            discoveryResult: discoveryResultData == null
+              ? null
+              : (discoveryResultData is RouteDiscoveryResult ? discoveryResultData : RouteDiscoveryResult.fromJson((discoveryResultData ?? {}) as Map<String, dynamic>)),
+            selectedPlaces: selectedPlacesData?.map((e) => e is DiscoveredPlace ? e : DiscoveredPlace.fromJson(e as Map<String, dynamic>)).toList(),
+            selectedRouteIndex: extra['selectedRouteIndex'] as int?,
+            vibeTags: (extra['vibeTags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? const [],
+          );
+        },
       ),
     ],
   );

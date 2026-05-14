@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
@@ -12,11 +13,15 @@ class RouteSummaryCard extends ConsumerStatefulWidget {
     required this.routes,
     required this.selectedStops,
     this.primaryAction,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final List<RouteInfo> routes;
   final List<Stop> selectedStops;
   final Widget? primaryAction;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   ConsumerState<RouteSummaryCard> createState() => _RouteSummaryCardState();
@@ -29,14 +34,6 @@ class _RouteSummaryCardState extends ConsumerState<RouteSummaryCard> {
   void dispose() {
     _sheetController.dispose();
     super.dispose();
-  }
-
-  String _formatPrice(double price) {
-    if (price >= 100000) return '${(price / 100000).toStringAsFixed(1)}L';
-    if (price >= 1000) {
-      return '${(price / 1000).toStringAsFixed(price >= 10000 ? 0 : 1)}K';
-    }
-    return price.toStringAsFixed(0);
   }
 
   @override
@@ -135,10 +132,11 @@ class _RouteSummaryCardState extends ConsumerState<RouteSummaryCard> {
                                   ),
                                   child: Row(
                                     children: [
-                                      Icon(Icons.currency_rupee_rounded,
+                                      Icon(Icons.account_balance_wallet_outlined,
                                           size: 14, color: Colors.orange.shade800),
+                                      const SizedBox(width: 2),
                                       Text(
-                                        _formatPrice(totalCost),
+                                        formatPrice(totalCost, currencyCode: widget.currencyCode, profileCurrencyCode: widget.profileCurrencyCode),
                                         style: theme.textTheme.labelMedium?.copyWith(
                                           fontWeight: FontWeight.w800,
                                           color: Colors.orange.shade800,
@@ -342,7 +340,7 @@ class _RouteSummaryCardState extends ConsumerState<RouteSummaryCard> {
                                                 ),
                                               ),
                                               child: Text(
-                                                '₹${_formatPrice(stop.entryFee)}',
+                                                formatPrice(stop.entryFee, currencyCode: widget.currencyCode, profileCurrencyCode: widget.profileCurrencyCode),
                                                 style: theme.textTheme.labelMedium
                                                     ?.copyWith(
                                                   fontWeight: FontWeight.w800,

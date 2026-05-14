@@ -33,7 +33,8 @@ class TripPreferencesScreen extends ConsumerStatefulWidget {
 
 class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   late DateTime _startDate;
-  TimeOfDay _departureTime = const TimeOfDay(hour: 7, minute: 0);
+  late List<TimeOfDay> _dailyTimes;
+  bool _pickedCustomDate = false;
 
   final _selectedVibes = <String>{};
   String _selectedPace = 'Moderate';
@@ -63,6 +64,13 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   void initState() {
     super.initState();
     _startDate = DateTime.now().add(const Duration(days: 1));
+
+    final days = widget.trip.durationDays ?? 1;
+    _dailyTimes = List.generate(days, (_) => const TimeOfDay(hour: 7, minute: 0));
+    if (widget.trip.startedAt != null) {
+      _dailyTimes[0] = TimeOfDay.fromDateTime(widget.trip.startedAt!);
+    }
+
     // Pre-fill from trip if vibes were already set (e.g. re-visiting prefs)
     _selectedVibes.addAll(widget.trip.vibeTags.where(
       (v) => !v.startsWith('Pace:'),
@@ -85,17 +93,22 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
     if (picked != null && mounted) {
-      setState(() => _startDate = picked);
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      setState(() {
+        _startDate = picked;
+        _pickedCustomDate =
+            !_isSameDay(picked, DateTime.now()) && !_isSameDay(picked, tomorrow);
+      });
     }
   }
 
-  void _pickTime() async {
+  Future<void> _pickDayTime(int dayIndex) async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: _departureTime,
+      initialTime: _dailyTimes[dayIndex],
     );
     if (picked != null && mounted) {
-      setState(() => _departureTime = picked);
+      setState(() => _dailyTimes[dayIndex] = picked);
     }
   }
 
@@ -113,12 +126,13 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     //   • Gemini's crowd-awareness prompt uses the actual travel date
     //   • estimatedArrivalTimesProvider uses the correct departure time
     //     to stamp marker "ETA" labels in the map view
+    final day1Time = _dailyTimes[0];
     final plannedDeparture = DateTime(
       _startDate.year,
       _startDate.month,
       _startDate.day,
-      _departureTime.hour,
-      _departureTime.minute,
+      day1Time.hour,
+      day1Time.minute,
     );
 
     final updatedTrip = widget.trip.copyWith(
@@ -152,6 +166,7 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
       'trip': updatedTrip,
       'stops': widget.stops,
       'vehicle': widget.vehicle,
+      'dailyTimes': _dailyTimes,
     });
   }
 
@@ -188,41 +203,45 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
                     _DateShortcutChip(
                       label: 'Today',
                       selected: _isSameDay(_startDate, DateTime.now()),
-                      onTap: () => setState(
-                          () => _startDate = DateTime.now()),
+                      onTap: () => setState(() {
+                        _startDate = DateTime.now();
+                        _pickedCustomDate = false;
+                      }),
                     ),
                     const SizedBox(width: 8),
                     _DateShortcutChip(
                       label: 'Tomorrow',
                       selected: _isSameDay(_startDate,
                           DateTime.now().add(const Duration(days: 1))),
-                      onTap: () => setState(() => _startDate =
-                          DateTime.now().add(const Duration(days: 1))),
+                      disabled: _pickedCustomDate,
+                      onTap: () => setState(() {
+                        _startDate =
+                            DateTime.now().add(const Duration(days: 1));
+                        _pickedCustomDate = false;
+                      }),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _DateTimeCard(
-                        icon: Icons.event_rounded,
-                        label: _formatDate(_startDate),
-                        sublabel: 'Start date',
-                        onTap: _pickDate,
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: _DateTimeCard(
-                        icon: Icons.schedule_rounded,
-                        label: _departureTime.format(context),
-                        sublabel: 'Departure',
-                        onTap: _pickTime,
-                      ),
-                    ),
-                  ],
+                _DateTimeCard(
+                  icon: Icons.event_rounded,
+                  label: _formatDate(_startDate),
+                  sublabel: 'Start date',
+                  onTap: _pickDate,
                 ),
+                const SizedBox(height: AppSpacing.md),
+                if ((widget.trip.durationDays ?? 1) == 1)
+                  _DateTimeCard(
+                    icon: Icons.schedule_rounded,
+                    label: _dailyTimes[0].format(context),
+                    sublabel: 'Departure time',
+                    onTap: () => _pickDayTime(0),
+                  )
+                else
+                  _DailyTimesSection(
+                    dailyTimes: _dailyTimes,
+                    onPickTime: _pickDayTime,
+                  ),
                 const SizedBox(height: AppSpacing.xxxl),
 
                 // ── Pace ───────────────────────────────────────────────────
@@ -637,37 +656,129 @@ class _DateShortcutChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.disabled = false,
   });
 
   final String label;
   final bool selected;
+  final bool disabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? cs.primary.withAlpha(20)
-              : cs.surfaceContainerHighest.withAlpha(40),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? cs.primary : cs.outlineVariant,
+    return Opacity(
+      opacity: disabled ? 0.35 : 1.0,
+      child: GestureDetector(
+        onTap: disabled ? null : onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? cs.primary.withAlpha(20)
+                : cs.surfaceContainerHighest.withAlpha(40),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected ? cs.primary : cs.outlineVariant,
+            ),
+          ),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: selected ? cs.primary : cs.onSurfaceVariant,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
           ),
         ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: selected ? cs.primary : cs.onSurfaceVariant,
-                fontWeight:
-                    selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+    );
+  }
+}
+
+class _DailyTimesSection extends StatelessWidget {
+  const _DailyTimesSection({
+    required this.dailyTimes,
+    required this.onPickTime,
+  });
+
+  final List<TimeOfDay> dailyTimes;
+  final void Function(int dayIndex) onPickTime;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: AppRadii.brLg,
+        border: Border.all(color: cs.outline),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < dailyTimes.length; i++) ...[
+            if (i > 0)
+              Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+            InkWell(
+              onTap: () => onPickTime(i),
+              borderRadius: BorderRadius.vertical(
+                top: i == 0 ? const Radius.circular(16) : Radius.zero,
+                bottom: i == dailyTimes.length - 1
+                    ? const Radius.circular(16)
+                    : Radius.zero,
               ),
-        ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.md,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: cs.primary.withAlpha(20),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${i + 1}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.primary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Text(
+                      'Day ${i + 1}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      dailyTimes[i].format(context),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Icon(
+                      Icons.edit_rounded,
+                      size: 14,
+                      color: cs.onSurfaceVariant.withAlpha(120),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

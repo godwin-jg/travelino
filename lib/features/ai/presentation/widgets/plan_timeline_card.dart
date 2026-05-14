@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 
 class PlanTimelineCard extends StatelessWidget {
   const PlanTimelineCard({
@@ -19,6 +20,8 @@ class PlanTimelineCard extends StatelessWidget {
     required this.isLast,
     this.day,
     this.isFirstInDay = false,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final String time;
@@ -41,6 +44,8 @@ class PlanTimelineCard extends StatelessWidget {
   /// True for the first event of each new day — renders a day chip above the
   /// time column so the user sees the day change at a glance.
   final bool isFirstInDay;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   ({IconData icon, Color Function(ColorScheme) color}) get _typeVisuals {
     switch (type) {
@@ -346,8 +351,8 @@ class PlanTimelineCard extends StatelessWidget {
               ),
             if (costEstimate != null && costEstimate! > 0)
               _InfoChip(
-                icon: Icons.currency_rupee_rounded,
-                label: costEstimate!.toStringAsFixed(0),
+                icon: Icons.account_balance_wallet_outlined,
+                label: formatPrice(costEstimate!, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                 color: const Color(0xFFFF9800),
                 backgroundColor: const Color(0xFFFF9800).withAlpha(20),
               ),

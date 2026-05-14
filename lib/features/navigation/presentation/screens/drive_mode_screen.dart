@@ -346,7 +346,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              'Segment ${activeLegIndex + 1} of ${legs.length}',
+                              'Leg ${activeLegIndex + 1} of ${legs.length}',
                               style: theme.textTheme.labelMedium?.copyWith(
                                 color: colorScheme.primary,
                                 fontWeight: FontWeight.w700,
@@ -402,7 +402,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                                 child: Padding(
                                   padding: const EdgeInsets.all(32),
                                   child: Text(
-                                    'This segment has no intermediate stops.\nDrive directly to the destination shown above.',
+                                    'This leg has no intermediate stops.\nDrive directly to the destination shown above.',
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.bodyMedium?.copyWith(
                                       color: colorScheme.onSurfaceVariant,
@@ -495,124 +495,179 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                               ),
                   ),
 
-                  // Launch Google Maps button
+                  // Bottom action bar — floating glass panel
                   BottomActionBar(
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton.icon(
-                        onPressed: activeLeg == null
-                            ? null
-                            : () => _launchGoogleMapsSegment(
-                                  activeLeg,
-                                  segmentIndex: activeLegIndex,
-                                ),
-                        icon: const Icon(Icons.navigation_rounded, size: 20),
-                        label: Text(
-                          legs.length <= 1
-                              ? 'Start in Google Maps'
-                              : 'Start Segment ${activeLegIndex + 1} in Google Maps',
-                        ),
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          textStyle: theme.textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (legs.length > 1) ...[
-                    const SizedBox(height: 10),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Row(
-                        children: [
-                          if (activeLegIndex > 0) ...[
-                            FilledButton.tonalIcon(
-                              onPressed: () => setState(
-                                  () => _activeLegIndex = activeLegIndex - 1),
-                              icon: const Icon(Icons.arrow_back_rounded,
-                                  size: 18),
-                              label: const Text('Previous'),
+                    floating: true,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Contextual hint chip
+                        if (legs.length > 1) ...[
+                          if (activeLegIndex < legs.length - 1 &&
+                              _lastLaunchedLegIndex < activeLegIndex) ...[
+                            _HintChip(
+                              icon: segmentAllVisited
+                                  ? Icons.check_circle_rounded
+                                  : Icons.info_outline_rounded,
+                              text: segmentAllVisited
+                                  ? 'All stops marked — tap Continue to unlock the next leg.'
+                                  : 'Start this leg in Google Maps to unlock Continue.',
+                              isPositive: segmentAllVisited,
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(height: 10),
+                          ] else if (!allStopsVisited &&
+                              activeLegIndex == legs.length - 1) ...[
+                            _HintChip(
+                              icon: Icons.info_outline_rounded,
+                              text: 'Check off all stops to mark the trip complete.',
+                              isPositive: false,
+                            ),
+                            const SizedBox(height: 10),
                           ],
-                          Expanded(
-                            child: activeLegIndex < legs.length - 1
-                                ? FilledButton.tonalIcon(
-                                    onPressed: canContinueToNext
-                                        ? () async {
-                                            final nextIndex = activeLegIndex + 1;
-                                            final nextLeg = legs[nextIndex];
-                                            setState(() =>
-                                                _activeLegIndex = nextIndex);
-                                            await _launchGoogleMapsSegment(
-                                              nextLeg,
-                                              segmentIndex: nextIndex,
-                                            );
-                                          }
-                                        : null,
-                                    icon: const Icon(Icons.skip_next_rounded,
-                                        size: 20),
-                                    label:
-                                        const Text('Continue to next segment'),
-                                  )
-                                : FilledButton.icon(
-                                    onPressed: allStopsVisited
-                                        ? () async {
-                                            final messenger =
-                                                ScaffoldMessenger.of(context);
-                                            final router = GoRouter.of(context);
-                                            await ref
-                                                .read(tripPlanningProvider(
-                                                        widget.tripId)
-                                                    .notifier)
-                                                .updateTripStatus('completed');
-                                            if (!mounted) return;
-                                            messenger.showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                    'Trip marked as complete!'),
-                                              ),
-                                            );
-                                            router.pop();
-                                          }
-                                        : null,
-                                    icon: const Icon(
-                                        Icons.check_circle_rounded,
-                                        size: 20),
-                                    label: const Text('Mark trip complete'),
+                        ],
+
+                        // Primary: Start in Google Maps
+                        FilledButton.icon(
+                          onPressed: activeLeg == null
+                              ? null
+                              : () => _launchGoogleMapsSegment(
+                                    activeLeg,
+                                    segmentIndex: activeLegIndex,
                                   ),
+                          icon: const Icon(Icons.navigation_rounded, size: 20),
+                          label: Text(
+                            legs.length <= 1
+                                ? 'Start in Google Maps'
+                                : 'Start Leg ${activeLegIndex + 1} in Google Maps',
+                          ),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                            textStyle: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+
+                        // Secondary row (multi-segment only)
+                        if (legs.length > 1) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              if (activeLegIndex > 0) ...[
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(
+                                      () => _activeLegIndex = activeLegIndex - 1),
+                                  icon: const Icon(Icons.arrow_back_rounded,
+                                      size: 16),
+                                  label: const Text('Previous'),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 12),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14)),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: activeLegIndex < legs.length - 1
+                                    ? OutlinedButton.icon(
+                                        onPressed: canContinueToNext
+                                            ? () async {
+                                                final nextIndex =
+                                                    activeLegIndex + 1;
+                                                final nextLeg = legs[nextIndex];
+                                                setState(() =>
+                                                    _activeLegIndex = nextIndex);
+                                                await _launchGoogleMapsSegment(
+                                                  nextLeg,
+                                                  segmentIndex: nextIndex,
+                                                );
+                                              }
+                                            : null,
+                                        icon: const Icon(
+                                            Icons.skip_next_rounded,
+                                            size: 18),
+                                        label: const Text(
+                                            'Continue to next leg'),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                              vertical: 12),
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14)),
+                                        ),
+                                      )
+                                    : FilledButton.icon(
+                                        onPressed: allStopsVisited
+                                            ? () async {
+                                                final confirmed =
+                                                    await showDialog<bool>(
+                                                  context: context,
+                                                  builder: (ctx) => AlertDialog(
+                                                    title: const Text(
+                                                        'Complete this trip?'),
+                                                    content: const Text(
+                                                      'This will mark the trip as finished and open your summary.',
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () =>
+                                                            Navigator.pop(
+                                                                ctx, false),
+                                                        child: const Text(
+                                                            'Not yet'),
+                                                      ),
+                                                      FilledButton(
+                                                        onPressed: () =>
+                                                            Navigator.pop(
+                                                                ctx, true),
+                                                        child: const Text(
+                                                            'Complete'),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                                if (confirmed != true ||
+                                                    !mounted) {
+                                                  return;
+                                                }
+                                                await ref
+                                                    .read(tripPlanningProvider(
+                                                            widget.tripId)
+                                                        .notifier)
+                                                    .updateTripStatus(
+                                                        'completed');
+                                                if (!context.mounted) return;
+                                                context.go(
+                                                    '/trip/${widget.tripId}/summary');
+                                              }
+                                            : null,
+                                        icon: const Icon(
+                                            Icons.check_circle_rounded,
+                                            size: 18),
+                                        label: const Text('Mark trip complete'),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFF2E7D32),
+                                          foregroundColor: Colors.white,
+                                          padding: const EdgeInsets.symmetric(
+                                              vertical: 12),
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14)),
+                                        ),
+                                      ),
+                              ),
+                            ],
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                    if (!allStopsVisited &&
-                        activeLegIndex == legs.length - 1) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        'Check off all stops to complete the trip.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    ],
-                    if (activeLegIndex < legs.length - 1 &&
-                        _lastLaunchedLegIndex < activeLegIndex) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        segmentAllVisited
-                            ? 'All stops marked — tap Continue to start the next segment.'
-                            : 'Start this segment in Google Maps to unlock the next one.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: segmentAllVisited
-                              ? colorScheme.primary
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ],
               );
             },
@@ -711,6 +766,60 @@ class _ReturnSheet extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hint chip
+// ---------------------------------------------------------------------------
+
+class _HintChip extends StatelessWidget {
+  const _HintChip({
+    required this.icon,
+    required this.text,
+    required this.isPositive,
+  });
+
+  final IconData icon;
+  final String text;
+  final bool isPositive;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final color =
+        isPositive ? colorScheme.primary : colorScheme.onSurfaceVariant;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: isPositive
+            ? colorScheme.primary.withAlpha(15)
+            : colorScheme.surfaceContainerHighest.withAlpha(100),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isPositive
+              ? colorScheme.primary.withAlpha(40)
+              : colorScheme.outlineVariant.withAlpha(60),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: color,
+                    fontWeight:
+                        isPositive ? FontWeight.w600 : FontWeight.w400,
+                  ),
+            ),
+          ),
+        ],
       ),
     );
   }

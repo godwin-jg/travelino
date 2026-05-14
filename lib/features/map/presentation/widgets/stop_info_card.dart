@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/theme/category_colors.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/stop.dart';
 
 class StopInfoCard extends ConsumerWidget {
@@ -13,6 +14,8 @@ class StopInfoCard extends ConsumerWidget {
     required this.onGetDetails,
     required this.onDismiss,
     this.onToggleFavorite,
+    this.currencyCode = 'INR',
+    this.profileCurrencyCode = 'INR',
   });
 
   final Stop stop;
@@ -21,6 +24,8 @@ class StopInfoCard extends ConsumerWidget {
   final VoidCallback onGetDetails;
   final VoidCallback onDismiss;
   final VoidCallback? onToggleFavorite;
+  final String currencyCode;
+  final String profileCurrencyCode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -108,7 +113,7 @@ class StopInfoCard extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            '₹${stop.entryFee.toStringAsFixed(0)}',
+                            formatPrice(stop.entryFee, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
                             style: theme.textTheme.labelMedium?.copyWith(
                               color: colorScheme.onPrimaryContainer,
                               fontWeight: FontWeight.bold,

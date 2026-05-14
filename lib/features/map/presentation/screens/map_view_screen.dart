@@ -21,7 +21,9 @@ import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart'
 import 'package:travelino/features/map/presentation/utils/custom_marker_painter.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/constants/map_styles.dart';
+import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/stop.dart';
 
 class MapViewScreen extends ConsumerStatefulWidget {
@@ -167,10 +169,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final profileCurrency = ref.watch(profileCurrencyProvider);
+    final tripCurrency = trip.currency ?? profileCurrency;
     final selectedStops = stops.where((s) => s.isSelected).toList()
       ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
-    final markers = _buildMarkers(stops, travelEstimates);
+    final markers = _buildMarkers(stops, travelEstimates, tripCurrency: tripCurrency, profileCurrency: profileCurrency);
     final polylines = _buildPolylines(selectedRouteIndex);
 
     final initialTarget = stops.isNotEmpty
@@ -342,6 +346,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                               _optimizedRouteStops ?? selectedStops,
                           primaryAction:
                               _buildPrimaryNavigationButton(selectedStops),
+                          currencyCode: tripCurrency,
+                          profileCurrencyCode: profileCurrency,
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -357,6 +363,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               child: StopInfoCard(
                 stop: _selectedStop!,
                 isInRoute: _selectedStop!.isSelected,
+                currencyCode: tripCurrency,
+                profileCurrencyCode: profileCurrency,
                 onToggleRoute: () => _toggleStopRoute(_selectedStop!),
                 onGetDetails: () {
                   context.push(
@@ -452,8 +460,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   Future<void> _buildCustomMarkers(
     List<Stop> stops,
-    Map<String, StopTravelEstimate> travelEstimates,
-  ) async {
+    Map<String, StopTravelEstimate> travelEstimates, {
+    String tripCurrency = 'INR',
+    String profileCurrency = 'INR',
+  }) async {
     final buildId = ++_markerBuildId;
 
     final dpr = MediaQuery.of(context).devicePixelRatio;
@@ -473,6 +483,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         isSelected,
         estimate,
         scale,
+        tripCurrency: tripCurrency,
+        profileCurrency: profileCurrency,
       );
 
       if (_customMarkerIcons.containsKey(key)) {
@@ -489,6 +501,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                 stop,
                 estimate,
                 isSelected: isSelected,
+                tripCurrency: tripCurrency,
+                profileCurrency: profileCurrency,
               ),
         isSelected: isSelected,
         devicePixelRatio: dpr,
@@ -512,18 +526,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     return '${m}m';
   }
 
-  String _formatPrice(double price) {
-    if (price >= 100000) return '${(price / 100000).toStringAsFixed(1)}L';
-    if (price >= 1000) {
-      return '${(price / 1000).toStringAsFixed(price >= 10000 ? 0 : 1)}K';
-    }
-    return price.toStringAsFixed(0);
-  }
-
   String? _buildMarkerSubtitle(
     Stop stop,
     StopTravelEstimate? estimate, {
     required bool isSelected,
+    String tripCurrency = 'INR',
+    String profileCurrency = 'INR',
   }) {
     // Keep the map clean: show rich meta on selected marker, and only show
     // minimal ETA for others at very high zoom.
@@ -535,7 +543,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       parts.add(_formatDurationCompact(estimate.durationText));
     }
     if (stop.entryFee > 0) {
-      parts.add('₹${_formatPrice(stop.entryFee)}');
+      parts.add(formatPrice(stop.entryFee, currencyCode: tripCurrency, profileCurrencyCode: profileCurrency));
     }
     if (parts.isEmpty) return null;
     // Keep delimiter stable so labels look consistent across markers.
@@ -545,9 +553,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
   Set<Marker> _buildMarkers(
     List<Stop> stops,
-    Map<String, StopTravelEstimate> travelEstimates,
-  ) {
-    _buildCustomMarkers(stops, travelEstimates);
+    Map<String, StopTravelEstimate> travelEstimates, {
+    String tripCurrency = 'INR',
+    String profileCurrency = 'INR',
+  }) {
+    _buildCustomMarkers(stops, travelEstimates, tripCurrency: tripCurrency, profileCurrency: profileCurrency);
 
     return stops.map((stop) {
       final isSelected = stop.id == _selectedStop?.id;
@@ -586,12 +596,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     Stop stop,
     bool isSelected,
     StopTravelEstimate? estimate,
-    double scale,
-  ) {
+    double scale, {
+    String tripCurrency = 'INR',
+    String profileCurrency = 'INR',
+  }) {
     final subtitle = _buildMarkerSubtitle(
           stop,
           estimate,
           isSelected: isSelected,
+          tripCurrency: tripCurrency,
+          profileCurrency: profileCurrency,
         ) ??
         '';
     final etaBucket = estimate == null ? 0 : (estimate.durationMinutes ~/ 5);
@@ -957,12 +971,18 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   }
 
   Widget _buildDiscoverNearbyButton() {
+    final colorScheme = Theme.of(context).colorScheme;
     return OutlinedButton.icon(
       onPressed: () => setState(() {
         _showNearbySheet = true;
         _selectedStop = null;
       }),
       style: OutlinedButton.styleFrom(
+        backgroundColor: colorScheme.surface,
+        foregroundColor: colorScheme.onSurface,
+        elevation: 3,
+        shadowColor: Colors.black.withAlpha(60),
+        side: BorderSide(color: colorScheme.outlineVariant),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),

@@ -49,14 +49,15 @@ class RouteDiscoveryService {
     'travel_agency',
   };
 
-  /// Name-keyword rejection. Catches schools / coaching centres that get
-  /// mistyped as `point_of_interest` by Google. Bypassed if the place is
-  /// explicitly tagged `tourist_attraction` (so famous historic universities
-  /// still come through).
+  /// Name-keyword rejection — only unambiguous commercial noise that the
+  /// type filter doesn't catch. Schools/colleges/academies/institutes are
+  /// deliberately NOT here: many heritage colleges, art academies, and
+  /// research institutes (e.g. observatories) are legitimate destinations,
+  /// and Google's `tourist_attraction` tag isn't reliable enough to use as
+  /// an escape hatch. Schools are already handled by `_nonTouristTypes`.
   static const _nonTouristNameKeywords = <String>[
-    'school', 'college', 'academy', 'institute',
     'coaching', 'tuition', 'training centre', 'training center',
-    'pg ', ' pg', 'hostel', 'lodge',
+    'pg ', ' pg',
   ];
 
   /// Quality floor: rated places with this many reviews must clear this
