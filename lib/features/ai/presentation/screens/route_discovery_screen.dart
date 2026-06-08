@@ -487,6 +487,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                       ],
                                     ),
                                     child: TextField(
+                                      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                                       onChanged: (v) => setState(() => _searchQuery = v),
                                       decoration: InputDecoration(
                                         hintText: 'Search places...',
@@ -1029,7 +1030,7 @@ class _DiscoveryHeader extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     _AnimatedCounter(
-                      value: placesFound,
+                      value: (progress * 100).floor(),
                       style: theme.textTheme.displaySmall?.copyWith(
                         fontWeight: FontWeight.w900,
                         height: 1,
@@ -1040,7 +1041,7 @@ class _DiscoveryHeader extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        placesFound == 1 ? 'place found' : 'places found',
+                        '% Coverage',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: cs.onSurfaceVariant,
                           fontWeight: FontWeight.w600,

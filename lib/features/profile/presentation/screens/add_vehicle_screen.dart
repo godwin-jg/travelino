@@ -9,6 +9,8 @@ import 'package:travelino/features/profile/presentation/providers/profile_provid
 import 'package:travelino/features/profile/presentation/widgets/vehicle_card.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
+import 'package:travelino/core/ui/widgets/app_toast.dart';
+
 class AddVehicleScreen extends ConsumerStatefulWidget {
   const AddVehicleScreen({super.key});
 
@@ -40,12 +42,11 @@ class _AddVehicleScreenState extends ConsumerState<AddVehicleScreen> {
     ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (prev, state) {
       state.whenOrNull(
         error: (error, _) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(error.toString())),
-          );
+          context.showErrorToast(error.toString());
         },
       );
       if (prev is AsyncLoading && state is AsyncData) {
+        context.showSuccessToast('Vehicle added');
         context.pop();
       }
     });
@@ -74,32 +75,36 @@ class _AddVehicleScreenState extends ConsumerState<AddVehicleScreen> {
               },
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedType,
-              decoration: const InputDecoration(
-                labelText: 'Vehicle type',
+            ButtonTheme(
+              alignedDropdown: true,
+              child: DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _selectedType,
+                decoration: const InputDecoration(
+                  labelText: 'Vehicle type',
+                ),
+                items: AppConstants.vehicleTypes.map((type) {
+                  return DropdownMenuItem(
+                    value: type,
+                    child: Row(
+                      children: [
+                        Icon(
+                          vehicleTypeIcon(type),
+                          size: 20,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 12),
+                        Text(type[0].toUpperCase() + type.substring(1)),
+                      ],
+                    ),
+                  );
+                }).toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setState(() => _selectedType = value);
+                  }
+                },
               ),
-              items: AppConstants.vehicleTypes.map((type) {
-                return DropdownMenuItem(
-                  value: type,
-                  child: Row(
-                    children: [
-                      Icon(
-                        vehicleTypeIcon(type),
-                        size: 20,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 12),
-                      Text(type[0].toUpperCase() + type.substring(1)),
-                    ],
-                  ),
-                );
-              }).toList(),
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _selectedType = value);
-                }
-              },
             ),
             const SizedBox(height: 16),
             TextFormField(

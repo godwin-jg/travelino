@@ -1,0 +1,15 @@
+1. Current Implementation:
+- Uses a `ValueNotifier<int?>` called `_stickyDayNotifier`.
+- Uses a scroll listener (`_attachScrollListener`) that fires `_updateStickyDay()` whenever the user scrolls.
+- `_updateStickyDay()` loops through the first item of each day and checks if its global Y position (`rowGlobalY`) is less than or equal to a fixed `pillBottom` threshold (`padding.top + kToolbarHeight + 40`).
+- If it is, it updates the sticky day. If no day has reached that line, it sets it to `null` (which hides the chip).
+
+2. The Bug (Why it shows before scrolling):
+- When the screen first loads or the AI streams new data, `_updateStickyDay()` is called via a `postFrameCallback`.
+- At this exact moment, the widgets above the itinerary (like the Summary Card, Stats, or budget breakdown) might not have reached their final height. As a result, the itinerary's starting Y position is temporarily evaluated as being *higher* than the threshold (`rowGlobalY <= pillBottom` evaluates to `true`), setting the badge to "Day 1".
+- A millisecond later, the layout settles, pushing the itinerary down to its actual position (e.g., Y=350). However, because the user *hasn't scrolled yet*, the scroll listener doesn't fire, and the sticky badge is left stranded on the screen.
+
+3. How it Should Be Implemented:
+To fix this, we should make the timeline's position calculation robust against dynamic layout changes above it.
+- **Better Calculation**: Instead of relying purely on a scroll listener, we can use a `NotificationListener<ScrollMetricsNotification>` or `NotificationListener<ScrollUpdateNotification>` at the CustomScrollView level to catch all geometry changes, or simply wrap the list in a `VisibilityDetector` / `Widget` that reports its layout size/position dynamically.
+- **Immediate Fix**: The simplest and most robust fix is to use a `NotificationListener<ScrollNotification>` at the top of the `CustomScrollView` which listens to `ScrollUpdateNotification`. But to catch layout shifts, we can also add a `LayoutBuilder` or ensure the initial frame is completely settled before calculating the sticky day, or just recalculate on `ScrollMetricsNotification` which fires when the scroll view's content size changes!

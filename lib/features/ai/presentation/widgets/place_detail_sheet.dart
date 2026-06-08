@@ -479,16 +479,57 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
 
   Future<void> _openUrl(String url) async {
     final uri = Uri.tryParse(url);
-    if (uri != null && await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (uri != null) {
+      bool launched = false;
+      try {
+        launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        // Ignored, will try fallback below
+      }
+      
+      if (!launched) {
+        try {
+          final launchedFallback = await launchUrl(uri, mode: LaunchMode.platformDefault);
+          if (!launchedFallback && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not open the link.')),
+            );
+          }
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('An error occurred while opening the link.')),
+            );
+          }
+        }
+      }
     }
   }
 
   Future<void> _openWikipedia(String placeName) async {
-    final query = Uri.encodeComponent(placeName);
-    final uri = Uri.parse('https://en.wikipedia.org/w/index.php?search=$query');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    final uri = Uri.https('en.wikipedia.org', '/w/index.php', {'search': placeName});
+    bool launched = false;
+    try {
+      launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // Ignored, will try fallback below
+    }
+    
+    if (!launched) {
+      try {
+        final launchedFallback = await launchUrl(uri, mode: LaunchMode.platformDefault);
+        if (!launchedFallback && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open Wikipedia.')),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('An error occurred while opening Wikipedia.')),
+          );
+        }
+      }
     }
   }
 }

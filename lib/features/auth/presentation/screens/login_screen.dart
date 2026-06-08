@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 import '../providers/auth_providers.dart';
 
@@ -44,32 +45,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _handleResendConfirmation() async {
     final email = _emailController.text.trim();
     if (email.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter your email above first.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      context.showErrorToast('Enter your email above first.');
       return;
     }
 
-    final messenger = ScaffoldMessenger.of(context);
     final sent = await ref
         .read(authNotifierProvider.notifier)
         .resendConfirmationEmail(email);
 
     if (!mounted) return;
 
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          sent
-              ? 'Confirmation email sent. Check your inbox.'
-              : (ref.read(authNotifierProvider).error ?? 'Failed to resend'),
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    if (sent) {
+      context.showSuccessToast('Confirmation email sent. Check your inbox.');
+    } else {
+      context.showErrorToast(
+        ref.read(authNotifierProvider).error ?? 'Failed to resend',
+      );
+    }
   }
 
   @override

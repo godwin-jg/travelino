@@ -47,7 +47,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   double _currentZoom = 14.5;
   int _lastBuiltZoomLevel = 14;
   Timer? _zoomDebounce;
-
+  final _nearbySheetController = DraggableScrollableController();
 
   Map<String, BitmapDescriptor> _customMarkerIcons = {};
 
@@ -77,6 +77,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   void dispose() {
     _zoomDebounce?.cancel();
     _mapController?.dispose();
+    _nearbySheetController.dispose();
     super.dispose();
   }
 
@@ -409,6 +410,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               userLat: _userLocation?.latitude ?? trip.startLat,
               userLng: _userLocation?.longitude ?? trip.startLng,
               onAddPlace: _addPlaceAsStop,
+              controller: _nearbySheetController,
               onClose: () => setState(() {
                 _showNearbySheet = false;
                 _selectedStop = null;
@@ -420,6 +422,51 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         Builder(builder: (context) {
           final screenH = MediaQuery.of(context).size.height;
           final hasRoute = _directionsResult?.hasRoutes == true;
+
+          final child = Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'locate',
+                backgroundColor: colorScheme.surface,
+                foregroundColor: colorScheme.onSurface,
+                elevation: 3,
+                onPressed: _goToUserLocation,
+                child: const Icon(Icons.my_location_rounded, size: 20),
+              ),
+              const SizedBox(height: 8),
+              if (stops.isNotEmpty)
+                FloatingActionButton.small(
+                  heroTag: 'fit_route',
+                  backgroundColor: colorScheme.surface,
+                  foregroundColor: colorScheme.onSurface,
+                  elevation: 3,
+                  onPressed: () => _fitBounds(
+                      selectedStops.isNotEmpty ? selectedStops : stops),
+                  child: const Icon(Icons.zoom_out_map_rounded, size: 20),
+                ),
+            ],
+          );
+
+          if (_showNearbySheet) {
+            return AnimatedBuilder(
+              animation: _nearbySheetController,
+              builder: (context, child) {
+                final sheetSize = _nearbySheetController.isAttached
+                    ? _nearbySheetController.size
+                    : 0.45;
+                final fabBottom = screenH * sheetSize + 16.0;
+
+                return Positioned(
+                  bottom: fabBottom,
+                  right: 16,
+                  child: child!,
+                );
+              },
+              child: child,
+            );
+          }
+
           final fabBottom = _selectedStop != null
               ? 250.0
               : hasRoute
@@ -429,30 +476,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           return Positioned(
             bottom: fabBottom,
             right: 16,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FloatingActionButton.small(
-                  heroTag: 'locate',
-                  backgroundColor: colorScheme.surface,
-                  foregroundColor: colorScheme.onSurface,
-                  elevation: 3,
-                  onPressed: _goToUserLocation,
-                  child: const Icon(Icons.my_location_rounded, size: 20),
-                ),
-                const SizedBox(height: 8),
-                if (stops.isNotEmpty)
-                  FloatingActionButton.small(
-                    heroTag: 'fit_route',
-                    backgroundColor: colorScheme.surface,
-                    foregroundColor: colorScheme.onSurface,
-                    elevation: 3,
-                    onPressed: () => _fitBounds(
-                        selectedStops.isNotEmpty ? selectedStops : stops),
-                    child: const Icon(Icons.zoom_out_map_rounded, size: 20),
-                  ),
-              ],
-            ),
+            child: child,
           );
         }),
 

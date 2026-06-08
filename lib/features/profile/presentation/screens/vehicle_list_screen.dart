@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -21,9 +22,7 @@ class VehicleListScreen extends ConsumerWidget {
     ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (_, state) {
       state.whenOrNull(
         error: (error, _) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(error.toString())),
-          );
+          context.showErrorToast(error.toString());
         },
       );
     });
@@ -131,11 +130,14 @@ class VehicleListScreen extends ConsumerWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.of(ctx).pop();
-              ref
+              await ref
                   .read(vehicleNotifierProvider.notifier)
                   .deleteVehicle(vehicle.id);
+              if (context.mounted) {
+                context.showSuccessToast('Vehicle deleted');
+              }
             },
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,

@@ -155,11 +155,20 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
 
     final url = Uri.https('www.google.com', '/maps/dir/', params);
 
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
+    try {
+      final launched = await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (!launched) {
+        final launchedFallback = await launchUrl(url, mode: LaunchMode.platformDefault);
+        if (!launchedFallback && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open Google Maps')),
+          );
+          return;
+        }
+      }
       if (!mounted) return;
       setState(() => _lastLaunchedLegIndex = segmentIndex);
-    } else {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not open Google Maps')),

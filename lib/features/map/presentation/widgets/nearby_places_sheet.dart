@@ -32,6 +32,13 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
 class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
   String? _selectedCategory;
   final Set<String> _excludedCategories = {};
+  final ValueNotifier<bool> _showScrollToTop = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _showScrollToTop.dispose();
+    super.dispose();
+  }
 
   static const _googleTypeToCategory = <String, String>{
     'place_of_worship': 'temple',
@@ -85,21 +92,31 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
       minChildSize: 0.15,
       maxChildSize: 0.85,
       builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(20)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.15),
-                blurRadius: 20,
-                offset: const Offset(0, -4),
-              ),
-            ],
-          ),
-          child: Column(
-            children: [
+        return Stack(
+          children: [
+            NotificationListener<ScrollUpdateNotification>(
+              onNotification: (notification) {
+                final show = scrollController.offset > 200;
+                if (_showScrollToTop.value != show) {
+                  _showScrollToTop.value = show;
+                }
+                return false;
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  color: colorScheme.surface,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(20)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.15),
+                      blurRadius: 20,
+                      offset: const Offset(0, -4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
               Padding(
                 padding: const EdgeInsets.only(top: 10, bottom: 6),
                 child: Container(
@@ -261,9 +278,41 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
               ),
             ],
           ),
-        );
-      },
-    );
+        ),
+      ),
+      Positioned(
+        right: 16,
+        bottom: 16,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _showScrollToTop,
+          builder: (context, show, child) {
+            return AnimatedOpacity(
+              opacity: show ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 200),
+              child: IgnorePointer(
+                ignoring: !show,
+                child: FloatingActionButton.small(
+                  onPressed: () {
+                    scrollController.animateTo(
+                      0,
+                      duration: const Duration(milliseconds: 400),
+                      curve: Curves.easeOutCubic,
+                    );
+                  },
+                  backgroundColor: colorScheme.primary,
+                  foregroundColor: colorScheme.onPrimary,
+                  elevation: 4,
+                  child: const Icon(Icons.arrow_upward_rounded),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ],
+  );
+},
+);
   }
 }
 

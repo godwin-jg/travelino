@@ -141,6 +141,7 @@ class _VibeMatchScreenState extends ConsumerState<VibeMatchScreen>
                       );
                     },
                     child: TextField(
+                      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                       controller: _controller,
                       focusNode: _focusNode,
                       onSubmitted: (_) => _matchVibe(),

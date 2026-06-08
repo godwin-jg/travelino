@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/features/profile/data/vehicle_repository.dart';
@@ -29,6 +30,7 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
   final _tankController = TextEditingController();
   String _selectedType = AppConstants.vehicleTypes.first;
   bool _initialized = false;
+  bool _isDeleting = false;
 
   @override
   void dispose() {
@@ -58,12 +60,15 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
     ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (prev, state) {
       state.whenOrNull(
         error: (error, _) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(error.toString())),
-          );
+          context.showErrorToast(error.toString());
         },
       );
       if (prev is AsyncLoading && state is AsyncData) {
+        if (_isDeleting) {
+          context.showSuccessToast('Vehicle deleted');
+        } else {
+          context.showSuccessToast('Vehicle updated');
+        }
         context.pop();
       }
     });
@@ -139,32 +144,36 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
                   },
                 ),
                 const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedType,
-                  decoration: const InputDecoration(
-                    labelText: 'Vehicle type',
+                ButtonTheme(
+                  alignedDropdown: true,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: _selectedType,
+                    decoration: const InputDecoration(
+                      labelText: 'Vehicle type',
+                    ),
+                    items: AppConstants.vehicleTypes.map((type) {
+                      return DropdownMenuItem(
+                        value: type,
+                        child: Row(
+                          children: [
+                            Icon(
+                              vehicleTypeIcon(type),
+                              size: 20,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 12),
+                            Text(type[0].toUpperCase() + type.substring(1)),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _selectedType = value);
+                      }
+                    },
                   ),
-                  items: AppConstants.vehicleTypes.map((type) {
-                    return DropdownMenuItem(
-                      value: type,
-                      child: Row(
-                        children: [
-                          Icon(
-                            vehicleTypeIcon(type),
-                            size: 20,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 12),
-                          Text(type[0].toUpperCase() + type.substring(1)),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() => _selectedType = value);
-                    }
-                  },
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
@@ -265,6 +274,7 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
           ),
           FilledButton(
             onPressed: () {
+              setState(() => _isDeleting = true);
               Navigator.of(ctx).pop();
               ref
                   .read(vehicleNotifierProvider.notifier)

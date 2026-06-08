@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
@@ -45,20 +46,14 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         if (!result.alreadySaved) {
           context.push('/trip/${widget.tripId}/map');
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Route already saved — opening map.')),
-          );
+          context.showInfoToast('Route already saved — opening map.');
           context.push('/trip/${widget.tripId}/map');
         }
       }
     } catch (e) {
       debugPrint('Failed to apply saved plan for trip ${widget.tripId}: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not save this route. Please try again.'),
-          ),
-        );
+        context.showErrorToast('Could not save this route. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isApplying = false);
@@ -78,16 +73,10 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     ref.listen(replanProvider(widget.tripId), (_, next) {
       if (!context.mounted) return;
       if (next.completed) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Plan updated from your current position'),
-          ),
-        );
+        context.showSuccessToast('Plan updated from your current position');
         ref.read(replanProvider(widget.tripId).notifier).reset();
       } else if (next.hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Replan failed: ${next.error}')),
-        );
+        context.showErrorToast('Replan failed: ${next.error}');
         ref.read(replanProvider(widget.tripId).notifier).reset();
       }
     });

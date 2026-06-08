@@ -44,6 +44,7 @@ class PlanGeneratorScreen extends ConsumerStatefulWidget {
 
 class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
   final _stickyDayNotifier = ValueNotifier<int?>(null);
+  final _scrollTriggerNotifier = ValueNotifier<int>(0);
   bool _isApplying = false;
   DateTime? _generateStartTime;
   int _estimatedSeconds = 25;
@@ -62,6 +63,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
   @override
   void dispose() {
     _stickyDayNotifier.dispose();
+    _scrollTriggerNotifier.dispose();
     super.dispose();
   }
 
@@ -217,7 +219,15 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     return Scaffold(
       body: Stack(
         children: [
-          CustomScrollView(
+          NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification is ScrollUpdateNotification ||
+                  notification is ScrollMetricsNotification) {
+                _scrollTriggerNotifier.value++;
+              }
+              return false;
+            },
+            child: CustomScrollView(
         slivers: [
           SliverAppBar.large(
             title: const Text('Building Your Plan'),
@@ -281,6 +291,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                             hasVehicle: widget.vehicle != null,
                             isApplying: _isApplying,
                             stickyDayNotifier: _stickyDayNotifier,
+                            scrollTriggerNotifier: _scrollTriggerNotifier,
                             onRegenerate: isStreaming ? null : _generate,
                             onApply: isStreaming
                                 ? null
@@ -362,6 +373,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
             ),
           ),
         ],
+          ),
           ),
           ValueListenableBuilder<int?>(
             valueListenable: _stickyDayNotifier,
@@ -525,6 +537,7 @@ class _PlanResult extends StatelessWidget {
     required this.hasVehicle,
     required this.isApplying,
     this.stickyDayNotifier,
+    this.scrollTriggerNotifier,
     this.onRegenerate,
     this.onApply,
     this.currencyCode = 'INR',
@@ -535,6 +548,7 @@ class _PlanResult extends StatelessWidget {
   final bool hasVehicle;
   final bool isApplying;
   final ValueNotifier<int?>? stickyDayNotifier;
+  final ValueNotifier<int>? scrollTriggerNotifier;
   final VoidCallback? onRegenerate;
   final VoidCallback? onApply;
   final String currencyCode;
@@ -752,7 +766,13 @@ class _PlanResult extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _AnimatedTimelineList(timeline: timeline, stickyDayNotifier: stickyDayNotifier, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
+          _AnimatedTimelineList(
+            timeline: timeline, 
+            stickyDayNotifier: stickyDayNotifier, 
+            scrollTriggerNotifier: scrollTriggerNotifier,
+            currencyCode: currencyCode, 
+            profileCurrencyCode: profileCurrencyCode,
+          ),
         ],
 
         if (warnings.isNotEmpty) ...[
@@ -945,12 +965,14 @@ class _AnimatedTimelineList extends StatefulWidget {
   const _AnimatedTimelineList({
     required this.timeline,
     this.stickyDayNotifier,
+    this.scrollTriggerNotifier,
     this.currencyCode = 'INR',
     this.profileCurrencyCode = 'INR',
   });
 
   final List<Map<String, dynamic>> timeline;
   final ValueNotifier<int?>? stickyDayNotifier;
+  final ValueNotifier<int>? scrollTriggerNotifier;
   final String currencyCode;
   final String profileCurrencyCode;
 
@@ -961,7 +983,6 @@ class _AnimatedTimelineList extends StatefulWidget {
 class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
   final _items = <Map<String, dynamic>>[];
   final _dayStartKeys = <int, GlobalKey>{};
-  ScrollPosition? _scrollPosition;
 
   @override
   void initState() {
@@ -972,27 +993,14 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _attachScrollListener();
+    widget.scrollTriggerNotifier?.addListener(_updateStickyDay);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateStickyDay());
   }
 
   @override
   void dispose() {
-    _detachScrollListener();
+    widget.scrollTriggerNotifier?.removeListener(_updateStickyDay);
     super.dispose();
-  }
-
-  void _attachScrollListener() {
-    final position = Scrollable.maybeOf(context)?.position;
-    if (_scrollPosition == position) return;
-    _detachScrollListener();
-    _scrollPosition = position;
-    _scrollPosition?.addListener(_updateStickyDay);
-  }
-
-  void _detachScrollListener() {
-    _scrollPosition?.removeListener(_updateStickyDay);
-    _scrollPosition = null;
   }
 
   void _updateStickyDay() {

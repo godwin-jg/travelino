@@ -194,6 +194,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
                 // Trip title
                 TextField(
+                  onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                   controller: _titleController,
                   decoration: InputDecoration(
                     hintText: 'Give your trip a name',
@@ -213,7 +214,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                     Expanded(
                       child: _OptionCard(
                         icon: Icons.directions_car_rounded,
-                        label: 'Day Trip',
+                        label: 'Without stay',
                         sublabel: 'No overnight stay',
                         isSelected: _stayPreference == 'without',
                         onTap: () =>
@@ -224,7 +225,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                     Expanded(
                       child: _OptionCard(
                         icon: Icons.hotel_rounded,
-                        label: 'With Stay',
+                        label: 'With stay',
                         sublabel: 'Include hotels',
                         isSelected: _stayPreference == 'with',
                         onTap: () => setState(() => _stayPreference = 'with'),
@@ -349,6 +350,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         TextField(
+                          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                           controller: _budgetController,
                           decoration: InputDecoration(
                             hintText: 'Budget (optional)',

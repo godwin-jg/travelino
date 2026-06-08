@@ -11,6 +11,7 @@ import 'package:travelino/features/auth/presentation/providers/auth_providers.da
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/profile/presentation/widgets/vehicle_card.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -41,15 +42,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           .read(profileNotifierProvider.notifier)
           .uploadAvatar(bytes, ext);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Photo updated')),
-        );
+        context.showSuccessToast('Photo updated');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not upload photo')),
-        );
+        context.showErrorToast('Could not upload photo');
       }
     } finally {
       if (mounted) setState(() => _uploadingAvatar = false);
@@ -405,12 +402,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _launchUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open link')),
-        );
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      try {
+        final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!launched) {
+          final launchedFallback = await launchUrl(uri, mode: LaunchMode.platformDefault);
+          if (!launchedFallback && mounted) {
+            context.showErrorToast('Could not open link');
+          }
+        }
+      } catch (_) {
+        if (mounted) {
+          context.showErrorToast('Could not open link');
+        }
       }
     }
   }
@@ -427,6 +432,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Edit Display Name'),
         content: TextField(
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(hintText: 'Your name'),
@@ -447,15 +453,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     .read(profileNotifierProvider.notifier)
                     .updateDisplayName(name);
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Profile updated')),
-                  );
+                  context.showSuccessToast('Profile updated');
                 }
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed to update: $e')),
-                  );
+                  context.showErrorToast('Failed to update: $e');
                 }
               }
             },

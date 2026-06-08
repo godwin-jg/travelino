@@ -5,8 +5,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
+import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
+import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
@@ -16,63 +18,6 @@ class ExploreScreen extends ConsumerStatefulWidget {
 }
 
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
-  final _searchController = TextEditingController();
-  bool _isSearching = false;
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _searchCity(String query) async {
-    final q = query.trim();
-    if (q.isEmpty) return;
-    setState(() => _isSearching = true);
-    try {
-      final placesService = ref.read(placesServiceProvider);
-      final suggestions = await placesService.autocomplete(query: q);
-      if (suggestions.isEmpty || !mounted) return;
-
-      Map<String, dynamic> chosen;
-      if (suggestions.length == 1) {
-        chosen = suggestions.first;
-      } else {
-        final picked = await showModalBottomSheet<Map<String, dynamic>>(
-          context: context,
-          builder: (ctx) => _CityPickerSheet(suggestions: suggestions),
-        );
-        if (picked == null || !mounted) return;
-        chosen = picked;
-      }
-
-      final placeId = chosen['place_id'] as String?;
-      if (placeId == null) return;
-
-      final details = await placesService.getPlaceDetails(placeId: placeId);
-      final geometry = details['geometry'] as Map<String, dynamic>?;
-      final location = geometry?['location'] as Map<String, dynamic>?;
-      if (location == null) return;
-
-      final lat = (location['lat'] as num).toDouble();
-      final lng = (location['lng'] as num).toDouble();
-      final label = details['name'] as String? ??
-          chosen['structured_formatting']?['main_text'] as String? ??
-          q;
-
-      ref.read(exploreSearchLocationProvider.notifier).state =
-          (lat: lat, lng: lng, label: label);
-      ref.invalidate(exploreNearbyProvider);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not find that location.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSearching = false);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,34 +50,56 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: TextField(
-                controller: _searchController,
-                textInputAction: TextInputAction.search,
-                onSubmitted: _searchCity,
-                decoration: InputDecoration(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: theme.inputDecorationTheme.fillColor ??
+                      (theme.brightness == Brightness.dark
+                          ? colorScheme.surfaceContainerLow
+                          : colorScheme.surfaceContainer),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: colorScheme.outline.withAlpha(80),
+                  ),
+                ),
+                child: PlaceSearchBar(
+                  key: const ValueKey('explore_search_bar'),
+                  placesService: ref.watch(placesServiceProvider),
                   hintText: 'Search a city or place…',
-                  prefixIcon: _isSearching
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: searchLocation != null
-                      ? IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            ref
-                                .read(exploreSearchLocationProvider.notifier)
-                                .state = null;
-                            ref.invalidate(exploreNearbyProvider);
-                          },
-                        )
-                      : null,
+                  initialText: searchLocation?.label,
+                  flat: true,
+                  onClear: () {
+                    ref.read(exploreSearchLocationProvider.notifier).state = null;
+                    ref.invalidate(exploreNearbyProvider);
+                  },
+                  onPlaceSelected: (name, placeId, lat, lng) async {
+                    if (lat != null && lng != null) {
+                      ref.read(exploreSearchLocationProvider.notifier).state =
+                          (lat: lat, lng: lng, label: name);
+                      ref.invalidate(exploreNearbyProvider);
+                    } else {
+                      try {
+                        final details = await ref
+                            .read(placesServiceProvider)
+                            .getPlaceDetails(placeId: placeId);
+                        final geometry =
+                            details['geometry'] as Map<String, dynamic>?;
+                        final location =
+                            geometry?['location'] as Map<String, dynamic>?;
+                        if (location != null) {
+                          final parsedLat = (location['lat'] as num).toDouble();
+                          final parsedLng = (location['lng'] as num).toDouble();
+                          ref
+                              .read(exploreSearchLocationProvider.notifier)
+                              .state = (
+                            lat: parsedLat,
+                            lng: parsedLng,
+                            label: name
+                          );
+                          ref.invalidate(exploreNearbyProvider);
+                        }
+                      } catch (_) {}
+                    }
+                  },
                 ),
               ),
             ),
@@ -208,10 +175,15 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             SliverToBoxAdapter(
               child: _LocationPrompt(
                 onEnable: () async {
-                  final permission = await Geolocator.checkPermission();
-                  if (permission == LocationPermission.deniedForever) {
-                    await Geolocator.openAppSettings();
+                  final service = ref.read(locationServiceProvider);
+                  final granted = await service.requestLocationPermission();
+                  if (!granted) {
+                    final permission = await Geolocator.checkPermission();
+                    if (permission == LocationPermission.deniedForever) {
+                      await Geolocator.openAppSettings();
+                    }
                   } else {
+                    ref.invalidate(userPositionStreamProvider);
                     ref.read(userPositionStreamProvider);
                   }
                 },
@@ -1016,40 +988,4 @@ class _NearbyEmpty extends StatelessWidget {
   }
 }
 
-class _CityPickerSheet extends StatelessWidget {
-  const _CityPickerSheet({required this.suggestions});
 
-  final List<Map<String, dynamic>> suggestions;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-            child: Text(
-              'Select a location',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-          ...suggestions.take(5).map((s) {
-            final main = s['structured_formatting']?['main_text'] as String? ??
-                s['description'] as String? ?? '';
-            final secondary = s['structured_formatting']?['secondary_text'] as String?;
-            return ListTile(
-              leading: const Icon(Icons.location_on_outlined),
-              title: Text(main),
-              subtitle: secondary != null ? Text(secondary, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
-              onTap: () => Navigator.pop(context, s),
-            );
-          }),
-          const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-}

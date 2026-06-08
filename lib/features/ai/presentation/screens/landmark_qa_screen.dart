@@ -122,30 +122,45 @@ class _LandmarkQAScreenState extends ConsumerState<LandmarkQAScreen> {
       ),
       body: Column(
         children: [
-          _StopHeader(stop: widget.stop),
-          if (widget.stop.placeId != null && _reviewsFuture != null)
-            _ReviewsSection(future: _reviewsFuture!),
           Expanded(
-            child: qaState.messages.isEmpty
-                ? _EmptyState(
-                    onChipTap: _send,
-                    chips: _quickChips,
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    itemCount: qaState.messages.length + (qaState.isLoading ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index >= qaState.messages.length) {
-                        return _TypingIndicator();
-                      }
-                      final msg = qaState.messages[index];
-                      return _ChatBubble(
-                        text: msg.text,
-                        isUser: msg.isUser,
-                      );
-                    },
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: _StopHeader(stop: widget.stop),
+                ),
+                if (widget.stop.placeId != null && _reviewsFuture != null)
+                  SliverToBoxAdapter(
+                    child: _ReviewsSection(future: _reviewsFuture!),
                   ),
+                if (qaState.messages.isEmpty)
+                  SliverToBoxAdapter(
+                    child: _EmptyState(
+                      onChipTap: _send,
+                      chips: _quickChips,
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          if (index >= qaState.messages.length) {
+                            return _TypingIndicator();
+                          }
+                          final msg = qaState.messages[index];
+                          return _ChatBubble(
+                            text: msg.text,
+                            isUser: msg.isUser,
+                          );
+                        },
+                        childCount: qaState.messages.length + (qaState.isLoading ? 1 : 0),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
           if (qaState.error != null)
             Container(
@@ -324,82 +339,81 @@ class _ReviewsSection extends StatelessWidget {
                 ),
               ),
             ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: ListView.separated(
-                shrinkWrap: true,
-                physics: const ClampingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: reviews.length,
-                separatorBuilder: (context, index) => const SizedBox(height: 8),
-                itemBuilder: (context, i) {
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: List.generate(reviews.length, (i) {
                   final r = reviews[i];
                   final author = r['author_name'] as String? ?? 'Anonymous';
                   final rating = (r['rating'] as num?)?.toDouble();
                   final text = r['text'] as String? ?? '';
                   final excerpt = text.length > 120 ? '${text.substring(0, 120)}...' : text;
 
-                  return Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  author,
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: colorScheme.onSurface,
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    author,
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: colorScheme.onSurface,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              ),
-                              if (rating != null)
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.star_rounded,
-                                      size: 14,
-                                      color: const Color(0xFFFFC107),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Text(
-                                      rating.toStringAsFixed(1),
-                                      style: theme.textTheme.labelSmall?.copyWith(
-                                        color: colorScheme.onSurfaceVariant,
-                                        fontWeight: FontWeight.w500,
+                                if (rating != null)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.star_rounded,
+                                        size: 14,
+                                        color: const Color(0xFFFFC107),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                          if (excerpt.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              excerpt,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                height: 1.4,
-                              ),
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        rating.toStringAsFixed(1),
+                                        style: theme.textTheme.labelSmall?.copyWith(
+                                          color: colorScheme.onSurfaceVariant,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                              ],
                             ),
+                            if (excerpt.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                excerpt,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                  height: 1.4,
+                                ),
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   );
-                },
+                }),
               ),
             ),
           ],
@@ -624,6 +638,7 @@ class _InputBar extends StatelessWidget {
         children: [
           Expanded(
             child: TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
               controller: controller,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => onSend(),

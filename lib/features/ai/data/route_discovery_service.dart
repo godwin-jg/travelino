@@ -161,6 +161,11 @@ class RouteDiscoveryService {
     final placeMap = <String, DiscoveredPlace>{};
     final probedPoints = <String>{};
 
+    // Gather all unique probes per route first, so we can calculate the total number of tasks
+    // and report progress globally.
+    final routeUniqueProbes = <RouteOption, List<LatLng>>{};
+    var totalUniqueProbes = 0;
+
     for (final route in routes) {
       final probes = _samplePolylineDensityAware(
         route.polylinePoints,
@@ -168,11 +173,6 @@ class RouteDiscoveryService {
         route.summary,
       );
 
-      // Adaptive radius: shorter routes don't need a 50km sweep.
-      final radius = searchRadiusMeters ??
-          (route.distanceKm < 150 ? 25000.0 : 50000.0);
-
-      // Collect unique probes across all routes before firing requests.
       final uniqueProbes = <LatLng>[];
       for (final probe in probes) {
         final probeKey = '${(probe.latitude * 100).round()}_${(probe.longitude * 100).round()}';
@@ -181,15 +181,25 @@ class RouteDiscoveryService {
           uniqueProbes.add(probe);
         }
       }
+      routeUniqueProbes[route] = uniqueProbes;
+      totalUniqueProbes += uniqueProbes.length;
+    }
 
-      // Build the full cross product of (probe × search-type) tasks, then
-      // execute with bounded concurrency so we never have more than
-      // [_maxConcurrentRequests] Places API calls in flight at once.
-      // Legacy API: maxPages: 2 gives us up to 40 results per call.
-      final tasks = <Future<void> Function()>[];
-      var probesDone = 0;
-      final probesTotal = uniqueProbes.length * effectiveTypes.length;
-      onProbeProgress?.call(0, probesTotal);
+    // Build the full cross product of (probe × search-type) tasks, then
+    // execute with bounded concurrency so we never have more than
+    // [_maxConcurrentRequests] Places API calls in flight at once.
+    // Legacy API: maxPages: 2 gives us up to 40 results per call.
+    final tasks = <Future<void> Function()>[];
+    var probesDone = 0;
+    final probesTotal = totalUniqueProbes * effectiveTypes.length;
+    onProbeProgress?.call(0, probesTotal);
+
+    for (final route in routes) {
+      final uniqueProbes = routeUniqueProbes[route] ?? [];
+      // Adaptive radius: shorter routes don't need a 50km sweep.
+      final radius = searchRadiusMeters ??
+          (route.distanceKm < 150 ? 25000.0 : 50000.0);
+
       for (final probe in uniqueProbes) {
         for (final searchType in effectiveTypes) {
           tasks.add(() async {
@@ -213,8 +223,10 @@ class RouteDiscoveryService {
           });
         }
       }
-      await _runBounded(tasks, _maxConcurrentRequests);
     }
+
+    await _runBounded(tasks, _maxConcurrentRequests);
+
 
     final places = _rankAndBalancePlaces(
       placeMap.values.toList(),

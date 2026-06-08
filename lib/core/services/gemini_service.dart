@@ -141,23 +141,26 @@ class GeminiService {
         '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
       )
       ..writeln(
-        '2. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
+        '2. You MUST include a "drive" event between EVERY distinct location to account for travel time and distance, unless the locations are walking distance apart.',
       )
       ..writeln(
-        '3. You MAY only add "drive", "meal", "fuel", "rest_break", "depart", "arrive", and "snack" events to fill the schedule. These are logistic stops, not new attractions.',
+        '3. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
       )
       ..writeln(
-        '4. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
+        '4. You MAY only add "meal", "fuel", "rest_break", "depart", "arrive", and "snack" events to fill the schedule. These are logistic stops, not new attractions.',
       )
-      ..writeln('5. Use realistic Indian road speeds: NH 60-80 km/h, state roads 40-55 km/h, ghat roads 20-35 km/h.');
+      ..writeln(
+        '5. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
+      )
+      ..writeln('6. Estimate realistic driving times based on the local geography, regional road quality, and speed limits of the specified route/country.');
     if (departureTimeText != null) {
       prompt.writeln(
-        '6. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
+        '7. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
         'Set the first "depart" event time to exactly $departureTimeText unless unavoidable (+/- 15 minutes max). '
         'Do not shift to early-morning defaults.',
       );
     } else {
-      prompt.writeln('6. Start early (05:00-07:00), no driving after 22:00.');
+      prompt.writeln('7. Start early (05:00-07:00), no driving after 22:00.');
     }
 
     // Crowd-aware duration context
@@ -175,19 +178,19 @@ class GeminiService {
 
     if (hasVehicle) {
       prompt.writeln(
-        '6. FUEL: Vehicle does ${vehicle['mileage_km_per_liter']} km/l. Add fuel stops. Set fuel_cost_estimate.',
+        '8. FUEL: Vehicle does ${vehicle['mileage_km_per_liter']} km/l. Add fuel stops. Set fuel_cost_estimate.',
       );
     } else {
       prompt.writeln(
-        '6. FUEL: No vehicle — set fuel_cost_estimate to null, no fuel events.',
+        '8. FUEL: No vehicle — set fuel_cost_estimate to null, no fuel events.',
       );
     }
 
     if (isDayTrip) {
-      prompt.writeln('7. DAY TRIP: No hotel/stay events.');
+      prompt.writeln('9. DAY TRIP: No hotel/stay events.');
     } else {
       prompt.writeln(
-        '7. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
+        '9. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
       );
     }
 
@@ -203,21 +206,21 @@ class GeminiService {
     }
 
     if (vibeTags.isNotEmpty) {
-      prompt.writeln('8. VIBE: ${vibeTags.join(", ")}');
+      prompt.writeln('10. VIBE: ${vibeTags.join(", ")}');
     }
     if (budgetAmount != null) {
       prompt.writeln(
-        '9. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
+        '11. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
       );
     }
     
-    prompt.writeln('10. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
+    prompt.writeln('12. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
     
-    prompt.writeln('11. PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route.');
+    prompt.writeln('13. PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route.');
 
-    prompt.writeln('12. WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
+    prompt.writeln('14. WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
 
-    prompt.writeln('13. PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
+    prompt.writeln('15. PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
 
     // Token-squeezed route data
     prompt

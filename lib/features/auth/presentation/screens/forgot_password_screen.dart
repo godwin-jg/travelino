@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:travelino/core/ui/widgets/app_toast.dart';
+
 import '../providers/auth_providers.dart';
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
@@ -34,12 +36,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
     final authState = ref.read(authNotifierProvider);
     if (authState.hasError) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(authState.error ?? 'Something went wrong'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      context.showErrorToast(authState.error ?? 'Something went wrong');
     } else {
       setState(() => _sent = true);
     }

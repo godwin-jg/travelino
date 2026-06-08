@@ -306,11 +306,10 @@ class AppTheme {
 
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: AppRadii.brMd),
-        // Keep snackbars clear of sticky bottom CTAs / nav bars.
-        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-        backgroundColor: isDark ? const Color(0xFF2B2F33) : darkGreen,
-        contentTextStyle: const TextStyle(color: Colors.white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        insetPadding: const EdgeInsets.all(16),
+        backgroundColor: isDark ? cs.secondaryContainer : forestGreen,
+        contentTextStyle: TextStyle(color: isDark ? cs.onSecondaryContainer : Colors.white, fontWeight: FontWeight.w500),
       ),
 
       dialogTheme: DialogThemeData(
