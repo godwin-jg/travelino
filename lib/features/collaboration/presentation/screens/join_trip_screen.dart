@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/collaboration/presentation/providers/collaboration_providers.dart';
@@ -81,7 +82,9 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     final tripAsync = ref.watch(tripByShareCodeProvider(widget.shareCode));
 
     if (currentUser == null) {
-      return Scaffold(
+      return BackToFallback(
+        fallback: '/home',
+        child: Scaffold(
         appBar: AppBar(
           leading: Navigator.of(context).canPop()
               ? null
@@ -126,10 +129,13 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
             ),
           ),
         ),
+      ),
       );
     }
 
-    return Scaffold(
+    return BackToFallback(
+      fallback: '/home',
+      child: Scaffold(
       appBar: AppBar(
         leading: Navigator.of(context).canPop()
             ? null
@@ -158,6 +164,7 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
             onGoToTrip: () => context.go('/trip/${trip.id}'),
           );
         },
+      ),
       ),
     );
   }

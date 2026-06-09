@@ -466,33 +466,32 @@ class AIRepository {
       'duration_minutes': durationMin,
     };
 
-    final placesJson = remainingStops
-        .map((s) => {
-              'name': s.name,
-              'lat': s.lat,
-              'lng': s.lng,
-              'category': s.category,
-              'rating': s.averageRating,
-              'review_count': s.reviewCount,
-            })
-        .toList();
+    final placesJson = remainingStops.map((s) {
+      final map = {
+        'name': s.name,
+        'lat': s.lat,
+        'lng': s.lng,
+        'category': s.category,
+        'rating': s.averageRating,
+        'review_count': s.reviewCount,
+      };
+      if (s.openingHours != null && s.openingHours!['weekday_text'] != null) {
+        map['opening_hours'] = s.openingHours!['weekday_text'];
+      }
+      return map;
+    }).toList();
 
     Map<String, dynamic>? latestPartial;
     var lastTimelineLen = 0;
 
     try {
       final buffer = StringBuffer();
-      final rawStream = _gemini.generatePlanStream(
-        startLocation: start,
-        endLocation: end,
-        selectedPlaces: placesJson,
-        route: routeJson,
-        durationDays: trip.durationDays,
-        budgetAmount: trip.budget,
-        vehicle: vehicleMap,
-        vibeTags: trip.vibeTags,
-        stayPreference: trip.stayPreference,
-        travelDate: now,
+      final rawStream = _gemini.replanStream(
+        existingItinerary: trip.aiItinerary ?? {},
+        remainingPlaces: placesJson,
+        currentLat: currentLat,
+        currentLng: currentLng,
+        currentTime: now,
       );
 
       await for (final chunk in rawStream) {

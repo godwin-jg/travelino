@@ -7,6 +7,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:travelino/core/router/main_shell.dart';
 import 'package:travelino/features/auth/presentation/screens/forgot_password_screen.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
+import 'package:travelino/features/plans/data/plan_template.dart';
+import 'package:travelino/features/plans/data/plan_teaser.dart';
+import 'package:travelino/features/plans/presentation/screens/plan_template_detail_screen.dart';
+import 'package:travelino/features/plans/presentation/screens/teaser_generate_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/login_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/signup_screen.dart';
 import 'package:travelino/features/explore/presentation/screens/explore_screen.dart';
@@ -218,6 +222,21 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/trip/new',
         builder: (context, state) => const NewTripScreen(),
+      ),
+      // Auto-pilot: build a full trip from a dynamic teaser. Must precede
+      // '/plans/:id' so the literal 'teaser' segment isn't captured as an id.
+      GoRoute(
+        path: '/plans/teaser',
+        builder: (context, state) =>
+            TeaserGenerateScreen(teaser: state.extra as PlanTeaser),
+      ),
+      // Curated plan preview (pushed above the shell → back pops to home).
+      GoRoute(
+        path: '/plans/:id',
+        builder: (context, state) => PlanTemplateDetailScreen(
+          templateId: state.pathParameters['id']!,
+          template: state.extra as PlanTemplate?,
+        ),
       ),
       GoRoute(
         path: '/trip/create',

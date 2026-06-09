@@ -21,6 +21,7 @@ class Trip extends Equatable {
     required this.stayPreference,
     this.durationDays,
     this.currency,
+    this.templateId,
     this.startedAt,
     this.completedAt,
     required this.createdAt,
@@ -50,6 +51,10 @@ class Trip extends Equatable {
   /// Inferred from the start location at creation. Null on older rows; the
   /// UI backfills these on first load.
   final String? currency;
+
+  /// Source curated template this trip was adopted from, if any. Null for
+  /// trips created from scratch. Drives template popularity counters server-side.
+  final String? templateId;
   final DateTime? startedAt;
   final DateTime? completedAt;
   final DateTime createdAt;
@@ -93,6 +98,7 @@ class Trip extends Equatable {
       stayPreference: json['stay_preference'] as String? ?? 'without',
       durationDays: json['duration_days'] as int?,
       currency: json['currency'] as String?,
+      templateId: json['template_id'] as String?,
       startedAt: json['started_at'] != null ? DateTime.parse(json['started_at'] as String) : null,
       completedAt:
           json['completed_at'] != null ? DateTime.parse(json['completed_at'] as String) : null,
@@ -122,6 +128,7 @@ class Trip extends Equatable {
       'stay_preference': stayPreference,
       'duration_days': durationDays,
       'currency': currency,
+      'template_id': templateId,
       'started_at': startedAt?.toIso8601String(),
       'completed_at': completedAt?.toIso8601String(),
       'created_at': createdAt.toIso8601String(),
@@ -149,6 +156,7 @@ class Trip extends Equatable {
     String? stayPreference,
     int? durationDays,
     String? currency,
+    String? templateId,
     DateTime? startedAt,
     DateTime? completedAt,
     DateTime? createdAt,
@@ -174,6 +182,7 @@ class Trip extends Equatable {
       stayPreference: stayPreference ?? this.stayPreference,
       durationDays: durationDays ?? this.durationDays,
       currency: currency ?? this.currency,
+      templateId: templateId ?? this.templateId,
       startedAt: startedAt ?? this.startedAt,
       completedAt: completedAt ?? this.completedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -202,6 +211,7 @@ class Trip extends Equatable {
         stayPreference,
         durationDays,
         currency,
+        templateId,
         startedAt,
         completedAt,
         createdAt,

@@ -12,6 +12,8 @@ import 'package:travelino/features/home/presentation/providers/home_providers.da
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/plans/presentation/widgets/plan_template_carousel.dart';
+import 'package:travelino/features/plans/presentation/widgets/plan_teaser_carousel.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
@@ -307,6 +309,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               loading: () => const SizedBox.shrink(),
               error: (_, __) => const SizedBox.shrink(),
             ),
+          ),
+
+          // Curated plans — "Trending near you"
+          const SliverToBoxAdapter(
+            child: PlanTemplateCarousel(),
+          ),
+
+          // Dynamic AI teasers — "Ideas for {City}"
+          const SliverToBoxAdapter(
+            child: PlanTeaserCarousel(),
           ),
 
           // Places slideshow
@@ -816,6 +828,7 @@ class _SearchCardState extends State<_SearchCard> {
                     onPlaceSelected: widget.onStartSelected,
                     flat: true,
                   ),
+            ),
           ],
           if (!widget.isSingleDestination) const SizedBox(height: 12),
           _FieldLabel(

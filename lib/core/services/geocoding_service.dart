@@ -19,6 +19,10 @@ class GeocodingService {
   /// move at that resolution and most trip endpoints are well inside.
   static final _cache = <String, String?>{};
 
+  /// City-name cache, keyed at finer (2-decimal, ~1km) resolution since cities
+  /// are smaller than countries.
+  static final _cityCache = <String, String?>{};
+
   /// Returns the ISO 3166-1 alpha-2 code for the country containing
   /// (`lat`, `lng`), or null on failure. Best-effort: callers should fall
   /// back to the profile currency when this returns null.
@@ -53,6 +57,55 @@ class GeocodingService {
       return null;
     } on DioException catch (e) {
       debugPrint('[GeocodingService] reverse geocode failed: ${e.message}');
+      return null;
+    }
+  }
+
+  /// Returns the human-readable city name for (`lat`, `lng`), or null on
+  /// failure. Prefers `locality`, falling back to coarser administrative areas
+  /// so we still get a sensible label outside city limits. Best-effort.
+  Future<String?> cityForCoordinates(double lat, double lng) async {
+    final cacheKey = '${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}';
+    if (_cityCache.containsKey(cacheKey)) return _cityCache[cacheKey];
+
+    // Component types, best → coarsest. First match wins.
+    const preferred = [
+      'locality',
+      'postal_town',
+      'administrative_area_level_2',
+      'administrative_area_level_1',
+    ];
+
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        _baseUrl,
+        queryParameters: {
+          'latlng': '$lat,$lng',
+          'key': _apiKey,
+        },
+      );
+      final results = response.data?['results'] as List? ?? [];
+      for (final type in preferred) {
+        for (final result in results) {
+          final components = (result as Map)['address_components'] as List?;
+          if (components == null) continue;
+          for (final comp in components) {
+            final types =
+                ((comp as Map)['types'] as List?)?.cast<String>() ?? [];
+            if (types.contains(type)) {
+              final name = comp['long_name'] as String?;
+              if (name != null && name.isNotEmpty) {
+                _cityCache[cacheKey] = name;
+                return name;
+              }
+            }
+          }
+        }
+      }
+      _cityCache[cacheKey] = null;
+      return null;
+    } on DioException catch (e) {
+      debugPrint('[GeocodingService] city lookup failed: ${e.message}');
       return null;
     }
   }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-
+import 'package:travelino/core/router/back_navigation.dart';
 import '../providers/auth_providers.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
@@ -250,7 +249,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         ),
                       ),
                       TextButton(
-                        onPressed: () => context.go('/login'),
+                        onPressed: () => popOrGo(context, '/login'),
                         child: const Text('Sign In'),
                       ),
                     ],

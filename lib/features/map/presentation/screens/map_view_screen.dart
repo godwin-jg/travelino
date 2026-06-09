@@ -410,7 +410,6 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               userLat: _userLocation?.latitude ?? trip.startLat,
               userLng: _userLocation?.longitude ?? trip.startLng,
               onAddPlace: _addPlaceAsStop,
-              controller: _nearbySheetController,
               onClose: () => setState(() {
                 _showNearbySheet = false;
                 _selectedStop = null;

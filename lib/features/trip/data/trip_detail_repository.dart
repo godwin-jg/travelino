@@ -40,6 +40,16 @@ class TripDetailRepository {
     }).eq('id', tripId);
   }
 
+  /// Links a trip to the plan template it was promoted into, so the template's
+  /// completion_count bumps (via the trips completion trigger) when the trip is
+  /// later marked complete.
+  Future<void> setTripTemplate(String tripId, String templateId) async {
+    await _client.from(_table).update({
+      'template_id': templateId,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', tripId);
+  }
+
   Future<void> updateTripStatus(String id, String status) async {
     final updates = <String, dynamic>{
       'status': status,
