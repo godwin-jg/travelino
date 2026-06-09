@@ -319,12 +319,22 @@ class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
     try {
       final stops =
           await _ref.read(stopRepositoryProvider).getStopsForTrip(_tripId);
-      cache.cacheStops(_tripId, stops);
-      state = state.copyWith(stops: stops, isLoading: false, hasLoaded: true);
+      // Keep stops in route order. reorderStop reindexes by list position and
+      // estimatedArrivalTimesProvider accumulates along orderIndex, so the
+      // rendered list must match orderIndex for arrival times to read in
+      // ascending order rather than appearing scrambled.
+      final ordered = [...stops]
+        ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+      cache.cacheStops(_tripId, ordered);
+      state =
+          state.copyWith(stops: ordered, isLoading: false, hasLoaded: true);
     } catch (e) {
       final cached = cache.getCachedStops(_tripId);
       if (cached != null) {
-        state = state.copyWith(stops: cached, isLoading: false, hasLoaded: true);
+        final ordered = [...cached]
+          ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+        state =
+            state.copyWith(stops: ordered, isLoading: false, hasLoaded: true);
       } else {
         state = state.copyWith(isLoading: false, hasLoaded: true, error: e.toString());
       }

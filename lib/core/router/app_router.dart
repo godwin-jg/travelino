@@ -275,7 +275,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           final id = state.pathParameters['id']!;
           return _slideFadePage(
             state: state,
-            child: TripDetailScreen(tripId: id),
+            child: PlanViewScreen(tripId: id),
           );
         },
         routes: [
@@ -286,11 +286,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               return MapViewScreen(tripId: id);
             },
           ),
+          // Stops editor — reached via the "Edit" action on the plan page.
           GoRoute(
-            path: 'plan',
-            builder: (context, state) {
+            path: 'edit',
+            pageBuilder: (context, state) {
               final id = state.pathParameters['id']!;
-              return PlanViewScreen(tripId: id);
+              return _slideFadePage(
+                state: state,
+                child: TripDetailScreen(tripId: id),
+              );
             },
           ),
           GoRoute(

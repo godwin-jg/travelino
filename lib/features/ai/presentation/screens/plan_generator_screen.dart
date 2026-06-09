@@ -16,6 +16,7 @@ import 'package:travelino/features/trip/presentation/providers/trip_providers.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class PlanGeneratorScreen extends ConsumerStatefulWidget {
   const PlanGeneratorScreen({
@@ -179,9 +180,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
         final message = result.alreadySaved
             ? 'Route already saved. Review it below.'
             : 'Route saved and optimized.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        ScaffoldMessenger.of(context).clearSnackBars();
+        context.showSuccessToast(message);
 
         context.go('/trip/${widget.trip.id}');
       }
@@ -195,13 +195,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
         '[Perf][PlanApply] failed trip=${widget.trip.id} elapsedMs=${totalStopwatch.elapsedMilliseconds} error=$e',
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(
-          const SnackBar(
-            content: Text('Could not save this route. Please try again.'),
-          ),
-        );
+        context.showErrorToast('Could not save this route. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isApplying = false);

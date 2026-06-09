@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import 'package:travelino/core/providers/profile_currency_provider.dart';
+import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -15,6 +16,7 @@ import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/shared/widgets/bottom_action_bar.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class TripDetailScreen extends ConsumerStatefulWidget {
   const TripDetailScreen({super.key, required this.tripId});
@@ -91,13 +93,8 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
           );
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text("Let's set up your trip preferences"),
-                  duration: Duration(seconds: 2),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+              ScaffoldMessenger.of(context).clearSnackBars();
+              context.showInfoToast("Let's set up your trip preferences");
               context.push('/trip/${trip.id}/preferences', extra: {
                 'trip': trip,
                 'stops': stops,
@@ -633,7 +630,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: OutlinedButton.icon(
                 style: _outlinedStyle,
-                onPressed: () => context.push('/trip/${trip.id}/plan'),
+                onPressed: () => popOrGo(context, '/trip/${trip.id}'),
                 icon: const Icon(Icons.auto_awesome, size: 18),
                 label: const Text('View Plan', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
@@ -668,7 +665,7 @@ class _ActionBar extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   style: _outlinedStyle,
-                  onPressed: () => context.push('/trip/${trip.id}/plan'),
+                  onPressed: () => popOrGo(context, '/trip/${trip.id}'),
                   icon: const Icon(Icons.auto_awesome, size: 18),
                   label: const Text('Plan', overflow: TextOverflow.ellipsis, maxLines: 1),
                 ),

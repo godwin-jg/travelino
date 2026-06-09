@@ -32,6 +32,15 @@ class StopInfoCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
+    final hasPhoto = stop.photoUrls.isNotEmpty;
+    final openNow = (stop.openingHours)?['open_now'] as bool?;
+    final hoursText = _weekdayHours(stop.openingHours);
+    final priceLabel = stop.entryFee > 0
+        ? formatPrice(stop.entryFee,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode)
+        : null;
+
     return Dismissible(
       key: ValueKey('stop-info-${stop.id}'),
       direction: DismissDirection.down,
@@ -44,55 +53,46 @@ class StopInfoCard extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (stop.photoUrls.isNotEmpty)
-              SizedBox(
-                height: 160,
-                width: double.infinity,
-                child: stop.photoUrls.length == 1
-                    ? CachedNetworkImage(
-                        imageUrl: stop.photoUrls.first,
-                        fit: BoxFit.cover,
-                        placeholder: (context, url) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: const Center(child: CircularProgressIndicator()),
-                        ),
-                        errorWidget: (context, url, error) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: Icon(Icons.image_not_supported,
-                              color: colorScheme.onSurfaceVariant),
-                        ),
-                      )
-                    : ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.zero,
-                        itemCount: stop.photoUrls.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 4),
-                        itemBuilder: (context, index) {
-                          return SizedBox(
-                            width: 220,
-                            child: CachedNetworkImage(
-                              imageUrl: stop.photoUrls[index],
-                              fit: BoxFit.cover,
-                              placeholder: (_, __) => Container(
-                                color: colorScheme.surfaceContainerHighest,
-                                child: const Center(child: CircularProgressIndicator()),
-                              ),
-                              errorWidget: (_, __, ___) => Container(
-                                color: colorScheme.surfaceContainerHighest,
-                                child: Icon(Icons.image_not_supported,
-                                    color: colorScheme.onSurfaceVariant),
-                              ),
-                            ),
-                          );
-                        },
+            // ── Photo with overlaid price + open/closed badges ──
+            if (hasPhoto)
+              Stack(
+                children: [
+                  _buildPhoto(colorScheme),
+                  if (priceLabel != null)
+                    Positioned(
+                      top: 10,
+                      right: 10,
+                      child: _OverlayBadge(
+                        icon: Icons.local_activity_rounded,
+                        label: priceLabel,
+                        bg: Colors.black.withValues(alpha: 0.6),
                       ),
+                    ),
+                  if (openNow != null)
+                    Positioned(
+                      bottom: 10,
+                      left: 10,
+                      child: _OverlayBadge(
+                        icon: openNow
+                            ? Icons.check_circle_rounded
+                            : Icons.do_not_disturb_on_rounded,
+                        label: openNow ? 'Open now' : 'Closed',
+                        bg: openNow
+                            ? const Color(0xFF2E7D32)
+                            : const Color(0xFFC62828),
+                      ),
+                    ),
+                ],
               ),
             Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Title + favorite — pinned to the top so a 2-line name
+                  // doesn't leave the heart floating in the middle.
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Text(
@@ -103,23 +103,7 @@ class StopInfoCard extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      if (stop.entryFee > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          margin: const EdgeInsets.only(right: 8),
-                          decoration: BoxDecoration(
-                            color: colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            formatPrice(stop.entryFee, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onPrimaryContainer,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
+                      const SizedBox(width: 8),
                       GestureDetector(
                         onTap: onToggleFavorite,
                         child: Icon(
@@ -134,59 +118,53 @@ class StopInfoCard extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Row(
+                  const SizedBox(height: 10),
+                  // Meta row — category · rating. Price / open-now fall back
+                  // here only when there's no photo to overlay them on.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (stop.category != null) ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: categoryColor(stop.category)
-                                .withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            stop.category!.replaceAll('_', ' '),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: categoryColor(stop.category),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                      if (stop.category != null)
+                        _MetaChip(
+                          label: stop.category!.replaceAll('_', ' '),
+                          color: categoryColor(stop.category),
                         ),
-                        const SizedBox(width: 8),
-                      ],
-                      if (stop.averageRating != null) ...[
-                        Icon(Icons.star_rounded,
-                            size: 16, color: Colors.amber.shade700),
-                        const SizedBox(width: 2),
-                        Text(
-                          stop.averageRating!.toStringAsFixed(1),
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(fontWeight: FontWeight.w600),
+                      if (stop.averageRating != null)
+                        _RatingMeta(
+                          rating: stop.averageRating!,
+                          reviewCount: stop.reviewCount,
                         ),
-                        if (stop.reviewCount != null) ...[
-                          const SizedBox(width: 4),
-                          Text(
-                            '(${stop.reviewCount})',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
+                      if (!hasPhoto && priceLabel != null)
+                        _MetaChip(
+                          label: priceLabel,
+                          color: colorScheme.primary,
+                          icon: Icons.local_activity_rounded,
+                        ),
+                      if (!hasPhoto && openNow != null)
+                        _MetaChip(
+                          label: openNow ? 'Open now' : 'Closed',
+                          color: openNow
+                              ? const Color(0xFF2E7D32)
+                              : const Color(0xFFC62828),
+                          icon: openNow
+                              ? Icons.check_circle_rounded
+                              : Icons.do_not_disturb_on_rounded,
+                        ),
                     ],
                   ),
-                  if (stop.openingHours != null) ...[
-                    const SizedBox(height: 8),
+                  // Detailed weekday hours, when available.
+                  if (hoursText != null) ...[
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Icon(Icons.schedule,
                             size: 14, color: colorScheme.onSurfaceVariant),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            _formatOpeningHours(stop.openingHours!),
+                            hoursText,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -197,20 +175,23 @@ class StopInfoCard extends ConsumerWidget {
                       ],
                     ),
                   ],
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Row(
                     children: [
                       OutlinedButton.icon(
                         onPressed: onToggleRoute,
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
                           foregroundColor: isInRoute ? colorScheme.error : null,
                           side: isInRoute
                               ? BorderSide(color: colorScheme.error)
                               : null,
                         ),
-                        icon: Icon(isInRoute ? Icons.remove : Icons.add, size: 18),
+                        icon:
+                            Icon(isInRoute ? Icons.remove : Icons.add, size: 18),
                         label: Text(isInRoute ? 'Remove' : 'Add to Route'),
                       ),
                       const SizedBox(width: 12),
@@ -218,8 +199,10 @@ class StopInfoCard extends ConsumerWidget {
                         child: FilledButton.icon(
                           onPressed: onGetDetails,
                           style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
                           ),
                           icon: const Icon(Icons.info_outline_rounded),
                           label: const Text('Details'),
@@ -236,15 +219,159 @@ class StopInfoCard extends ConsumerWidget {
     );
   }
 
-  String _formatOpeningHours(Map<String, dynamic> hours) {
-    if (hours.containsKey('open_now')) {
-      return hours['open_now'] == true ? 'Open now' : 'Closed';
-    }
-    if (hours.containsKey('weekday_text') && hours['weekday_text'] is List) {
-      final texts = hours['weekday_text'] as List;
-      if (texts.isNotEmpty) return texts.first.toString();
-    }
-    return 'Hours unavailable';
+  Widget _buildPhoto(ColorScheme colorScheme) {
+    Widget placeholder() => Container(
+          color: colorScheme.surfaceContainerHighest,
+          child: const Center(child: CircularProgressIndicator()),
+        );
+    Widget errorTile() => Container(
+          color: colorScheme.surfaceContainerHighest,
+          child: Icon(Icons.image_not_supported,
+              color: colorScheme.onSurfaceVariant),
+        );
+
+    return SizedBox(
+      height: 160,
+      width: double.infinity,
+      child: stop.photoUrls.length == 1
+          ? CachedNetworkImage(
+              imageUrl: stop.photoUrls.first,
+              fit: BoxFit.cover,
+              placeholder: (_, __) => placeholder(),
+              errorWidget: (_, __, ___) => errorTile(),
+            )
+          : ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.zero,
+              itemCount: stop.photoUrls.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 4),
+              itemBuilder: (context, index) => SizedBox(
+                width: 220,
+                child: CachedNetworkImage(
+                  imageUrl: stop.photoUrls[index],
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) => placeholder(),
+                  errorWidget: (_, __, ___) => errorTile(),
+                ),
+              ),
+            ),
+    );
   }
 
+  /// Detailed hours line (today's weekday text), or null when only an
+  /// open/closed boolean is available — that's shown as a badge instead.
+  String? _weekdayHours(Map<String, dynamic>? hours) {
+    if (hours == null) return null;
+    final texts = hours['weekday_text'];
+    if (texts is List && texts.isNotEmpty) return texts.first.toString();
+    return null;
+  }
+}
+
+/// White pill badge overlaid on the photo (price / open-now).
+class _OverlayBadge extends StatelessWidget {
+  const _OverlayBadge({
+    required this.icon,
+    required this.label,
+    required this.bg,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color bg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg.withValues(alpha: bg.a >= 1 ? 0.92 : bg.a),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small tinted meta chip (category, or price/open-now fallback).
+class _MetaChip extends StatelessWidget {
+  const _MetaChip({required this.label, required this.color, this.icon});
+
+  final String label;
+  final Color color;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: theme.textTheme.labelSmall
+                ?.copyWith(color: color, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Star rating + optional review count, sized to sit in the meta [Wrap].
+class _RatingMeta extends StatelessWidget {
+  const _RatingMeta({required this.rating, this.reviewCount});
+
+  final double rating;
+  final int? reviewCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.star_rounded, size: 16, color: Colors.amber.shade700),
+        const SizedBox(width: 2),
+        Text(
+          rating.toStringAsFixed(1),
+          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        if (reviewCount != null) ...[
+          const SizedBox(width: 4),
+          Text(
+            '($reviewCount)',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ],
+    );
+  }
 }

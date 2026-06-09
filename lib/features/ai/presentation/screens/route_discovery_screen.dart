@@ -1,5 +1,5 @@
-import 'dart:math';
 import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -79,6 +79,28 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
 
   void _fitBounds(RouteDiscoveryResult result, int index) {
     if (_mapController == null || result.routes.isEmpty) return;
+
+    final isSingleDestination = widget.trip.startLat == widget.trip.endLat &&
+        widget.trip.startLng == widget.trip.endLng;
+
+    if (isSingleDestination) {
+      final center = LatLng(widget.trip.startLat, widget.trip.startLng);
+      final double latDelta = 30.0 / 111.0; // 30km / ~111km per degree
+      final double latRad = center.latitude * math.pi / 180.0;
+      final double lngDelta = 30.0 / (111.0 * math.cos(latRad));
+
+      _mapController!.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(center.latitude - latDelta, center.longitude - lngDelta),
+            northeast: LatLng(center.latitude + latDelta, center.longitude + lngDelta),
+          ),
+          40, // padding
+        ),
+      );
+      return;
+    }
+
     final idx = index.clamp(0, result.routes.length - 1);
     final route = result.routes[idx];
     if (route.polylinePoints.isEmpty) return;
@@ -164,6 +186,24 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         },
       );
     }).toSet();
+  }
+
+  Set<Circle> _buildCircles(LatLng center) {
+    final isSingleDestination = widget.trip.startLat == widget.trip.endLat &&
+        widget.trip.startLng == widget.trip.endLng;
+    if (!isSingleDestination) return {};
+
+    final cs = Theme.of(context).colorScheme;
+    return {
+      Circle(
+        circleId: const CircleId('discovery_search_area'),
+        center: center,
+        radius: 30000, // 30km in meters
+        fillColor: cs.primary.withValues(alpha: 0.06),
+        strokeColor: cs.primary.withValues(alpha: 0.25),
+        strokeWidth: 2,
+      ),
+    };
   }
 
   Set<Marker> _buildMarkers(List<DiscoveredPlace> places, int selectedRouteIdx) {
@@ -259,11 +299,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
       await ref.read(tripDetailRepositoryProvider).updateTrip(updated);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Couldn\'t save the new trip length. Try again.'),
-        ),
-      );
+      context.showErrorToast('Couldn\'t save the new trip length. Try again.');
     }
   }
 
@@ -372,13 +408,20 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
               // Map
               RepaintBoundary(
                 child: GoogleMap(
-                  initialCameraPosition: CameraPosition(target: center, zoom: 7),
+                  initialCameraPosition: CameraPosition(
+                    target: center,
+                    zoom: (widget.trip.startLat == widget.trip.endLat &&
+                            widget.trip.startLng == widget.trip.endLng)
+                        ? 10.0
+                        : 7.0,
+                  ),
                   onMapCreated: (ctl) {
                     _mapController = ctl;
                     _fitBounds(result, selectedRouteIdx);
                   },
                   style: MapStyles.retroPaper,
                   polylines: _buildPolylines(result, selectedRouteIdx),
+                  circles: _buildCircles(center),
                   markers: _buildMarkers(displayPlaces, selectedRouteIdx),
                   myLocationEnabled: true,
                   myLocationButtonEnabled: false,
@@ -703,6 +746,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   routeLabel: selectedRoute != null
                       ? '${selectedRoute.distance} · ~$estDays day${estDays > 1 ? 's' : ''}'
                       : null,
+                  exceedsTrip: exceedsTrip,
+                  tripDays: _trip.durationDays,
                   onExpand: () => _sheetController.animateTo(
                     0.45,
                     duration: const Duration(milliseconds: 350),
@@ -1051,19 +1096,16 @@ class _DiscoveryHeader extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: progress),
-                    duration: const Duration(milliseconds: 500),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, v, _) => LinearProgressIndicator(
-                      value: v == 0 ? null : v,
-                      minHeight: 6,
-                      backgroundColor:
-                          cs.onSurface.withValues(alpha: 0.08),
-                      valueColor: AlwaysStoppedAnimation(cs.primary),
-                    ),
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: progress),
+                  duration: const Duration(milliseconds: 500),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, v, _) => _ShimmerProgressBar(
+                    value: v,
+                    pulse: pulse,
+                    primaryColor: cs.primary,
+                    secondaryColor: cs.tertiary,
+                    backgroundColor: cs.onSurface.withValues(alpha: 0.08),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -1141,6 +1183,61 @@ class _AnimatedCounter extends StatelessWidget {
   }
 }
 
+class _ShimmerProgressBar extends StatelessWidget {
+  const _ShimmerProgressBar({
+    required this.value,
+    required this.pulse,
+    required this.primaryColor,
+    required this.secondaryColor,
+    required this.backgroundColor,
+  });
+
+  final double value;
+  final Animation<double> pulse;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final Color backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 8,
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          FractionallySizedBox(
+            widthFactor: value == 0 ? null : value,
+            child: AnimatedBuilder(
+              animation: pulse,
+              builder: (context, _) {
+                return Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: LinearGradient(
+                      begin: Alignment(-1.0 + pulse.value * 2, 0),
+                      end: Alignment(0.0 + pulse.value * 2, 0),
+                      colors: [
+                        primaryColor,
+                        secondaryColor.withValues(alpha: 0.8),
+                        primaryColor,
+                      ],
+                      stops: const [0.0, 0.5, 1.0],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DiscoveryHighlights extends StatelessWidget {
   const _DiscoveryHighlights({
     required this.places,
@@ -1166,11 +1263,15 @@ class _DiscoveryHighlights extends StatelessWidget {
       }
     }
 
-    final topCategory = counts.entries.isEmpty
-        ? null
-        : (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first;
     final avgRating = ratedCount == 0 ? null : (ratingSum / ratedCount);
-    final progressPct = (progress * 100).round().clamp(0, 100);
+
+    // Find the place with the highest rating for the "Best rated" tile
+    final topRated = places
+        .where((p) => p.rating != null)
+        .fold<DiscoveredPlace?>(null, (best, p) {
+      if (best == null || p.rating! > best.rating!) return p;
+      return best;
+    });
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -1178,11 +1279,9 @@ class _DiscoveryHighlights extends StatelessWidget {
         children: [
           Expanded(
             child: _HighlightTile(
-              icon: Icons.local_fire_department_rounded,
-              label: 'Top category',
-              value: topCategory == null
-                  ? 'Discovering...'
-                  : '${_shortCategory(topCategory.key)}  ${topCategory.value}',
+              icon: Icons.place_rounded,
+              label: 'Places found',
+              value: '${places.length}',
               tint: cs.primary,
             ),
           ),
@@ -1198,9 +1297,11 @@ class _DiscoveryHighlights extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: _HighlightTile(
-              icon: Icons.timeline_rounded,
-              label: 'Coverage',
-              value: '$progressPct%',
+              icon: Icons.emoji_events_rounded,
+              label: 'Best rated',
+              value: topRated != null
+                  ? topRated.name.split(' ').take(2).join(' ')
+                  : '—',
               tint: cs.secondary,
             ),
           ),
@@ -1227,23 +1328,37 @@ class _HighlightTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tint.withValues(alpha: 0.22)),
+        color: tint.withValues(alpha: isDark ? 0.12 : 0.07),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: tint.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 14, color: tint),
-          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 14, color: tint),
+          ),
+          const SizedBox(height: 10),
           Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelMedium?.copyWith(
+            style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w800,
               color: cs.onSurface,
             ),
@@ -1274,7 +1389,7 @@ class _LatestFindsRail extends ConsumerWidget {
     final placesService = ref.read(placesServiceProvider);
 
     return SizedBox(
-      height: 168,
+      height: 210,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         scrollDirection: Axis.horizontal,
@@ -1346,7 +1461,7 @@ class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
           end: Offset.zero,
         ).animate(CurvedAnimation(parent: _entry, curve: Curves.easeOutCubic)),
         child: Container(
-          width: 136,
+          width: 152,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             color: cs.surfaceContainerLow,
@@ -1488,11 +1603,64 @@ class _PhotoFallback extends StatelessWidget {
           ],
         ),
       ),
-      child: Center(
-        child: Icon(icon, size: 28, color: color.withValues(alpha: 0.7)),
+      child: CustomPaint(
+        painter: _TopographicPatternPainter(
+          color: color.withValues(alpha: 0.08),
+        ),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 22, color: color.withValues(alpha: 0.6)),
+          ),
+        ),
       ),
     );
   }
+}
+
+/// Paints subtle topographic-style concentric curves for photo fallback cards.
+class _TopographicPatternPainter extends CustomPainter {
+  _TopographicPatternPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    // Draw concentric ellipses from center-bottom-right
+    final cx = size.width * 0.72;
+    final cy = size.height * 0.85;
+    for (var i = 1; i <= 6; i++) {
+      final rx = i * size.width * 0.14;
+      final ry = i * size.height * 0.18;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2),
+        paint,
+      );
+    }
+
+    // A few from top-left for depth
+    final cx2 = size.width * 0.15;
+    final cy2 = size.height * 0.10;
+    for (var i = 1; i <= 3; i++) {
+      final rx = i * size.width * 0.12;
+      final ry = i * size.height * 0.16;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx2, cy2), width: rx * 2, height: ry * 2),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TopographicPatternPainter old) => old.color != color;
 }
 
 class _CategoryGrid extends StatelessWidget {
@@ -1503,89 +1671,63 @@ class _CategoryGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final counts = <String, int>{};
     for (final p in places) {
       counts.update(p.displayCategory, (v) => v + 1, ifAbsent: () => 1);
     }
     final entries = counts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final visible = entries.take(8).toList();
-    final hiddenCount = entries.length - visible.length;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (var i = 0; i < visible.length; i++)
-            AnimatedSize(
-              duration: const Duration(milliseconds: 250),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: cs.primary.withValues(alpha: i < 3 ? 0.11 : 0.07),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: cs.primary.withValues(alpha: i < 3 ? 0.34 : 0.20),
+    return SizedBox(
+      height: 38,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: entries.length,
+        separatorBuilder: (context, index) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final e = entries[i];
+          final isTop = i < 3;
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: isTop ? (isDark ? 0.18 : 0.10) : (isDark ? 0.10 : 0.06)),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: isTop
+                  ? [
+                      BoxShadow(
+                        color: cs.primary.withValues(alpha: 0.08),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(_iconForDisplayCategory(e.key),
+                    size: 13, color: cs.primary),
+                const SizedBox(width: 6),
+                Text(
+                  _shortCategory(e.key),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_iconForDisplayCategory(visible[i].key),
-                        size: 14, color: cs.primary),
-                    const SizedBox(width: 6),
-                    Text(
-                      _shortCategory(visible[i].key),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${visible[i].value}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.primary,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
+                const SizedBox(width: 5),
+                Text(
+                  '${e.value}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
+              ],
             ),
-          if (hiddenCount > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: cs.outlineVariant.withValues(alpha: 0.6),
-                ),
-              ),
-              child: Text(
-                '+$hiddenCount more',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -2922,10 +3064,17 @@ class _PlanBar extends StatelessWidget {
     required this.onExpand,
     required this.onGenerate,
     this.routeLabel,
+    this.exceedsTrip = false,
+    this.tripDays,
   });
 
   final int selectedCount;
   final String? routeLabel;
+
+  /// True when the estimated days for the selection exceed the trip length —
+  /// surfaced inline so the user gets ambient warning before tapping Generate.
+  final bool exceedsTrip;
+  final int? tripDays;
   final VoidCallback onExpand;
   final VoidCallback? onGenerate;
 
@@ -2959,158 +3108,189 @@ class _PlanBar extends StatelessWidget {
           width: 1,
         ),
       ),
-      child: Row(
-        children: [
-          // ── Left tap area: count + info ──
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onExpand,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Row(
-                  children: [
-                    // Animated count badge
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      switchInCurve: Curves.easeOutBack,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, anim) => ScaleTransition(
-                        scale: anim,
-                        child: FadeTransition(opacity: anim, child: child),
-                      ),
-                      child: Container(
-                        key: ValueKey(selectedCount),
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: hasSelection
-                              ? colorScheme.primary
-                              : colorScheme.surfaceContainerHighest,
-                          shape: BoxShape.circle,
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            // ── Left tap area: count + info ──
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onExpand,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    children: [
+                      // Animated count badge
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        switchInCurve: Curves.easeOutBack,
+                        switchOutCurve: Curves.easeIn,
+                        transitionBuilder: (child, anim) => ScaleTransition(
+                          scale: anim,
+                          child: FadeTransition(opacity: anim, child: child),
                         ),
-                        child: Center(
-                          child: Text(
-                            '$selectedCount',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: hasSelection
-                                  ? colorScheme.onPrimary
-                                  : colorScheme.onSurfaceVariant,
-                            ),
+                        child: Container(
+                          key: ValueKey(selectedCount),
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: hasSelection
+                                ? colorScheme.primary
+                                : colorScheme.surfaceContainerHighest,
+                            shape: BoxShape.circle,
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 250),
-                            child: hasSelection
-                                ? Text(
-                                    key: const ValueKey('selected'),
-                                    '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  )
-                                : Text.rich(
-                                    key: const ValueKey('idle'),
-                                    TextSpan(
-                                      style: theme.textTheme.labelLarge?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: colorScheme.onSurfaceVariant,
-                                      ),
-                                      children: [
-                                        const TextSpan(text: 'Tap '),
-                                        TextSpan(
-                                          text: '+',
-                                          style: TextStyle(
-                                            color: colorScheme.primary,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                        const TextSpan(text: ' to add stops'),
-                                      ],
-                                    ),
-                                  ),
-                          ),
-                          if (routeLabel != null)
-                            Text(
-                              routeLabel!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                fontSize: 11,
+                          child: Center(
+                            child: Text(
+                              '$selectedCount',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: hasSelection
+                                    ? colorScheme.onPrimary
+                                    : colorScheme.onSurfaceVariant,
                               ),
                             ),
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 20,
-                      color: colorScheme.onSurfaceVariant.withAlpha(120),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 250),
+                              child: hasSelection
+                                  ? Text(
+                                      key: const ValueKey('selected'),
+                                      '$selectedCount stop${selectedCount != 1 ? 's' : ''} selected',
+                                      style: theme.textTheme.labelLarge?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    )
+                                  : Row(
+                                      key: const ValueKey('idle'),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'Tap',
+                                          style: theme.textTheme.labelLarge
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        const _PulsingPlus(),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'to add stops',
+                                          style: theme.textTheme.labelLarge
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                            if (exceedsTrip && hasSelection)
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 12,
+                                    color: Colors.orange.shade800,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      tripDays != null
+                                          ? 'Over your $tripDays-day trip'
+                                          : 'Exceeds your trip length',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: Colors.orange.shade800,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else if (routeLabel != null)
+                              Text(
+                                routeLabel!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      // Neutral resize affordance — onExpand snaps the sheet to
+                      // its middle from either direction, so a directional arrow
+                      // would be wrong half the time.
+                      Icon(
+                        Icons.unfold_more_rounded,
+                        size: 20,
+                        color: colorScheme.onSurfaceVariant.withAlpha(120),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          // ── Divider ──
-          Container(
-            width: 1,
-            height: 48,
-            color: colorScheme.outlineVariant.withAlpha(60),
-          ),
-          // ── Generate button ──
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: FilledButton.icon(
-              onPressed: onGenerate,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                disabledBackgroundColor:
-                    colorScheme.surfaceContainerHighest,
-                disabledForegroundColor:
-                    colorScheme.onSurfaceVariant.withAlpha(100),
-              ),
-              icon: const Icon(Icons.auto_awesome_rounded, size: 16),
-              label: const Text('Generate'),
+            // ── Divider ──
+            Container(
+              width: 1,
+              height: 48,
+              color: colorScheme.outlineVariant.withAlpha(60),
             ),
-          ),
-        ],
+            // ── Generate button ──
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: FilledButton.icon(
+                onPressed: onGenerate,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  disabledBackgroundColor:
+                     colorScheme.surfaceContainerHighest,
+                  disabledForegroundColor:
+                     colorScheme.onSurfaceVariant.withAlpha(100),
+                ),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                label: const Text('Generate'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// Anime-style animated text for empty selection state
+// Pulsing "+" chip for the empty-selection hint — mirrors the add button on
+// each place card and gently breathes to draw the eye to the affordance.
 // ---------------------------------------------------------------------------
-class _AnimeAwaitingText extends StatefulWidget {
-  const _AnimeAwaitingText();
+class _PulsingPlus extends StatefulWidget {
+  const _PulsingPlus();
   @override
-  State<_AnimeAwaitingText> createState() => _AnimeAwaitingTextState();
+  State<_PulsingPlus> createState() => _PulsingPlusState();
 }
 
-class _AnimeAwaitingTextState extends State<_AnimeAwaitingText>
+class _PulsingPlusState extends State<_PulsingPlus>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1200))
-      ..repeat(reverse: true);
-  }
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -3120,37 +3300,33 @@ class _AnimeAwaitingTextState extends State<_AnimeAwaitingText>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    
+    final colorScheme = Theme.of(context).colorScheme;
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
-        final val = _controller.value;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Text(
-              'SELECT PLACES',
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-                fontStyle: FontStyle.italic,
-                letterSpacing: 1.2,
-                color: Color.lerp(
-                  colorScheme.onSurfaceVariant,
-                  colorScheme.primary,
-                  val,
+        final val = Curves.easeInOut.transform(_controller.value);
+        return Transform.scale(
+          scale: 1 + 0.12 * val,
+          child: Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: colorScheme.primary,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: colorScheme.primary.withAlpha((val * 110).toInt()),
+                  blurRadius: 6 + 6 * val,
+                  spreadRadius: 1 * val,
                 ),
-                shadows: [
-                  Shadow(
-                    color: colorScheme.primary.withAlpha((val * 80).toInt()),
-                    blurRadius: 8 * val,
-                  ),
-                ],
-              ),
+              ],
             ),
-          ],
+            child: Icon(
+              Icons.add_rounded,
+              size: 15,
+              color: colorScheme.onPrimary,
+            ),
+          ),
         );
       },
     );

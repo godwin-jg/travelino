@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
+import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
@@ -21,6 +22,7 @@ import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart'
 import 'package:travelino/features/map/presentation/utils/custom_marker_painter.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/constants/map_styles.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
@@ -44,6 +46,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   DirectionsResult? _directionsResult;
   List<Stop>? _optimizedRouteStops;
   bool _loadingDirections = false;
+
+  /// Custom loop origin for single-destination trips. Defaults to null
+  /// (meaning "My Location" / GPS fallback to city center).
+  LatLng? _loopOriginLatLng;
+  String _loopOriginLabel = 'My Location';
   double _currentZoom = 14.5;
   int _lastBuiltZoomLevel = 14;
   Timer? _zoomDebounce;
@@ -193,7 +200,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               if (!_hasAutoFitted) {
                 _hasAutoFitted = true;
                 Future.delayed(const Duration(milliseconds: 400), () {
-                  if (mounted) _fitBounds(selectedStops);
+                  if (mounted) _fitBounds(selectedStops, trip);
                 });
               }
             },
@@ -205,6 +212,18 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             mapType: mapType,
             markers: markers,
             polylines: polylines,
+            circles: trip.isSingleDestination
+                ? {
+                    Circle(
+                      circleId: const CircleId('search_radius'),
+                      center: LatLng(trip.endLat, trip.endLng),
+                      radius: 30000,
+                      fillColor: colorScheme.primary.withValues(alpha: 0.15),
+                      strokeColor: colorScheme.primary.withValues(alpha: 0.4),
+                      strokeWidth: 2,
+                    )
+                  }
+                : const <Circle>{},
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
@@ -250,7 +269,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       _CircleButton(
                         icon: Icons.auto_awesome,
                         onPressed: () =>
-                            context.push('/trip/${widget.tripId}/plan'),
+                            popOrGo(context, '/trip/${widget.tripId}'),
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -273,6 +292,65 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
 
+          // ── "Starting from" chip for single destination loop routing ────
+          if (!_showNearbySheet &&
+              _selectedStop == null &&
+              trip.isSingleDestination &&
+              selectedStops.isNotEmpty &&
+              _directionsResult?.hasRoutes != true)
+            Positioned(
+              bottom: 82,
+              left: 16,
+              right: 16,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  onTap: () => _showLoopOriginPicker(trip, stops, selectedStops),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: colorScheme.outlineVariant.withAlpha(120)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(20),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.trip_origin_rounded,
+                            size: 14, color: colorScheme.primary),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Starting from: $_loopOriginLabel',
+                            style:
+                                theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onSurface,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(Icons.expand_more_rounded,
+                            size: 16,
+                            color: colorScheme.onSurfaceVariant),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           // ── Action buttons (Explore Nearby + Get Route) ──────────────────
           // Fade out when route summary is visible or nearby sheet is open.
           if (!_showNearbySheet && _selectedStop == null)
@@ -290,7 +368,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                     duration: const Duration(milliseconds: 220),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
-                    child: (selectedStops.length >= 2)
+                    child: (selectedStops.length >= 2 || (trip.isSingleDestination && selectedStops.isNotEmpty))
                         ? Row(
                             key: const ValueKey('with_route'),
                             children: [
@@ -409,6 +487,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               lng: _userLocation?.longitude ?? (stops.isNotEmpty ? stops.first.lng : trip.startLng),
               userLat: _userLocation?.latitude ?? trip.startLat,
               userLng: _userLocation?.longitude ?? trip.startLng,
+              addedPlaceIds:
+                  stops.map((s) => s.placeId).whereType<String>().toSet(),
               onAddPlace: _addPlaceAsStop,
               onClose: () => setState(() {
                 _showNearbySheet = false;
@@ -434,14 +514,14 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                 child: const Icon(Icons.my_location_rounded, size: 20),
               ),
               const SizedBox(height: 8),
-              if (stops.isNotEmpty)
+              if (stops.isNotEmpty || trip.isSingleDestination)
                 FloatingActionButton.small(
                   heroTag: 'fit_route',
                   backgroundColor: colorScheme.surface,
                   foregroundColor: colorScheme.onSurface,
                   elevation: 3,
                   onPressed: () => _fitBounds(
-                      selectedStops.isNotEmpty ? selectedStops : stops),
+                      selectedStops.isNotEmpty ? selectedStops : stops, trip),
                   child: const Icon(Icons.zoom_out_map_rounded, size: 20),
                 ),
             ],
@@ -684,8 +764,28 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     };
   }
 
-  Future<void> _fitBounds(List<Stop> stops) async {
-    if (stops.isEmpty || _mapController == null) return;
+  Future<void> _fitBounds(List<Stop> stops, [Trip? trip]) async {
+    if (_mapController == null) return;
+
+    if (stops.isEmpty) {
+      if (trip != null && trip.isSingleDestination) {
+        final center = LatLng(trip.endLat, trip.endLng);
+        // Approx conversion: 1 degree latitude = 111km
+        final radiusDegrees = 30000 / 111000;
+        final bounds = LatLngBounds(
+          southwest: LatLng(
+            center.latitude - radiusDegrees,
+            center.longitude - radiusDegrees,
+          ),
+          northeast: LatLng(
+            center.latitude + radiusDegrees,
+            center.longitude + radiusDegrees,
+          ),
+        );
+        _mapController!.animateCamera(CameraUpdate.newLatLngBounds(bounds, 40));
+      }
+      return;
+    }
 
     if (stops.length == 1) {
       _mapController!.animateCamera(
@@ -788,24 +888,40 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     try {
       final service = ref.read(directionsServiceProvider);
       
-      // If trip start coordinates are strictly 0.0, use the first stop as origin.
-      final useFirstStopAsOrigin = trip.startLat == 0.0 && trip.startLng == 0.0;
-      final useLastStopAsDestination = trip.endLat == 0.0 && trip.endLng == 0.0;
-      final origin = useFirstStopAsOrigin
-          ? LatLng(selectedStops.first.lat, selectedStops.first.lng)
-          : LatLng(trip.startLat, trip.startLng);
-          
-      final dest = useLastStopAsDestination
-          ? LatLng(selectedStops.last.lat, selectedStops.last.lng)
-          : LatLng(trip.endLat, trip.endLng);
-          
+      late final LatLng origin;
+      late final LatLng dest;
       var waypointStops = selectedStops.toList();
-      if (useFirstStopAsOrigin && waypointStops.isNotEmpty) {
-        waypointStops = waypointStops.sublist(1);
+      var useFirstStopAsOrigin = false;
+      var useLastStopAsDestination = false;
+
+      if (trip.isSingleDestination) {
+        // Optimal loop: use custom origin if set, else GPS, else city center.
+        final loopStart = _loopOriginLatLng ??
+            _userLocation ??
+            LatLng(trip.endLat, trip.endLng);
+        origin = loopStart;
+        dest = loopStart;
+        useFirstStopAsOrigin = false;
+        useLastStopAsDestination = false;
+      } else {
+        useFirstStopAsOrigin = trip.startLat == 0.0 && trip.startLng == 0.0;
+        useLastStopAsDestination = trip.endLat == 0.0 && trip.endLng == 0.0;
+        origin = useFirstStopAsOrigin
+            ? LatLng(selectedStops.first.lat, selectedStops.first.lng)
+            : LatLng(trip.startLat, trip.startLng);
+            
+        dest = useLastStopAsDestination
+            ? LatLng(selectedStops.last.lat, selectedStops.last.lng)
+            : LatLng(trip.endLat, trip.endLng);
+            
+        if (useFirstStopAsOrigin && waypointStops.isNotEmpty) {
+          waypointStops = waypointStops.sublist(1);
+        }
+        if (useLastStopAsDestination && waypointStops.isNotEmpty) {
+          waypointStops = waypointStops.sublist(0, waypointStops.length - 1);
+        }
       }
-      if (useLastStopAsDestination && waypointStops.isNotEmpty) {
-        waypointStops = waypointStops.sublist(0, waypointStops.length - 1);
-      }
+      
       var waypoints = waypointStops.map((s) => LatLng(s.lat, s.lng)).toList();
       
       // Keep within max 25 limits by evenly sampling if over limit
@@ -816,15 +932,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         waypoints = sampledIndexes.map((i) => waypoints[i]).toList();
         waypointStops = sampledIndexes.map((i) => waypointStops[i]).toList();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Showing 25 of $originalCount stops due to map limits. '
-                'All stops are saved to your plan.',
-              ),
-              behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 4),
-            ),
+          context.showInfoToast(
+            'Showing 25 of $originalCount stops due to map limits. '
+            'All stops are saved to your plan.',
           );
         }
       }
@@ -856,13 +966,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       setState(() => _loadingDirections = false);
       if (mounted) {
         final msg = e.toString().replaceFirst('Exception: ', '');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
-          )
-        );
+        context.showErrorToast(msg);
       }
     }
   }
@@ -968,9 +1072,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     ref.invalidate(tripStopsProvider(widget.tripId));
 
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('${stop.name} added to route')));
+      context.showSuccessToast('${stop.name} added to route');
     }
   }
 
@@ -999,6 +1101,150 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       if (typeSet.contains(entry.key)) return entry.value;
     }
     return 'other';
+  }
+
+  /// Shows a compact bottom sheet letting the user pick the starting point
+  /// for their single-destination loop route.
+  void _showLoopOriginPicker(
+    Trip trip,
+    List<Stop> allStops,
+    List<Stop> selectedStops,
+  ) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final cityCenter = LatLng(trip.endLat, trip.endLng);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Drag handle
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 4),
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colorScheme.onSurfaceVariant.withAlpha(100),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.trip_origin_rounded,
+                        size: 20, color: colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Start your loop from',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: [
+                    // Option 1: My Location
+                    _OriginOptionTile(
+                      icon: Icons.my_location_rounded,
+                      iconColor: Colors.blue,
+                      title: 'My Location',
+                      subtitle: _userLocation != null
+                          ? 'GPS available'
+                          : 'Waiting for GPS fix…',
+                      isSelected: _loopOriginLatLng == null,
+                      onTap: () {
+                        setState(() {
+                          _loopOriginLatLng = null;
+                          _loopOriginLabel = 'My Location';
+                          _directionsResult = null;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                    // Option 2: City Center
+                    _OriginOptionTile(
+                      icon: Icons.location_city_rounded,
+                      iconColor: Colors.deepPurple,
+                      title: trip.endLocationName,
+                      subtitle: 'City center',
+                      isSelected: _loopOriginLatLng == cityCenter,
+                      onTap: () {
+                        setState(() {
+                          _loopOriginLatLng = cityCenter;
+                          _loopOriginLabel = trip.endLocationName;
+                          _directionsResult = null;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                    // Option 3+: Saved stops
+                    if (selectedStops.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(
+                            left: 20, top: 12, bottom: 4),
+                        child: Text(
+                          'OR START FROM A SAVED PLACE',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                      ...selectedStops.map((stop) {
+                        final stopLatLng = LatLng(stop.lat, stop.lng);
+                        return _OriginOptionTile(
+                          icon: Icons.place_rounded,
+                          iconColor: colorScheme.tertiary,
+                          title: stop.name,
+                          subtitle: stop.category != null
+                              ? stop.category![0].toUpperCase() +
+                                  stop.category!.substring(1)
+                              : 'Place',
+                          isSelected: _loopOriginLatLng == stopLatLng,
+                          onTap: () {
+                            setState(() {
+                              _loopOriginLatLng = stopLatLng;
+                              _loopOriginLabel = stop.name;
+                              _directionsResult = null;
+                            });
+                            Navigator.pop(ctx);
+                          },
+                        );
+                      }),
+                    ],
+                  ],
+                ),
+              ),
+              SizedBox(height: MediaQuery.of(ctx).padding.bottom + 8),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   void _startNavigation() {
@@ -1195,14 +1441,10 @@ class _TripProgressChip extends ConsumerWidget {
     ref.listen(replanProvider(tripId), (_, next) {
       if (!context.mounted) return;
       if (next.completed) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Plan updated from your current position')),
-        );
+        context.showSuccessToast('Plan updated from your current position');
         ref.read(replanProvider(tripId).notifier).reset();
       } else if (next.hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Replan failed: ${next.error}')),
-        );
+        context.showErrorToast('Replan failed: ${next.error}');
         ref.read(replanProvider(tripId).notifier).reset();
       }
     });
@@ -1318,5 +1560,64 @@ class _TripProgressChip extends ConsumerWidget {
     if (km < 1) return '${(km * 1000).round()} m';
     if (km < 10) return '${km.toStringAsFixed(1)} km';
     return '${km.round()} km';
+  }
+}
+
+/// A tile used in the loop-origin picker bottom sheet.
+class _OriginOptionTile extends StatelessWidget {
+  const _OriginOptionTile({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return ListTile(
+      dense: true,
+      contentPadding:
+          const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+      leading: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: iconColor.withAlpha(25),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, size: 18, color: iconColor),
+      ),
+      title: Text(
+        title,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        subtitle,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
+        ),
+      ),
+      trailing: isSelected
+          ? Icon(Icons.check_circle_rounded,
+              size: 20, color: colorScheme.primary)
+          : null,
+      onTap: onTap,
+    );
   }
 }

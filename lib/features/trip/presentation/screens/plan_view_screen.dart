@@ -1,19 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:travelino/core/ui/widgets/app_toast.dart';
+import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_day_header.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_route_map.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_stat_row.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
+import 'package:travelino/features/ai/presentation/widgets/stop_photo_gallery.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/models/stop.dart';
 
 class PlanViewScreen extends ConsumerStatefulWidget {
   const PlanViewScreen({super.key, required this.tripId});
@@ -26,6 +32,117 @@ class PlanViewScreen extends ConsumerStatefulWidget {
 
 class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
   bool _isApplying = false;
+
+  String _normalize(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Photos for a place-type timeline event: find the saved [Stop] with a
+  /// matching normalized name and reuse its photos. The stops already carry
+  /// Places photos from discovery, so this needs no extra network calls.
+  List<String> _photosForEvent(Map<String, dynamic> event, List<Stop> stops) {
+    final title = (event['title'] as String? ?? '').trim();
+    if (title.isEmpty) return const [];
+    final key = _normalize(title);
+    for (final stop in stops) {
+      if (_normalize(stop.name) == key && stop.photoUrls.isNotEmpty) {
+        return stop.photoUrls;
+      }
+    }
+    return const [];
+  }
+
+  /// Per-stop action hub opened from the card's corner control. Currently:
+  /// view photos + remove. A natural home for future per-stop utilities.
+  void _showStopActions(
+    Trip trip,
+    Map<String, dynamic> event,
+    List<String> photos,
+    bool removable,
+  ) {
+    final title = (event['title'] as String? ?? 'Stop').trim();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (photos.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: Text(photos.length > 1
+                    ? 'View photos (${photos.length})'
+                    : 'View photo'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  showStopPhotoGallery(context, title: title, imageUrls: photos);
+                },
+              ),
+            if (removable)
+              ListTile(
+                leading: Icon(Icons.delete_outline_rounded,
+                    color: Theme.of(sheetContext).colorScheme.error),
+                title: Text('Remove from plan',
+                    style: TextStyle(
+                        color: Theme.of(sheetContext).colorScheme.error)),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _removeEvent(trip, event);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Removes one event from the saved itinerary's timeline and persists it,
+  /// with an undo affordance. Used by swipe-to-remove on place cards.
+  Future<void> _removeEvent(Trip trip, Map<String, dynamic> target) async {
+    final itinerary = trip.aiItinerary;
+    if (itinerary == null) return;
+    final timeline = (itinerary['timeline'] as List<dynamic>? ?? []);
+
+    final updatedTimeline =
+        timeline.where((e) => !identical(e, target)).toList();
+    if (updatedTimeline.length == timeline.length) return;
+
+    final updatedItinerary = {...itinerary, 'timeline': updatedTimeline};
+    final original = trip;
+
+    try {
+      await ref
+          .read(tripDetailRepositoryProvider)
+          .updateTrip(trip.copyWith(aiItinerary: updatedItinerary));
+      ref.invalidate(tripDetailProvider(widget.tripId));
+      if (!mounted) return;
+      final title = (target['title'] as String? ?? 'Stop');
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Removed "$title" from your plan'),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () async {
+                await ref
+                    .read(tripDetailRepositoryProvider)
+                    .updateTrip(original);
+                ref.invalidate(tripDetailProvider(widget.tripId));
+              },
+            ),
+          ),
+        );
+    } catch (e) {
+      debugPrint('Failed to remove plan event: $e');
+      if (mounted) {
+        context.showErrorToast('Could not update the plan. Please try again.');
+      }
+    }
+  }
 
   Future<void> _applyPlan(Trip trip) async {
     final itinerary = trip.aiItinerary;
@@ -81,10 +198,21 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       }
     });
 
-    return Scaffold(
+    return BackToFallback(
+      fallback: '/home',
+      child: Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => popOrGo(context, '/home'),
+        ),
         title: const Text('Your Route Plan'),
         actions: [
+          IconButton(
+            onPressed: () => context.push('/trip/${widget.tripId}/edit'),
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: 'Edit stops',
+          ),
           if (hasSelectedStops)
             IconButton(
               onPressed: () => context.push('/trip/${widget.tripId}/map'),
@@ -123,11 +251,35 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           }
 
           final tripCurrency = trip.currency ?? profileCurrency;
+
+          const placeTypes = {
+            'attraction',
+            'viewpoint',
+            'hidden_gem',
+            'photo_op',
+            'hotel',
+          };
+          final points = <PlanMapPoint>[];
+          for (final raw in timeline) {
+            if (raw is! Map) continue;
+            if (!placeTypes.contains(raw['type'])) continue;
+            final lat = (raw['lat'] as num?)?.toDouble();
+            final lng = (raw['lng'] as num?)?.toDouble();
+            if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
+            points.add(PlanMapPoint(
+              lat: lat,
+              lng: lng,
+              isHiddenGem: raw['is_hidden_gem'] as bool? ?? false,
+            ));
+          }
+
           final overview = _PlanOverviewHeader(
             totalDist: totalDist,
             totalTripHrs: totalTripHrs,
             totalCost: totalCost,
             summary: summary,
+            points: points,
+            onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
             currencyCode: tripCurrency,
             profileCurrencyCode: profileCurrency,
           );
@@ -187,6 +339,15 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               footer: actions,
               currencyCode: tripCurrency,
               profileCurrencyCode: profileCurrency,
+              onMoreFor: (event) {
+                final photos = _photosForEvent(event, allStops);
+                final removable = placeTypes.contains(event['type']);
+                if (photos.isEmpty && !removable) return null;
+                return () => _showStopActions(trip, event, photos, removable);
+              },
+              moreIconFor: (event) => _photosForEvent(event, allStops).isNotEmpty
+                  ? Icons.photo_library_outlined
+                  : Icons.more_horiz_rounded,
             );
           }
 
@@ -213,55 +374,6 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           );
         },
       ),
-    );
-  }
-}
-
-class _StatPill extends StatelessWidget {
-  const _StatPill({
-    required this.icon,
-    required this.value,
-    required this.label,
-    required this.color,
-    required this.onColor,
-  });
-
-  final IconData icon;
-  final String value;
-  final String label;
-  final Color color;
-  final Color onColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: onColor.withAlpha(180), size: 18),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: onColor,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: onColor.withAlpha(160),
-              fontSize: 11,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -273,6 +385,8 @@ class _PlanOverviewHeader extends StatelessWidget {
     required this.totalTripHrs,
     required this.totalCost,
     required this.summary,
+    required this.points,
+    required this.onOpenMap,
     this.currencyCode = 'INR',
     this.profileCurrencyCode = 'INR',
   });
@@ -281,6 +395,8 @@ class _PlanOverviewHeader extends StatelessWidget {
   final num? totalTripHrs;
   final num? totalCost;
   final String? summary;
+  final List<PlanMapPoint> points;
+  final VoidCallback onOpenMap;
   final String currencyCode;
   final String profileCurrencyCode;
 
@@ -289,47 +405,39 @@ class _PlanOverviewHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
+    final stats = <PlanStat>[
+      if (totalDist != null)
+        PlanStat(
+          icon: Icons.straighten_rounded,
+          value: '${totalDist!.toStringAsFixed(0)} km',
+          label: 'Distance',
+        ),
+      if (totalTripHrs != null)
+        PlanStat(
+          icon: Icons.schedule_rounded,
+          value: '${totalTripHrs!.toStringAsFixed(1)}h',
+          label: 'Duration',
+        ),
+      if (totalCost != null)
+        PlanStat(
+          icon: Icons.account_balance_wallet_rounded,
+          value: formatPrice(totalCost!,
+              currencyCode: currencyCode,
+              profileCurrencyCode: profileCurrencyCode),
+          label: 'Est. cost',
+        ),
+    ];
+
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              if (totalDist != null)
-                Expanded(
-                  child: _StatPill(
-                    icon: Icons.straighten_rounded,
-                    value: '${totalDist!.toStringAsFixed(0)} km',
-                    label: 'Distance',
-                    color: colorScheme.primaryContainer,
-                    onColor: colorScheme.onPrimaryContainer,
-                  ),
-                ),
-              if (totalDist != null) const SizedBox(width: 8),
-              if (totalTripHrs != null)
-                Expanded(
-                  child: _StatPill(
-                    icon: Icons.schedule_rounded,
-                    value: '${totalTripHrs!.toStringAsFixed(1)}h',
-                    label: 'Duration',
-                    color: colorScheme.secondaryContainer,
-                    onColor: colorScheme.onSecondaryContainer,
-                  ),
-                ),
-              if (totalTripHrs != null && totalCost != null)
-                const SizedBox(width: 8),
-              if (totalCost != null)
-                Expanded(
-                  child: _StatPill(
-                    icon: Icons.account_balance_wallet_rounded,
-                    value: formatPrice(totalCost!, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
-                    label: 'Est. Cost',
-                    color: colorScheme.tertiaryContainer,
-                    onColor: colorScheme.onTertiaryContainer,
-                  ),
-                ),
-            ],
+        if (points.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: PlanRouteMap(points: points, onTap: onOpenMap),
           ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: PlanStatRow(stats: stats),
         ),
         if (summary != null && summary!.isNotEmpty)
           Padding(
@@ -716,6 +824,8 @@ class _DayGroupedTimeline extends StatefulWidget {
     required this.recommendedDays,
     required this.topContent,
     required this.footer,
+    required this.onMoreFor,
+    required this.moreIconFor,
     this.currencyCode = 'INR',
     this.profileCurrencyCode = 'INR',
   });
@@ -724,6 +834,8 @@ class _DayGroupedTimeline extends StatefulWidget {
   final int recommendedDays;
   final Widget topContent;
   final Widget footer;
+  final VoidCallback? Function(Map<String, dynamic> event) onMoreFor;
+  final IconData Function(Map<String, dynamic> event) moreIconFor;
   final String currencyCode;
   final String profileCurrencyCode;
 
@@ -820,6 +932,24 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
         slivers.add(SliverToBoxAdapter(
           child: SizedBox(key: _dayStartKeys[day], height: 0),
         ));
+        slivers.add(SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.md,
+            AppSpacing.lg,
+            AppSpacing.md,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: PlanDayHeader(
+              summary: PlanDaySummary.fromEvents(
+                day,
+                events.map((e) => e.event).toList(),
+              ),
+              currencyCode: widget.currencyCode,
+              profileCurrencyCode: widget.profileCurrencyCode,
+            ),
+          ),
+        ));
       }
 
       slivers.add(SliverList(
@@ -828,28 +958,32 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
             final item = events[index];
             final globalIdx = item.globalIndex;
             final event = item.event;
-            final isFirstInDay = multiDay && index == 0;
+            final card = PlanTimelineCard(
+              time: event['time'] as String? ?? '',
+              endTime: event['end_time'] as String?,
+              title: event['title'] as String? ?? '',
+              subtitle: event['subtitle'] as String?,
+              type: event['type'] as String? ?? '',
+              durationMinutes: event['duration_minutes'] as num?,
+              distanceKm: event['distance_km'] as num?,
+              costEstimate: event['cost_estimate'] as num?,
+              roadInfo: event['road_info'] as String?,
+              tip: event['tip'] as String?,
+              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+              onMore: widget.onMoreFor(event),
+              moreIcon: widget.moreIconFor(event),
+              isFirst: globalIdx == 0,
+              isLast: globalIdx == totalEvents - 1,
+              day: day,
+              // The PlanDayHeader owns the day label, so the per-card
+              // mini-badge is suppressed to avoid duplication.
+              isFirstInDay: false,
+              currencyCode: widget.currencyCode,
+              profileCurrencyCode: widget.profileCurrencyCode,
+            );
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-              child: PlanTimelineCard(
-                time: event['time'] as String? ?? '',
-                endTime: event['end_time'] as String?,
-                title: event['title'] as String? ?? '',
-                subtitle: event['subtitle'] as String?,
-                type: event['type'] as String? ?? '',
-                durationMinutes: event['duration_minutes'] as num?,
-                distanceKm: event['distance_km'] as num?,
-                costEstimate: event['cost_estimate'] as num?,
-                roadInfo: event['road_info'] as String?,
-                tip: event['tip'] as String?,
-                isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
-                isFirst: globalIdx == 0,
-                isLast: globalIdx == totalEvents - 1,
-                day: day,
-                isFirstInDay: isFirstInDay,
-                currencyCode: widget.currencyCode,
-                profileCurrencyCode: widget.profileCurrencyCode,
-              ),
+              child: card,
             );
           },
           childCount: events.length,

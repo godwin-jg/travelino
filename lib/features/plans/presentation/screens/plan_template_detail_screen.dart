@@ -6,6 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_day_header.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_route_map.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_stat_row.dart';
+import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/plans/data/plan_adoption_service.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
@@ -98,7 +102,35 @@ class _PlanTemplateDetailScreenState
     }
     final days = byDay.keys.toList()..sort();
 
+    // Identity-keyed global index per event, so each timeline card knows
+    // whether it's the first/last node on the rail.
+    final globalIndex = <Map<String, dynamic>, int>{
+      for (var i = 0; i < timeline.length; i++) timeline[i]: i,
+    };
+    final totalEvents = timeline.length;
+
+    const placeTypes = {
+      'attraction',
+      'viewpoint',
+      'hidden_gem',
+      'photo_op',
+      'hotel',
+    };
+    final points = <PlanMapPoint>[];
+    for (final e in timeline) {
+      if (!placeTypes.contains(e['type'])) continue;
+      final lat = (e['lat'] as num?)?.toDouble();
+      final lng = (e['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
+      points.add(PlanMapPoint(
+        lat: lat,
+        lng: lng,
+        isHiddenGem: e['is_hidden_gem'] == true,
+      ));
+    }
+
     final currency = currencySymbol(template.currency);
+    final currencyCode = template.currency ?? 'INR';
     final totalCost = (itinerary['total_cost_estimate'] as num?)?.round();
 
     return BackToFallback(
@@ -107,28 +139,36 @@ class _PlanTemplateDetailScreenState
         body: CustomScrollView(
           slivers: [
             _buildHeader(context, template),
+            if (points.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                sliver: SliverToBoxAdapter(
+                  child: PlanRouteMap(points: points),
+                ),
+              ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
               sliver: SliverToBoxAdapter(
-                child: _StatRow(
-                  items: [
+                child: PlanStatRow(
+                  stats: [
                     if (template.durationDays != null)
-                      (
-                        Icons.event_rounded,
-                        '${template.durationDays} ${template.durationDays == 1 ? 'day' : 'days'}',
-                        'Duration'
+                      PlanStat(
+                        icon: Icons.event_rounded,
+                        value:
+                            '${template.durationDays} ${template.durationDays == 1 ? 'day' : 'days'}',
+                        label: 'Duration',
                       ),
                     if (template.distanceKm != null)
-                      (
-                        Icons.straighten_rounded,
-                        '${template.distanceKm!.round()} km',
-                        'Distance'
+                      PlanStat(
+                        icon: Icons.straighten_rounded,
+                        value: '${template.distanceKm!.round()} km',
+                        label: 'Distance',
                       ),
                     if (totalCost != null)
-                      (
-                        Icons.account_balance_wallet_rounded,
-                        '$currency$totalCost',
-                        'Est. cost'
+                      PlanStat(
+                        icon: Icons.account_balance_wallet_rounded,
+                        value: '$currency$totalCost',
+                        label: 'Est. cost',
                       ),
                   ],
                 ),
@@ -152,11 +192,11 @@ class _PlanTemplateDetailScreenState
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
                 sliver: SliverToBoxAdapter(
-                  child: Text(
-                    days.length > 1 ? 'Day $day' : 'Itinerary',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                  child: PlanDayHeader(
+                    summary: PlanDaySummary.fromEvents(day, byDay[day]!),
+                    single: days.length == 1,
+                    currencyCode: currencyCode,
+                    profileCurrencyCode: currencyCode,
                   ),
                 ),
               ),
@@ -164,8 +204,28 @@ class _PlanTemplateDetailScreenState
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 sliver: SliverList.builder(
                   itemCount: byDay[day]!.length,
-                  itemBuilder: (context, i) =>
-                      _TimelineTile(event: byDay[day]![i]),
+                  itemBuilder: (context, i) {
+                    final event = byDay[day]![i];
+                    final idx = globalIndex[event] ?? 0;
+                    return PlanTimelineCard(
+                      time: event['time']?.toString() ?? '',
+                      endTime: event['end_time']?.toString(),
+                      title: event['title']?.toString() ?? '',
+                      subtitle: event['subtitle']?.toString(),
+                      type: event['type']?.toString() ?? '',
+                      durationMinutes: event['duration_minutes'] as num?,
+                      distanceKm: event['distance_km'] as num?,
+                      costEstimate: event['cost_estimate'] as num?,
+                      roadInfo: event['road_info']?.toString(),
+                      tip: event['tip']?.toString(),
+                      isHiddenGem: event['is_hidden_gem'] == true,
+                      isFirst: idx == 0,
+                      isLast: idx == totalEvents - 1,
+                      day: day,
+                      currencyCode: currencyCode,
+                      profileCurrencyCode: currencyCode,
+                    );
+                  },
                 ),
               ),
             ],
@@ -299,110 +359,6 @@ class _PlanTemplateDetailScreenState
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _StatRow extends StatelessWidget {
-  const _StatRow({required this.items});
-  final List<(IconData, String, String)> items;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        for (var i = 0; i < items.length; i++) ...[
-          if (i > 0) const SizedBox(width: 12),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(items[i].$1, size: 20, color: colorScheme.primary),
-                  const SizedBox(height: 8),
-                  Text(
-                    items[i].$2,
-                    style: theme.textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                  Text(
-                    items[i].$3,
-                    style: theme.textTheme.labelSmall
-                        ?.copyWith(color: colorScheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _TimelineTile extends StatelessWidget {
-  const _TimelineTile({required this.event});
-  final Map<String, dynamic> event;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final title = event['title']?.toString() ?? '';
-    final subtitle = event['subtitle']?.toString();
-    final time = event['time']?.toString();
-    final isGem = event['is_hidden_gem'] == true;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 48,
-            child: Text(
-              time ?? '',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2, right: 12),
-            child: Icon(
-              isGem ? Icons.auto_awesome_rounded : Icons.circle,
-              size: isGem ? 14 : 9,
-              color: isGem ? AppTheme.terracotta : colorScheme.primary,
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                if (subtitle != null && subtitle.isNotEmpty)
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: colorScheme.onSurfaceVariant),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

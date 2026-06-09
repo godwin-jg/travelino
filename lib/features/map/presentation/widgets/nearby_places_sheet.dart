@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/data/hidden_gem_service.dart';
 import 'package:travelino/features/map/presentation/providers/discovery_providers.dart';
 
@@ -15,6 +19,7 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
     required this.onAddPlace,
     required this.userLat,
     required this.userLng,
+    this.addedPlaceIds = const {},
     this.onClose,
   });
 
@@ -23,6 +28,10 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
   final void Function(Map<String, dynamic> place) onAddPlace;
   final double userLat;
   final double userLng;
+
+  /// Place IDs already on the trip — rendered as "Added" so users don't
+  /// re-add the same place.
+  final Set<String> addedPlaceIds;
   final VoidCallback? onClose;
 
   @override
@@ -34,10 +43,75 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
   final Set<String> _excludedCategories = {};
   final ValueNotifier<bool> _showScrollToTop = ValueNotifier<bool>(false);
 
+  /// Places added during this session (in addition to [widget.addedPlaceIds]),
+  /// so the row flips to "Added" immediately without waiting for a rebuild.
+  final Set<String> _sessionAdded = {};
+
   @override
   void dispose() {
     _showScrollToTop.dispose();
     super.dispose();
+  }
+
+  bool _isAdded(String? placeId) =>
+      placeId != null &&
+      (_sessionAdded.contains(placeId) ||
+          widget.addedPlaceIds.contains(placeId));
+
+  void _handleAdd(Map<String, dynamic> place) {
+    final id = place['place_id'] as String?;
+    if (id != null) setState(() => _sessionAdded.add(id));
+    widget.onAddPlace(place);
+  }
+
+  /// Builds a [DiscoveredPlace] from a raw Google Places result so the rich
+  /// [PlaceDetailSheet] (photos, hours, links) can preview it before adding.
+  DiscoveredPlace _toDiscoveredPlace(Map<String, dynamic> place) {
+    final loc = (place['geometry'] as Map?)?['location'] as Map?;
+    final photos = place['photos'] as List?;
+    final photoRef = (photos != null && photos.isNotEmpty)
+        ? photos.first['photo_reference'] as String?
+        : null;
+    final hours = place['opening_hours'] as Map?;
+    return DiscoveredPlace(
+      placeId: place['place_id'] as String? ?? '',
+      name: place['name'] as String? ?? 'Unknown',
+      lat: (loc?['lat'] as num?)?.toDouble() ?? 0,
+      lng: (loc?['lng'] as num?)?.toDouble() ?? 0,
+      category: _categoryForPlace(place),
+      rating: (place['rating'] as num?)?.toDouble(),
+      userRatingsTotal: (place['user_ratings_total'] as num?)?.toInt(),
+      photoReference: photoRef,
+      onRouteIndices: const [],
+      distanceFromRouteKm: 0,
+      openNow: hours?['open_now'] as bool?,
+      priceLevel: (place['price_level'] as num?)?.toInt(),
+    );
+  }
+
+  void _openPreview(Map<String, dynamic> place) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PlaceDetailSheet(place: _toDiscoveredPlace(place)),
+    );
+  }
+
+  double _distanceKm(Map<String, dynamic> place) {
+    final loc = (place['geometry'] as Map?)?['location'] as Map?;
+    final lat = (loc?['lat'] as num?)?.toDouble();
+    final lng = (loc?['lng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return 0;
+    const r = 6371.0;
+    final dLat = (lat - widget.userLat) * math.pi / 180;
+    final dLng = (lng - widget.userLng) * math.pi / 180;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(widget.userLat * math.pi / 180) *
+            math.cos(lat * math.pi / 180) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
   }
 
   static const _googleTypeToCategory = <String, String>{
@@ -253,7 +327,10 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                         return _NearbyPlaceItem(
                           place: place,
                           placesService: ref.read(placesServiceProvider),
-                          onAdd: () => widget.onAddPlace(place),
+                          onAdd: () => _handleAdd(place),
+                          onTap: () => _openPreview(place),
+                          isAdded: _isAdded(place['place_id'] as String?),
+                          distanceKm: _distanceKm(place),
                           isHiddenGem: isHiddenGem,
                           isPopular: isPopular,
                           gemScore: gemScore,
@@ -321,6 +398,9 @@ class _NearbyPlaceItem extends StatelessWidget {
     required this.place,
     required this.placesService,
     required this.onAdd,
+    required this.onTap,
+    required this.isAdded,
+    required this.distanceKm,
     this.isHiddenGem = false,
     this.isPopular = false,
     this.gemScore = 0.0,
@@ -329,6 +409,9 @@ class _NearbyPlaceItem extends StatelessWidget {
   final Map<String, dynamic> place;
   final PlacesService placesService;
   final VoidCallback onAdd;
+  final VoidCallback onTap;
+  final bool isAdded;
+  final double distanceKm;
   final bool isHiddenGem;
   final bool isPopular;
   final double gemScore;
@@ -336,150 +419,254 @@ class _NearbyPlaceItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final cs = theme.colorScheme;
 
     final name = place['name'] as String? ?? 'Unknown';
     final rating = (place['rating'] as num?)?.toDouble();
+    final reviewCount = (place['user_ratings_total'] as num?)?.toInt();
     final vicinity = place['vicinity'] as String? ?? '';
+    final openNow = (place['opening_hours'] as Map?)?['open_now'] as bool?;
     final photos = place['photos'] as List?;
 
     String? photoUrl;
     if (photos != null && photos.isNotEmpty) {
       final ref = photos.first['photo_reference'] as String?;
       if (ref != null) {
-        photoUrl = placesService.getPlacePhotoUrl(
-            photoReference: ref, maxWidth: 100);
+        photoUrl =
+            placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 600);
       }
     }
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Card(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: ListTile(
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: SizedBox(
-            width: 56,
-            height: 56,
-            child: photoUrl != null
-                ? CachedNetworkImage(
-                    imageUrl: photoUrl,
-                    fit: BoxFit.cover,
-                    placeholder: (context, url) => Container(
-                        color: colorScheme.surfaceContainerHighest),
-                    errorWidget: (context, url, error) => Container(
-                      color: colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.image, size: 24),
-                    ),
-                  )
-                : Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    child: const Icon(Icons.place, size: 24),
-                  ),
-          ),
-        ),
-        title: Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodyMedium
-              ?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (rating != null)
-              Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ── Hero image with overlaid badges + add button ──
+              Stack(
                 children: [
-                  Icon(Icons.star_rounded,
-                      size: 14, color: Colors.amber.shade700),
-                  const SizedBox(width: 2),
-                  Text(rating.toStringAsFixed(1),
-                      style: theme.textTheme.bodySmall),
+                  SizedBox(
+                    height: 118,
+                    width: double.infinity,
+                    child: photoUrl != null
+                        ? CachedNetworkImage(
+                            imageUrl: photoUrl,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 600,
+                            placeholder: (_, __) =>
+                                Container(color: cs.surfaceContainerHighest),
+                            errorWidget: (_, __, ___) => Container(
+                              color: cs.surfaceContainerHighest,
+                              child: Icon(Icons.image_outlined,
+                                  size: 28, color: cs.onSurfaceVariant),
+                            ),
+                          )
+                        : Container(
+                            color: cs.surfaceContainerHighest,
+                            child: Icon(Icons.place_outlined,
+                                size: 28, color: cs.onSurfaceVariant),
+                          ),
+                  ),
+                  // Top-left signal badge
+                  if (isHiddenGem || isPopular)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      child: isHiddenGem
+                          ? _ImageBadge(
+                              icon: Icons.diamond_rounded,
+                              label: gemScore > 0.5
+                                  ? 'Hidden gem · ${(gemScore * 100).round()}'
+                                  : 'Hidden gem',
+                              bg: cs.tertiary,
+                            )
+                          : _ImageBadge(
+                              icon: Icons.local_fire_department_rounded,
+                              label: 'Popular',
+                              bg: cs.secondary,
+                            ),
+                    ),
+                  // Open / closed
+                  if (openNow != null)
+                    Positioned(
+                      bottom: 10,
+                      left: 10,
+                      child: _ImageBadge(
+                        icon: openNow
+                            ? Icons.check_circle_rounded
+                            : Icons.do_not_disturb_on_rounded,
+                        label: openNow ? 'Open now' : 'Closed',
+                        bg: openNow
+                            ? const Color(0xFF2E7D32)
+                            : const Color(0xFFC62828),
+                      ),
+                    ),
+                  // Add / Added button
+                  Positioned(
+                    bottom: 10,
+                    right: 10,
+                    child: GestureDetector(
+                      onTap: isAdded ? null : onAdd,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        height: 36,
+                        padding: EdgeInsets.symmetric(
+                            horizontal: isAdded ? 12 : 0),
+                        constraints:
+                            BoxConstraints(minWidth: isAdded ? 0 : 36),
+                        decoration: BoxDecoration(
+                          color: isAdded
+                              ? cs.primary
+                              : cs.surface.withValues(alpha: 0.95),
+                          borderRadius: BorderRadius.circular(18),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              blurRadius: 8,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isAdded
+                                  ? Icons.check_rounded
+                                  : Icons.add_rounded,
+                              size: 20,
+                              color: isAdded ? cs.onPrimary : cs.primary,
+                            ),
+                            if (isAdded) ...[
+                              const SizedBox(width: 4),
+                              Text(
+                                'Added',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: cs.onPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            if (vicinity.isNotEmpty)
-              Text(
-                vicinity,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant),
-              ),
-          ],
-        ),
-        trailing: IconButton.filled(
-          onPressed: onAdd,
-          icon: const Icon(Icons.add, size: 20),
-          style: IconButton.styleFrom(
-            backgroundColor: colorScheme.primaryContainer,
-            foregroundColor: colorScheme.onPrimaryContainer,
-            minimumSize: const Size(36, 36),
-          ),
-        ),
-      ),
-        ),
-        if (isHiddenGem)
-          Positioned(
-            top: 8,
-            right: 52,
-            child: Material(
-              color: colorScheme.tertiaryContainer,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+              // ── Content ──
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.diamond, size: 14, color: colorScheme.onTertiaryContainer),
-                    if (gemScore > 0.5) ...[
-                      const SizedBox(width: 2),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        if (rating != null) ...[
+                          Icon(Icons.star_rounded,
+                              size: 14, color: Colors.amber.shade700),
+                          const SizedBox(width: 2),
+                          Text(
+                            rating.toStringAsFixed(1),
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (reviewCount != null) ...[
+                            const SizedBox(width: 3),
+                            Text(
+                              '($reviewCount)',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                          const SizedBox(width: 10),
+                        ],
+                        if (distanceKm > 0) ...[
+                          Icon(Icons.near_me_rounded,
+                              size: 12,
+                              color: cs.onSurfaceVariant.withAlpha(170)),
+                          const SizedBox(width: 3),
+                          Text(
+                            distanceKm < 1
+                                ? '${(distanceKm * 1000).round()} m'
+                                : '${distanceKm.toStringAsFixed(1)} km',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (vicinity.isNotEmpty) ...[
+                      const SizedBox(height: 3),
                       Text(
-                        (gemScore * 100).round().toString(),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onTertiaryContainer,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        vicinity,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ],
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small pill badge overlaid on a place photo (signal / open-now).
+class _ImageBadge extends StatelessWidget {
+  const _ImageBadge({
+    required this.icon,
+    required this.label,
+    required this.bg,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color bg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.2,
             ),
           ),
-        if (isPopular && !isHiddenGem)
-          Positioned(
-            top: 8,
-            right: 52,
-            child: Material(
-              color: colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.groups, size: 14, color: colorScheme.onSecondaryContainer),
-                    const SizedBox(width: 2),
-                    Text(
-                      'Popular',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSecondaryContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -244,6 +244,9 @@ class GeminiService {
     prompt.writeln(
       'IMPORTANT: Provide a rich, detailed timeline. Include "photo_op", "hidden_gem", and "snack" events ONLY IF relevant to the $placeCount selected places or necessary for logistics. Keep subtitles and tips concise but engaging.',
     );
+    prompt.writeln(
+      '"route_summary": write ONE vivid, specific sentence (max ~22 words) that sells the trip — name the standout experience or hidden gem and the mood, like a friend who has done it. Avoid generic filler ("a great trip with many attractions") and never start with "This trip".',
+    );
     prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
     prompt.writeln(
       'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
@@ -917,6 +920,7 @@ class GeminiService {
       ..writeln('- "title": a short, catchy headline (max ~6 words)')
       ..writeln('- "emoji": ONE relevant emoji')
       ..writeln('- "vibe_tags": 4-6 short lowercase tags')
+      ..writeln('- "vibe_category": exactly one of: culture, food, nature, nightlife, family, relaxation, shopping, adventure, romance, general')
       ..writeln('- "summary": one enticing sentence')
       ..writeln('- "duration_days": an integer 1-4')
       ..writeln()

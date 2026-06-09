@@ -14,6 +14,7 @@ import 'package:travelino/features/profile/presentation/providers/profile_provid
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/widgets/bottom_action_bar.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class NewTripScreen extends ConsumerStatefulWidget {
   const NewTripScreen({
@@ -71,9 +72,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
         widget.startLng == null ||
         widget.endLat == null ||
         widget.endLng == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Start and end locations are required')),
-      );
+      context.showErrorToast('Start and end locations are required');
       return;
     }
 
@@ -157,9 +156,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not create trip. Please try again.')),
-        );
+        context.showErrorToast('Could not create trip. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isCreating = false);

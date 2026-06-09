@@ -7,6 +7,7 @@ import 'package:travelino/features/auth/presentation/providers/auth_providers.da
 import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/collaboration/presentation/providers/collaboration_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class JoinTripScreen extends ConsumerStatefulWidget {
   const JoinTripScreen({super.key, required this.shareCode});
@@ -56,12 +57,7 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
           .read(collaborationNotifierProvider.notifier)
           .joinTrip(trip.id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('You joined the trip!'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        context.showSuccessToast('You joined the trip!');
         context.go('/trip/${trip.id}');
       }
     } catch (e) {

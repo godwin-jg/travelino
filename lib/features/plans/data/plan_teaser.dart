@@ -14,6 +14,8 @@ class PlanTeaser extends Equatable {
     required this.cityName,
     required this.cityLat,
     required this.cityLng,
+    required this.vibeCategory,
+    this.imageUrl,
     this.currency,
   });
 
@@ -31,6 +33,12 @@ class PlanTeaser extends Equatable {
 
   /// Suggested trip length (1-4).
   final int durationDays;
+
+  /// The generalized vibe category (e.g. food, nature, culture).
+  final String vibeCategory;
+
+  /// Dynamic image URL from Unsplash.
+  final String? imageUrl;
 
   // --- Context, filled in by the provider (not the model from Gemini) ---
 
@@ -56,6 +64,8 @@ class PlanTeaser extends Equatable {
       cityName: '',
       cityLat: 0,
       cityLng: 0,
+      vibeCategory: (json['vibe_category'] ?? 'general').toString().toLowerCase(),
+      imageUrl: null,
     );
   }
 
@@ -64,6 +74,7 @@ class PlanTeaser extends Equatable {
     required double cityLat,
     required double cityLng,
     String? currency,
+    String? imageUrl,
   }) {
     return PlanTeaser(
       title: title,
@@ -74,6 +85,26 @@ class PlanTeaser extends Equatable {
       cityName: cityName,
       cityLat: cityLat,
       cityLng: cityLng,
+      vibeCategory: vibeCategory,
+      imageUrl: imageUrl ?? this.imageUrl,
+      currency: currency ?? this.currency,
+    );
+  }
+
+  PlanTeaser copyWith({
+    String? imageUrl,
+  }) {
+    return PlanTeaser(
+      title: title,
+      emoji: emoji,
+      summary: summary,
+      vibeTags: vibeTags,
+      durationDays: durationDays,
+      cityName: cityName,
+      cityLat: cityLat,
+      cityLng: cityLng,
+      vibeCategory: vibeCategory,
+      imageUrl: imageUrl ?? this.imageUrl,
       currency: currency,
     );
   }
@@ -90,6 +121,8 @@ class PlanTeaser extends Equatable {
       cityName: (json['city_name'] ?? '').toString(),
       cityLat: (json['city_lat'] as num?)?.toDouble() ?? 0,
       cityLng: (json['city_lng'] as num?)?.toDouble() ?? 0,
+      vibeCategory: (json['vibe_category'] ?? 'general').toString(),
+      imageUrl: json['image_url'] as String?,
       currency: json['currency'] as String?,
     );
   }
@@ -103,6 +136,8 @@ class PlanTeaser extends Equatable {
         'city_name': cityName,
         'city_lat': cityLat,
         'city_lng': cityLng,
+        'vibe_category': vibeCategory,
+        'image_url': imageUrl,
         'currency': currency,
       };
 
@@ -121,6 +156,8 @@ class PlanTeaser extends Equatable {
         summary,
         vibeTags,
         durationDays,
+        vibeCategory,
+        imageUrl,
         cityName,
         cityLat,
         cityLng,

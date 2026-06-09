@@ -137,11 +137,13 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
             link: _layerLink,
             showWhenUnlinked: false,
             offset: Offset(0, size.height + 4),
-            child: Material(
-              elevation: 6,
-              color: colorScheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              clipBehavior: Clip.antiAlias,
+            child: TapRegion(
+              groupId: _focusNode,
+              child: Material(
+                elevation: 6,
+                color: colorScheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 280),
                 child: ValueListenableBuilder<List<Map<String, dynamic>>?>(
@@ -230,6 +232,7 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
                     return content;
                   },
                 ),
+                ),
               ),
             ),
           ),
@@ -276,8 +279,14 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return CompositedTransformTarget(
-      link: _layerLink,
+    return TapRegion(
+      groupId: _focusNode,
+      onTapOutside: (_) {
+        _focusNode.unfocus();
+        _removeOverlay();
+      },
+      child: CompositedTransformTarget(
+        link: _layerLink,
       child: Container(
         decoration: widget.flat
             ? null
@@ -298,7 +307,6 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
         child: TextField(
           controller: _controller,
           focusNode: _focusNode,
-          onTapOutside: (_) => _focusNode.unfocus(),
           onChanged: _onSearchChanged,
           textInputAction: widget.textInputAction,
           onSubmitted: (val) async {
@@ -387,6 +395,7 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

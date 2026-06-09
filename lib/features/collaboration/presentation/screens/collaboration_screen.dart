@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 
 import 'package:travelino/core/services/supabase_service.dart';
@@ -64,12 +65,7 @@ class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
 
     ref.listen<AsyncValue<void>>(collaborationNotifierProvider, (prev, next) {
       if (next is AsyncError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: ${next.error}'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        context.showErrorToast('Error: ${next.error}');
       }
     });
 

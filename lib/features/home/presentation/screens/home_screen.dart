@@ -8,6 +8,7 @@ import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
@@ -51,6 +52,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       [];
 
   bool _isSingleDestination = true;
+
+  /// Inspiration-first home: the planner starts collapsed behind the hero's
+  /// "Where to?" pill and expands inline when tapped.
+  bool _plannerExpanded = false;
 
   bool get _hasBothLocations {
     if (_isSingleDestination) return _endName != null;
@@ -126,85 +131,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final recentTrips = ref.watch(recentTripsProvider);
     final placesService = ref.watch(placesServiceProvider);
+
+    final user = ref.watch(currentUserProvider);
+    final displayName =
+        (user?.userMetadata?['display_name'] as String?)?.trim();
+    final firstName = (displayName != null && displayName.isNotEmpty)
+        ? displayName.split(' ').first
+        : (user?.email?.split('@').first);
+
+    final activeTrip =
+        recentTrips.whenOrNull(data: (trips) => _pickActiveTrip(trips));
+    final heroPhotos = ref.watch(allTripPhotosProvider).valueOrNull;
+    final heroImageUrl =
+        (heroPhotos != null && heroPhotos.isNotEmpty) ? heroPhotos.first.url : null;
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          // Minimal App Bar
-          SliverAppBar(
-            floating: true,
-            snap: true,
-            backgroundColor: colorScheme.surface,
-            surfaceTintColor: Colors.transparent,
-            title: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.asset(
-                    'assets/logo/logo_transparent.png',
-                    width: 32,
-                    height: 32,
-                    fit: BoxFit.contain,
-                    semanticLabel: 'Travelino logo',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Travelino',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-              ],
+          // Hero — travel image + greeting + compact "Where to?" pill
+          SliverToBoxAdapter(
+            child: _HomeHero(
+              firstName: firstName,
+              hasActiveTrip: activeTrip != null,
+              heroImageUrl: heroImageUrl,
+              plannerExpanded: _plannerExpanded,
+              onTogglePlanner: () =>
+                  setState(() => _plannerExpanded = !_plannerExpanded),
             ),
-            actions: const [],
           ),
 
-          // Hero Search Section
+          // Expandable planner — revealed by the hero's "Where to?" pill so
+          // the form never dominates the inspiration-first home.
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Builder(builder: (context) {
-                    final activeTrip = recentTrips.whenOrNull(
-                      data: (trips) => _pickActiveTrip(trips),
-                    );
-                    final headline = activeTrip != null
-                        ? 'Where to next?'
-                        : 'Plan your next trip';
-                    final subtitle = activeTrip != null
-                        ? 'Your trip is underway — or plan another one.'
-                        : 'Pick your start and destination to begin.';
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          headline,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                            height: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          subtitle,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    );
-                  }),
-                  const SizedBox(height: 20),
-                  _SearchCard(
+            child: AnimatedSize(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: !_plannerExpanded
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                      child: _SearchCard(
                     isSingleDestination: _isSingleDestination,
                     onModeChanged: (val) => setState(() => _isSingleDestination = val),
                     startName: _startName,
@@ -285,12 +254,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         },
                       );
                     },
-                  ),
-                  const SizedBox(height: 32),
-                ],
-              ),
+                      ),
+                    ),
             ),
           ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
 
           // Active trip hero — shows a tall card at the top of the list
           // when the user has an in-progress or planned trip with a saved
@@ -311,14 +279,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
 
+          // Dynamic AI teasers — "Ideas for {City}" (inspiration leads)
+          const SliverToBoxAdapter(
+            child: PlanTeaserCarousel(),
+          ),
+
           // Curated plans — "Trending near you"
           const SliverToBoxAdapter(
             child: PlanTemplateCarousel(),
-          ),
-
-          // Dynamic AI teasers — "Ideas for {City}"
-          const SliverToBoxAdapter(
-            child: PlanTeaserCarousel(),
           ),
 
           // Places slideshow
@@ -442,7 +410,7 @@ class ActiveTripHeroCard extends ConsumerWidget {
           children: [
             // ── Photo strip ──────────────────────────────────────
             GestureDetector(
-              onTap: () => context.push('/trip/${trip.id}/plan'),
+              onTap: () => context.push('/trip/${trip.id}'),
               child: SizedBox(
                 height: 138,
                 child: Stack(
@@ -602,7 +570,7 @@ class ActiveTripHeroCard extends ConsumerWidget {
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: () =>
-                              context.push('/trip/${trip.id}/plan'),
+                              context.push('/trip/${trip.id}'),
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(0, _kBtnH),
                             maximumSize:
@@ -670,6 +638,182 @@ class ActiveTripHeroCard extends ConsumerWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [AppTheme.darkGreen, colorScheme.tertiaryContainer],
+        ),
+      ),
+    );
+  }
+}
+
+/// Inspiration-first hero: a full-bleed travel image (the user's own latest
+/// trip photo when available, otherwise a bundled "vibe" image that rotates by
+/// day), a time-of-day greeting, and a compact "Where to?" pill that expands
+/// the planner.
+class _HomeHero extends StatelessWidget {
+  const _HomeHero({
+    required this.firstName,
+    required this.hasActiveTrip,
+    required this.heroImageUrl,
+    required this.plannerExpanded,
+    required this.onTogglePlanner,
+  });
+
+  final String? firstName;
+  final bool hasActiveTrip;
+  final String? heroImageUrl;
+  final bool plannerExpanded;
+  final VoidCallback onTogglePlanner;
+
+  static const _vibeAssets = [
+    'assets/explore/vibe_scenic.jpg',
+    'assets/explore/vibe_nature.jpg',
+    'assets/explore/vibe_heritage.jpg',
+    'assets/explore/vibe_adventure.jpg',
+    'assets/explore/vibe_foodie.jpg',
+    'assets/explore/vibe_spiritual.jpg',
+  ];
+
+  String get _greeting {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final topPad = MediaQuery.of(context).padding.top;
+    final asset = _vibeAssets[DateTime.now().day % _vibeAssets.length];
+    final greetingLine = (firstName != null && firstName!.isNotEmpty)
+        ? '$_greeting, $firstName'
+        : _greeting;
+
+    return SizedBox(
+      height: 320,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Background — personal photo, falling back to a bundled vibe image.
+          heroImageUrl != null
+              ? CachedNetworkImage(
+                  imageUrl: heroImageUrl!,
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) => Image.asset(asset, fit: BoxFit.cover),
+                  errorWidget: (_, __, ___) =>
+                      Image.asset(asset, fit: BoxFit.cover),
+                )
+              : Image.asset(asset, fit: BoxFit.cover),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.black54, Colors.transparent, Colors.black87],
+                stops: [0.0, 0.35, 1.0],
+              ),
+            ),
+          ),
+          Padding(
+            padding:
+                EdgeInsets.only(top: topPad + 12, left: 20, right: 20, bottom: 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Image.asset(
+                      'assets/logo/logo_transparent.png',
+                      width: 28,
+                      height: 28,
+                      semanticLabel: 'Travelino logo',
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Travelino',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Text(
+                  greetingLine,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  hasActiveTrip
+                      ? 'Your trip is underway — where to next?'
+                      : 'Where do you want to go?',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: Colors.white.withValues(alpha: 0.85),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _SearchPill(
+                  expanded: plannerExpanded,
+                  onTap: onTogglePlanner,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact entry that expands the full planner. Reads as a search bar but is
+/// really a toggle into [_SearchCard].
+class _SearchPill extends StatelessWidget {
+  const _SearchPill({required this.expanded, required this.onTap});
+
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Material(
+      color: cs.surface,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 8,
+      shadowColor: Colors.black.withValues(alpha: 0.4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          child: Row(
+            children: [
+              Icon(Icons.search_rounded, color: cs.primary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  expanded ? 'Plan your trip' : 'Where to?',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: expanded ? cs.onSurface : cs.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              AnimatedRotation(
+                turns: expanded ? 0.5 : 0,
+                duration: const Duration(milliseconds: 250),
+                child: Icon(Icons.expand_more_rounded,
+                    color: cs.onSurfaceVariant, size: 22),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -769,8 +913,8 @@ class _SearchCardState extends State<_SearchCard> {
               segments: const [
                 ButtonSegment(
                   value: true,
-                  label: Text('City Break'),
-                  icon: Icon(Icons.location_city_rounded),
+                  label: Text('Explore'),
+                  icon: Icon(Icons.explore_rounded),
                 ),
                 ButtonSegment(
                   value: false,
@@ -965,7 +1109,9 @@ class _SearchCardState extends State<_SearchCard> {
                   : const Icon(Icons.travel_explore_rounded, size: 20),
               label: Text(widget.isStartResolvingLocation
                   ? 'Getting location…'
-                  : 'Discover your route'),
+                  : widget.isSingleDestination
+                      ? 'Plan your trip'
+                      : 'Discover your route'),
             ),
           ),
         ],
@@ -1132,7 +1278,7 @@ class _PlacesSlideshowState extends State<_PlacesSlideshow>
               ),
               const SizedBox(width: 6),
               Text(
-                'Places You\'ve Discovered',
+                'Your memories',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                   color: colorScheme.onSurface,

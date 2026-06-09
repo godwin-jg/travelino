@@ -18,3 +18,4 @@ export 'widgets/app_error_state.dart';
 export 'widgets/app_loading_state.dart';
 export 'widgets/app_pill.dart';
 export 'widgets/app_skeleton.dart';
+export 'widgets/app_toast.dart';

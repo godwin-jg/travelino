@@ -16,6 +16,8 @@ class PlanTimelineCard extends StatelessWidget {
     this.roadInfo,
     this.tip,
     this.isHiddenGem = false,
+    this.onMore,
+    this.moreIcon = Icons.more_horiz_rounded,
     required this.isFirst,
     required this.isLast,
     this.day,
@@ -35,6 +37,15 @@ class PlanTimelineCard extends StatelessWidget {
   final String? roadInfo;
   final String? tip;
   final bool isHiddenGem;
+
+  /// When non-null, a discreet corner control is shown on place-type events
+  /// that opens a per-stop action hub (e.g. view photos, remove). Kept out of
+  /// the card body so the timeline stays dense.
+  final VoidCallback? onMore;
+
+  /// Glyph for the corner control. Use a photo icon when the stop has images so
+  /// the affordance signals there's something to view.
+  final IconData moreIcon;
   final bool isFirst;
   final bool isLast;
 
@@ -324,6 +335,10 @@ class PlanTimelineCard extends StatelessWidget {
                   ],
                 ),
               ),
+            if (onMore != null) ...[
+              const SizedBox(width: 4),
+              _MoreButton(icon: moreIcon, color: eventColor, onTap: onMore!),
+            ],
           ],
         ),
         if (subtitle != null && subtitle!.isNotEmpty) ...[
@@ -393,6 +408,34 @@ class PlanTimelineCard extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _MoreButton extends StatelessWidget {
+  const _MoreButton({
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color.withAlpha(20),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(icon, size: 16, color: color),
+        ),
+      ),
     );
   }
 }

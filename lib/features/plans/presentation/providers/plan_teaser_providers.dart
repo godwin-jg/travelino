@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/services/gemini_service.dart';
 import 'package:travelino/core/services/geocoding_service.dart';
+import 'package:travelino/core/services/unsplash_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 import 'package:travelino/features/plans/data/teaser_cache.dart';
@@ -37,6 +38,8 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
   if (cached != null && cached.isNotEmpty) return cached;
 
   final gemini = ref.watch(geminiServiceProvider);
+  final unsplash = ref.watch(unsplashServiceProvider);
+
   try {
     final raw = await gemini.generateTeasers(
       city: city.name,
@@ -52,10 +55,20 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
             ))
         .where((t) => t.title.isNotEmpty)
         .toList();
-    if (teasers.isNotEmpty) {
-      await cache.write(city.name, teasers);
+
+    // Fetch Unsplash photos concurrently
+    final populatedTeasers = await Future.wait(
+      teasers.map((t) async {
+        final query = '${t.cityName} ${t.vibeCategory}';
+        final imageUrl = await unsplash.getRandomPhotoUrl(query: query);
+        return t.copyWith(imageUrl: imageUrl);
+      }),
+    );
+
+    if (populatedTeasers.isNotEmpty) {
+      await cache.write(city.name, populatedTeasers);
     }
-    return teasers;
+    return populatedTeasers;
   } catch (_) {
     return const [];
   }
