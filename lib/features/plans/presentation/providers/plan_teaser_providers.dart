@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/services/gemini_service.dart';
@@ -15,14 +16,21 @@ typedef CurrentCity = ({String name, double lat, double lng, String? country});
 
 final currentCityProvider = FutureProvider<CurrentCity?>((ref) async {
   final location = await ref.watch(userLocationProvider.future);
-  if (location == null) return null;
+  if (location == null) {
+    debugPrint('[currentCityProvider] User location is null (no GPS permission or GPS not fired yet).');
+    return null;
+  }
 
   final geocoding = ref.watch(geocodingServiceProvider);
   final name = await geocoding.cityForCoordinates(location.lat, location.lng);
-  if (name == null || name.isEmpty) return null;
+  if (name == null || name.isEmpty) {
+    debugPrint('[currentCityProvider] Geocoding city name lookup failed for ${location.lat}, ${location.lng}.');
+    return null;
+  }
 
   final country =
       await geocoding.countryCodeForCoordinates(location.lat, location.lng);
+  debugPrint('[currentCityProvider] Resolved current city: $name, $country');
   return (name: name, lat: location.lat, lng: location.lng, country: country);
 });
 
@@ -31,12 +39,22 @@ final currentCityProvider = FutureProvider<CurrentCity?>((ref) async {
 /// failure or when there's no location (section hides).
 final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
   final city = await ref.watch(currentCityProvider.future);
-  if (city == null) return const [];
+  if (city == null) {
+    debugPrint('[dynamicTeasersProvider] Resolved city is null, skipping teaser load.');
+    return const [];
+  }
 
   final cache = ref.watch(teaserCacheProvider);
   final cached = await cache.read(city.name);
-  if (cached != null && cached.isNotEmpty) return cached;
+  if (cached != null && cached.isNotEmpty) {
+    debugPrint('[dynamicTeasersProvider] Hit cache for ${city.name} with ${cached.length} items.');
+    for (final t in cached) {
+      debugPrint('  - Cached: "${t.title}" image: ${t.imageUrl}');
+    }
+    return cached;
+  }
 
+  debugPrint('[dynamicTeasersProvider] Cache miss for ${city.name}. Generating teasers via Gemini...');
   final gemini = ref.watch(geminiServiceProvider);
   final unsplash = ref.watch(unsplashServiceProvider);
 
@@ -45,6 +63,7 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
       city: city.name,
       country: city.country,
     );
+    debugPrint('[dynamicTeasersProvider] Gemini returned ${raw.length} raw teaser models.');
     final currency = currencyForCountry(city.country);
     final teasers = raw
         .map((m) => PlanTeaser.fromGemini(m).withContext(
@@ -56,20 +75,24 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
         .where((t) => t.title.isNotEmpty)
         .toList();
 
+    debugPrint('[dynamicTeasersProvider] Fetching Unsplash images for ${teasers.length} teasers...');
     // Fetch Unsplash photos concurrently
     final populatedTeasers = await Future.wait(
       teasers.map((t) async {
         final query = '${t.cityName} ${t.vibeCategory}';
         final imageUrl = await unsplash.getRandomPhotoUrl(query: query);
+        debugPrint('  - Query: "$query" -> Image: $imageUrl');
         return t.copyWith(imageUrl: imageUrl);
       }),
     );
 
     if (populatedTeasers.isNotEmpty) {
       await cache.write(city.name, populatedTeasers);
+      debugPrint('[dynamicTeasersProvider] Cached ${populatedTeasers.length} new teasers with images.');
     }
     return populatedTeasers;
-  } catch (_) {
+  } catch (e, stack) {
+    debugPrint('[dynamicTeasersProvider] Error generating/populating teasers: $e\n$stack');
     return const [];
   }
 });

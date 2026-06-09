@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/services/unsplash_service.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
 
 final recentTripsProvider = FutureProvider<List<Trip>>((ref) async {
@@ -78,4 +81,50 @@ final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
     }
   }
   return photos;
+});
+
+/// Dynamically resolves a high-quality homepage hero image matching either the searched
+/// destination, current city, active trip destination, or a beautiful general travel scenery.
+final homeHeroImageUrlProvider =
+    FutureProvider.family<String?, String?>((ref, destinationQuery) async {
+  final unsplash = ref.watch(unsplashServiceProvider);
+
+  // 1. If user is planning/searching a destination, show that city
+  if (destinationQuery != null && destinationQuery.trim().isNotEmpty) {
+    debugPrint('[homeHeroImageUrlProvider] Fetching image for selected destination: $destinationQuery');
+    final url = await unsplash.getRandomPhotoUrl(query: destinationQuery);
+    if (url != null) return url;
+  }
+
+  // 2. Next, check user's current resolved city
+  final city = ref.watch(currentCityProvider).valueOrNull;
+  if (city != null && city.name.isNotEmpty) {
+    debugPrint('[homeHeroImageUrlProvider] Fetching image for current city: ${city.name}');
+    final url = await unsplash.getRandomPhotoUrl(query: city.name);
+    if (url != null) return url;
+  }
+
+  // 3. Next, check if there is an active/planned trip
+  final recentTripsAsync = ref.watch(recentTripsProvider);
+  final activeTrip = recentTripsAsync.whenOrNull(
+    data: (trips) {
+      for (final t in trips) {
+        if (t.effectiveStatus == 'active') return t;
+      }
+      for (final t in trips) {
+        if (t.effectiveStatus == 'planned') return t;
+      }
+      return null;
+    },
+  );
+  if (activeTrip != null) {
+    debugPrint('[homeHeroImageUrlProvider] Fetching image for active trip destination: ${activeTrip.endLocationName}');
+    final url =
+        await unsplash.getRandomPhotoUrl(query: activeTrip.endLocationName);
+    if (url != null) return url;
+  }
+
+  // 4. Fallback to general travel scenery query
+  debugPrint('[homeHeroImageUrlProvider] Fallback: Fetching general travel scenery image');
+  return unsplash.getRandomPhotoUrl(query: 'nature travel scenery');
 });

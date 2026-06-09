@@ -144,8 +144,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final activeTrip =
         recentTrips.whenOrNull(data: (trips) => _pickActiveTrip(trips));
     final heroPhotos = ref.watch(allTripPhotosProvider).valueOrNull;
-    final heroImageUrl =
-        (heroPhotos != null && heroPhotos.isNotEmpty) ? heroPhotos.first.url : null;
+    final dynamicHeroImageUrl =
+        ref.watch(homeHeroImageUrlProvider(_endName)).valueOrNull;
+    final heroImageUrl = (_endName != null && _endName!.trim().isNotEmpty)
+        ? dynamicHeroImageUrl
+        : (heroPhotos != null && heroPhotos.isNotEmpty)
+            ? heroPhotos.first.url
+            : dynamicHeroImageUrl;
 
     return Scaffold(
       body: CustomScrollView(

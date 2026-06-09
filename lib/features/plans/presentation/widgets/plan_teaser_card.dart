@@ -1,54 +1,38 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-
-import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 
 /// Emoji-forward card for the home "Ideas for {City}" row. Displays a high-quality
-/// Unsplash photo matching the trip's theme, and falls back to a large stylized
-/// vector icon watermark over a gradient if the image is missing.
+/// Unsplash photo matching the trip's theme, and falls back to a beautiful local
+/// category image if the network image is missing or loading.
 class PlanTeaserCard extends StatelessWidget {
   const PlanTeaserCard({super.key, required this.teaser});
 
   final PlanTeaser teaser;
 
-  // A small set of warm, on-brand gradients; chosen by title hash so each card
-  // in the row looks a little different but cohesive.
-  static const _gradients = <List<Color>>[
-    [AppTheme.terracotta, Color(0xFFB85C00)],
-    [AppTheme.forestGreen, Color(0xFF005B4F)],
-    [Color(0xFF3A6EA5), Color(0xFF1A3D63)],
-  ];
-
-  IconData _getCategoryIcon(String category) {
+  String _getFallbackAsset(String category) {
     switch (category.toLowerCase()) {
-      case 'culture':
-        return Icons.museum_rounded;
       case 'food':
-        return Icons.restaurant_rounded;
+        return 'assets/explore/vibe_foodie.jpg';
       case 'nature':
-        return Icons.landscape_rounded;
-      case 'nightlife':
-        return Icons.nightlife_rounded;
-      case 'family':
-        return Icons.family_restroom_rounded;
-      case 'relaxation':
-        return Icons.spa_rounded;
-      case 'shopping':
-        return Icons.shopping_bag_rounded;
+        return 'assets/explore/vibe_nature.jpg';
+      case 'culture':
+      case 'heritage':
+        return 'assets/explore/vibe_heritage.jpg';
       case 'adventure':
-        return Icons.hiking_rounded;
-      case 'romance':
-        return Icons.favorite_rounded;
+        return 'assets/explore/vibe_adventure.jpg';
+      case 'relaxation':
+      case 'spiritual':
+        return 'assets/explore/vibe_spiritual.jpg';
       default:
-        return Icons.explore_rounded;
+        return 'assets/explore/vibe_scenic.jpg';
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = _gradients[teaser.title.hashCode.abs() % _gradients.length];
+    final fallbackAsset = _getFallbackAsset(teaser.vibeCategory);
 
     return SizedBox(
       width: 220,
@@ -59,70 +43,46 @@ class PlanTeaserCard extends StatelessWidget {
         child: InkWell(
           onTap: () => context.push('/plans/teaser', extra: teaser),
           child: Ink(
-            decoration: BoxDecoration(
-              gradient: teaser.imageUrl == null
-                  ? LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: colors,
-                    )
-                  : null,
-              color: teaser.imageUrl != null ? Colors.black : null,
-            ),
+            color: Colors.black,
             child: Stack(
               children: [
-                if (teaser.imageUrl != null) ...[
-                  Positioned.fill(
-                    child: CachedNetworkImage(
-                      imageUrl: teaser.imageUrl!,
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) => Container(
-                        color: Colors.black12,
-                        child: const Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white30,
-                            ),
+                // Photo layer (Unsplash network image with local fallback asset, or local fallback directly)
+                Positioned.fill(
+                  child: teaser.imageUrl != null
+                      ? CachedNetworkImage(
+                          imageUrl: teaser.imageUrl!,
+                          fit: BoxFit.cover,
+                          placeholder: (context, url) => Image.asset(
+                            fallbackAsset,
+                            fit: BoxFit.cover,
                           ),
+                          errorWidget: (context, url, error) => Image.asset(
+                            fallbackAsset,
+                            fit: BoxFit.cover,
+                          ),
+                        )
+                      : Image.asset(
+                          fallbackAsset,
+                          fit: BoxFit.cover,
                         ),
-                      ),
-                      errorWidget: (context, url, error) => const SizedBox(),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.05),
-                            Colors.black.withValues(alpha: 0.35),
-                            Colors.black.withValues(alpha: 0.85),
-                          ],
-                          stops: const [0.0, 0.4, 1.0],
-                        ),
+                ),
+                // Gradient scrim overlay for text readability
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.05),
+                          Colors.black.withValues(alpha: 0.35),
+                          Colors.black.withValues(alpha: 0.85),
+                        ],
+                        stops: const [0.0, 0.4, 1.0],
                       ),
                     ),
                   ),
-                ] else ...[
-                  // Vibe Vector fallback watermark
-                  Positioned(
-                    right: -25,
-                    bottom: -25,
-                    child: Transform.rotate(
-                      angle: -0.2,
-                      child: Icon(
-                        _getCategoryIcon(teaser.vibeCategory),
-                        size: 140,
-                        color: Colors.white.withValues(alpha: 0.12),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
                 // Card Content
                 Padding(
                   padding: const EdgeInsets.all(16),
