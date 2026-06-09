@@ -15,6 +15,7 @@ class DiscoveredPlace {
     this.isSelected = false,
     this.openNow,
     this.priceLevel,
+    this.openingHoursText,
   });
 
   final String placeId;
@@ -30,6 +31,7 @@ class DiscoveredPlace {
   bool isSelected;
   final bool? openNow;
   final int? priceLevel;
+  final List<String>? openingHoursText;
 
   bool get isMustVisit =>
       (rating != null && rating! >= 4.0) &&
@@ -74,6 +76,7 @@ class DiscoveredPlace {
     double? distanceFromRouteKm,
     bool? openNow,
     int? priceLevel,
+    List<String>? openingHoursText,
   }) {
     return DiscoveredPlace(
       placeId: placeId,
@@ -89,6 +92,7 @@ class DiscoveredPlace {
       isSelected: isSelected ?? this.isSelected,
       openNow: openNow ?? this.openNow,
       priceLevel: priceLevel ?? this.priceLevel,
+      openingHoursText: openingHoursText ?? this.openingHoursText,
     );
   }
 
@@ -104,9 +108,10 @@ class DiscoveredPlace {
       photoReference: (json['photoReference'] ?? json['photo_reference']) as String?,
       onRouteIndices: (json['onRouteIndices'] as List<dynamic>?)?.map((e) => e as int).toList() ?? [],
       distanceFromRouteKm: (json['distanceFromRouteKm'] as num?)?.toDouble() ?? 0.0,
-      isSelected: json['isSelected'] as bool? ?? false,
+      isSelected: (json['isSelected'] as bool?) ?? false,
       openNow: json['openNow'] as bool?,
       priceLevel: json['priceLevel'] as int?,
+      openingHoursText: (json['openingHoursText'] as List?)?.cast<String>(),
     );
   }
 
@@ -124,6 +129,7 @@ class DiscoveredPlace {
         'isSelected': isSelected,
         'openNow': openNow,
         'priceLevel': priceLevel,
+        'openingHoursText': openingHoursText,
       };
 
   Map<String, dynamic> toPromptJson() => {
@@ -133,6 +139,7 @@ class DiscoveredPlace {
         'category': category,
         'rating': rating,
         'review_count': userRatingsTotal,
+        if (openingHoursText != null) 'operating_hours': openingHoursText,
       };
 }
 

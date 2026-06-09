@@ -48,7 +48,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<({String name, String? placeId, double? lat, double? lng})> _waypoints =
       [];
 
-  bool get _hasBothLocations => _startName != null && _endName != null;
+  bool _isSingleDestination = true;
+
+  bool get _hasBothLocations {
+    if (_isSingleDestination) return _endName != null;
+    return _startName != null && _endName != null;
+  }
 
   @override
   void initState() {
@@ -95,10 +100,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  bool get _canPlanTrip =>
-      _hasBothLocations &&
-      (!_isUsingCurrentLocation ||
-          (_startLat != null && _startLng != null));
+  bool get _canPlanTrip {
+    if (_isSingleDestination) return _endName != null && _endLat != null;
+    return _hasBothLocations &&
+        (!_isUsingCurrentLocation ||
+            (_startLat != null && _startLng != null));
+  }
 
   void _resetLocations() {
     setState(() {
@@ -196,6 +203,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   }),
                   const SizedBox(height: 20),
                   _SearchCard(
+                    isSingleDestination: _isSingleDestination,
+                    onModeChanged: (val) => setState(() => _isSingleDestination = val),
                     startName: _startName,
                     endName: _endName,
                     waypoints: _waypoints,
@@ -253,10 +262,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       context.push(
                         '/trip/create',
                         extra: {
-                          'startName': _startName,
-                          'startPlaceId': _startPlaceId,
-                          'startLat': _startLat,
-                          'startLng': _startLng,
+                          'startName': _isSingleDestination ? _endName : _startName,
+                          'startPlaceId': _isSingleDestination ? _endPlaceId : _startPlaceId,
+                          'startLat': _isSingleDestination ? _endLat : _startLat,
+                          'startLng': _isSingleDestination ? _endLng : _startLng,
                           'endName': _endName,
                           'endPlaceId': _endPlaceId,
                           'endLat': _endLat,
@@ -657,6 +666,8 @@ class ActiveTripHeroCard extends ConsumerWidget {
 
 class _SearchCard extends StatefulWidget {
   const _SearchCard({
+    required this.isSingleDestination,
+    required this.onModeChanged,
     required this.startName,
     required this.endName,
     required this.waypoints,
@@ -673,6 +684,9 @@ class _SearchCard extends StatefulWidget {
     required this.onPlanTrip,
     this.onUseMyLocation,
   });
+
+  final bool isSingleDestination;
+  final ValueChanged<bool> onModeChanged;
 
   final String? startName;
   final String? endName;
@@ -732,8 +746,46 @@ class _SearchCardState extends State<_SearchCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(height: 12),
-          const _FieldLabel(icon: Icons.trip_origin_rounded, text: 'From'),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest.withAlpha(80),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                  value: true,
+                  label: Text('City Break'),
+                  icon: Icon(Icons.location_city_rounded),
+                ),
+                ButtonSegment(
+                  value: false,
+                  label: Text('Road Trip'),
+                  icon: Icon(Icons.directions_car_rounded),
+                ),
+              ],
+              selected: {widget.isSingleDestination},
+              onSelectionChanged: (set) => widget.onModeChanged(set.first),
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.selected)) {
+                    return colorScheme.surface;
+                  }
+                  return Colors.transparent;
+                }),
+                side: const WidgetStatePropertyAll(BorderSide.none),
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+              showSelectedIcon: false,
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (!widget.isSingleDestination) ...[
+            const _FieldLabel(icon: Icons.trip_origin_rounded, text: 'From'),
           const SizedBox(height: 6),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 220),
@@ -764,13 +816,16 @@ class _SearchCardState extends State<_SearchCard> {
                     onPlaceSelected: widget.onStartSelected,
                     flat: true,
                   ),
+          ],
+          if (!widget.isSingleDestination) const SizedBox(height: 12),
+          _FieldLabel(
+            icon: widget.isSingleDestination ? Icons.flight_land_rounded : Icons.flag_rounded,
+            text: widget.isSingleDestination ? 'Where to?' : 'To',
           ),
-          const SizedBox(height: 12),
-          const _FieldLabel(icon: Icons.flag_rounded, text: 'To'),
           const SizedBox(height: 6),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 220),
-            child: !hasStart
+            child: (!widget.isSingleDestination && !hasStart)
                 ? Container(
                     key: const ValueKey('end_disabled'),
                     width: double.infinity,
@@ -808,7 +863,7 @@ class _SearchCardState extends State<_SearchCard> {
                     flat: true,
                   ),
           ),
-          if (widget.waypoints.isNotEmpty) ...[
+          if (!widget.isSingleDestination && widget.waypoints.isNotEmpty) ...[
             const SizedBox(height: 12),
             const _FieldLabel(icon: Icons.alt_route_rounded, text: 'Stops'),
             const SizedBox(height: 8),
@@ -828,7 +883,7 @@ class _SearchCardState extends State<_SearchCard> {
               ],
             ),
           ],
-          if (canAddWaypoint) ...[
+          if (!widget.isSingleDestination && canAddWaypoint) ...[
             const SizedBox(height: 12),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),

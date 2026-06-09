@@ -101,8 +101,77 @@ class GeminiService {
     return candidates;
   }
 
-  /// Build the optimized prompt string shared by both streaming and non-streaming paths.
-  String _buildPlanPrompt({
+  void _addCurrencyRules(StringBuffer prompt, String code, String symbol) {
+    prompt.writeln(
+      'CURRENCY: All monetary values (cost_estimate, fuel_cost_estimate, '
+      'budget_breakdown, total_cost_estimate) MUST be in $code '
+      '($symbol). Use local price levels typical for the trip region.',
+    );
+  }
+
+  void _addCrowdRules(StringBuffer prompt, DateTime? travelDate, String? departureTimeText) {
+    if (travelDate != null) {
+      const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      final dayName = days[travelDate.weekday - 1];
+      final isWeekend = travelDate.weekday >= 6;
+      prompt.writeln(
+        'CROWD AWARENESS: Trip starts on $dayName ${travelDate.day}/${travelDate.month}/${travelDate.year}.'
+        ' Planned departure time is ${departureTimeText ?? "early morning"} local time.'
+        '${isWeekend ? " It is a WEEKEND — temples, parks, and popular attractions will be significantly more crowded. Increase duration_minutes by 30-50% for these." : " Weekday — normal crowd levels."}'
+        ' Adjust duration_minutes per stop based on expected crowd patterns for the specific day of week.',
+      );
+    }
+  }
+
+  void _addScheduleRules(StringBuffer prompt) {
+    prompt.writeln(
+      '  - SCHEDULE AWARENESS: You are provided with the operating hours ("operating_hours") for the selected places. '
+      'Ensure the arrival and departure times for each attraction fall strictly within these hours for the scheduled day of the week. '
+      'If a place is entirely closed on the day of travel, or closed during the only available time window, you MUST still include the place in the timeline, but add a clear warning to the "subtitle" or "tip" field indicating that it is expected to be closed at this time.',
+    );
+  }
+
+  void _addExtrasRules(StringBuffer prompt) {
+    prompt.writeln('PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route/itinerary.');
+    prompt.writeln('WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
+    prompt.writeln('PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
+  }
+
+  void _addPlacesAndVehicle(StringBuffer prompt, List<Map<String, dynamic>> selectedPlaces, Map<String, dynamic>? vehicle) {
+    prompt.writeln(
+      'Selected places (name|lat|lng|category|rating|review_count):',
+    );
+    for (final p in selectedPlaces) {
+      final name = p['name'] ?? '';
+      final lat = p['lat'];
+      final lng = p['lng'];
+      final category = p['category'] ?? '';
+      final rating = p['rating'] != null ? p['rating'].toString() : '';
+      final reviews = p['review_count'] != null
+          ? p['review_count'].toString()
+          : '';
+      prompt.writeln('$name|$lat|$lng|$category|$rating|$reviews');
+    }
+
+    if (vehicle != null) {
+      prompt.writeln(
+        'Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)',
+      );
+    }
+  }
+
+  void _addJsonSchemaRule(StringBuffer prompt, int placeCount) {
+    prompt.writeln();
+    prompt.writeln(
+      'IMPORTANT: Provide a rich, detailed timeline. Include "photo_op", "hidden_gem", and "snack" events ONLY IF relevant to the $placeCount selected places or necessary for logistics. Keep subtitles and tips concise but engaging.',
+    );
+    prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
+    prompt.writeln(
+      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
+    );
+  }
+
+  String _buildRoadTripPrompt({
     required String startLocation,
     required String endLocation,
     required List<Map<String, dynamic>> selectedPlaces,
@@ -129,12 +198,11 @@ class GeminiService {
       ..writeln(
         'You are an elite road-trip planner with deep local knowledge of routes worldwide. Create a detailed, optimized timeline for this trip.',
       )
-      ..writeln()
-      ..writeln(
-        'CURRENCY: All monetary values (cost_estimate, fuel_cost_estimate, '
-        'budget_breakdown, total_cost_estimate) MUST be in $currencyCode '
-        '($currencySymbol). Use local price levels typical for the trip region.',
-      )
+      ..writeln();
+      
+    _addCurrencyRules(prompt, currencyCode, currencySymbol);
+
+    prompt
       ..writeln()
       ..writeln('CRITICAL RULES:')
       ..writeln(
@@ -153,6 +221,7 @@ class GeminiService {
         '5. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
       )
       ..writeln('6. Estimate realistic driving times based on the local geography, regional road quality, and speed limits of the specified route/country.');
+      
     if (departureTimeText != null) {
       prompt.writeln(
         '7. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
@@ -163,18 +232,7 @@ class GeminiService {
       prompt.writeln('7. Start early (05:00-07:00), no driving after 22:00.');
     }
 
-    // Crowd-aware duration context
-    if (travelDate != null) {
-      const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-      final dayName = days[travelDate.weekday - 1];
-      final isWeekend = travelDate.weekday >= 6;
-      prompt.writeln(
-        'CROWD AWARENESS: Trip starts on $dayName ${travelDate.day}/${travelDate.month}/${travelDate.year}.'
-        ' Planned departure time is $departureTimeText local time.'
-        '${isWeekend ? " It is a WEEKEND — temples, parks, and popular attractions will be significantly more crowded. Increase duration_minutes by 30-50% for these." : " Weekday — normal crowd levels."}'
-        ' Adjust duration_minutes per stop based on expected crowd patterns for the specific day of week.',
-      );
-    }
+    _addCrowdRules(prompt, travelDate, departureTimeText);
 
     if (hasVehicle) {
       prompt.writeln(
@@ -194,7 +252,6 @@ class GeminiService {
       );
     }
 
-    // Multi-day place awareness
     if (!isDayTrip && (durationDays ?? 1) > 1) {
       prompt.writeln(
         'MULTI-DAY PLACES: Some places (amusement parks, large temple complexes, national parks, hill stations) '
@@ -204,6 +261,8 @@ class GeminiService {
         'or "Continue from yesterday" for such places.',
       );
     }
+    
+    _addScheduleRules(prompt);
 
     if (vibeTags.isNotEmpty) {
       prompt.writeln('10. VIBE: ${vibeTags.join(", ")}');
@@ -216,13 +275,8 @@ class GeminiService {
     
     prompt.writeln('12. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
     
-    prompt.writeln('13. PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route.');
+    _addExtrasRules(prompt);
 
-    prompt.writeln('14. WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
-
-    prompt.writeln('15. PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
-
-    // Token-squeezed route data
     prompt
       ..writeln()
       ..writeln(
@@ -231,36 +285,111 @@ class GeminiService {
       ..writeln('Start: $startLocation')
       ..writeln('End: $endLocation');
 
-    // Token-squeezed places: all fields from toPromptJson (name|lat|lng|category|rating|review_count)
-    prompt.writeln(
-      'Selected places (name|lat|lng|category|rating|review_count):',
-    );
-    for (final p in selectedPlaces) {
-      final name = p['name'] ?? '';
-      final lat = p['lat'];
-      final lng = p['lng'];
-      final category = p['category'] ?? '';
-      final rating = p['rating'] != null ? p['rating'].toString() : '';
-      final reviews = p['review_count'] != null
-          ? p['review_count'].toString()
-          : '';
-      prompt.writeln('$name|$lat|$lng|$category|$rating|$reviews');
+    _addPlacesAndVehicle(prompt, selectedPlaces, vehicle);
+    _addJsonSchemaRule(prompt, placeCount);
+
+    return prompt.toString();
+  }
+
+  String _buildSingleDestinationPrompt({
+    required String endLocation,
+    required List<Map<String, dynamic>> selectedPlaces,
+    int? durationDays,
+    double? budgetAmount,
+    List<String> vibeTags = const [],
+    String stayPreference = 'without',
+    DateTime? travelDate,
+    String currencyCode = 'INR',
+    String currencySymbol = '₹',
+  }) {
+    final isDayTrip = stayPreference == 'without' || durationDays == 1;
+    final placeCount = selectedPlaces.length;
+
+    final departureTimeText = travelDate == null
+        ? null
+        : '${travelDate.hour.toString().padLeft(2, '0')}:${travelDate.minute.toString().padLeft(2, '0')}';
+
+    final prompt = StringBuffer()
+      ..writeln(
+        'You are an elite city-break planner with deep local knowledge. Create a detailed, optimized timeline for exploring this destination.',
+      )
+      ..writeln();
+      
+    _addCurrencyRules(prompt, currencyCode, currencySymbol);
+
+    prompt
+      ..writeln()
+      ..writeln('CRITICAL RULES:')
+      ..writeln(
+        '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
+      )
+      ..writeln(
+        '2. This is a single-destination trip (city break). Group places logically by neighborhood or proximity each day to minimize criss-crossing the city. Favor walking or short local transit "drive" events between nearby places.',
+      )
+      ..writeln(
+        '3. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
+      )
+      ..writeln(
+        '4. You MAY only add "meal", "rest_break", "depart", "arrive", and "snack" events to fill the schedule. These are logistic stops, not new attractions.',
+      )
+      ..writeln(
+        '5. Estimate realistic travel times between places within the city, assuming local traffic and transit options.',
+      );
+
+    if (departureTimeText != null) {
+      prompt.writeln(
+        '6. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
+        'Set the first "depart" event time to exactly $departureTimeText unless unavoidable (+/- 15 minutes max). '
+        'Do not shift to early-morning defaults.',
+      );
+    } else {
+      prompt.writeln('6. Start the day around 08:00-09:00, finish exploring around 20:00-22:00.');
     }
 
-    if (vehicle != null) {
+    _addCrowdRules(prompt, travelDate, departureTimeText);
+    _addScheduleRules(prompt);
+
+    prompt.writeln(
+      '7. FUEL: This is a city trip, so inter-city fuel calculation is not needed. Set fuel_cost_estimate to null or 0.',
+    );
+
+    if (isDayTrip) {
+      prompt.writeln('8. DAY TRIP: No hotel/stay events.');
+    } else {
       prompt.writeln(
-        'Vehicle: ${vehicle['name']} (${vehicle['mileage_km_per_liter']} km/l)',
+        '8. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
       );
     }
 
-    prompt.writeln();
-    prompt.writeln(
-      'IMPORTANT: Provide a rich, detailed timeline. Include "photo_op", "hidden_gem", and "snack" events ONLY IF relevant to the $placeCount selected places or necessary for logistics. Use "road_info" to mention scenic segments (e.g. "Scenic ghat road", "Coastal stretch") during "drive" events. Keep subtitles and tips concise but engaging.',
-    );
-    prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
-    prompt.writeln(
-      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
-    );
+    if (!isDayTrip && (durationDays ?? 1) > 1) {
+      prompt.writeln(
+        'MULTI-DAY PLACES: Some places (amusement parks, large temple complexes, national parks, hill stations) '
+        'need a full day or more. If a selected place is known to require 4+ hours, set duration_minutes accordingly '
+        'and DO NOT rush it into a packed day. If the trip is long enough, split the visit across two days '
+        '(e.g. morning + next morning) with a hotel stay nearby. Add a subtitle note like "Full day recommended" '
+        'or "Continue from yesterday" for such places.',
+      );
+    }
+
+    if (vibeTags.isNotEmpty) {
+      prompt.writeln('9. VIBE: ${vibeTags.join(", ")}');
+    }
+    if (budgetAmount != null) {
+      prompt.writeln(
+        '10. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
+      );
+    }
+    
+    prompt.writeln('11. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, and "tolls" to 0. "total" must be the sum of these.');
+    
+    _addExtrasRules(prompt);
+
+    prompt
+      ..writeln()
+      ..writeln('Destination: $endLocation');
+
+    _addPlacesAndVehicle(prompt, selectedPlaces, null);
+    _addJsonSchemaRule(prompt, placeCount);
 
     return prompt.toString();
   }
@@ -288,20 +417,33 @@ class GeminiService {
     String currencyCode = 'INR',
     String currencySymbol = '₹',
   }) async* {
-    final promptStr = _buildPlanPrompt(
-      startLocation: startLocation,
-      endLocation: endLocation,
-      selectedPlaces: selectedPlaces,
-      route: route,
-      durationDays: durationDays,
-      budgetAmount: budgetAmount,
-      vehicle: vehicle,
-      vibeTags: vibeTags,
-      stayPreference: stayPreference,
-      travelDate: travelDate,
-      currencyCode: currencyCode,
-      currencySymbol: currencySymbol,
-    );
+    final isSingleDestination = startLocation == endLocation;
+    final promptStr = isSingleDestination
+        ? _buildSingleDestinationPrompt(
+            endLocation: endLocation,
+            selectedPlaces: selectedPlaces,
+            durationDays: durationDays,
+            budgetAmount: budgetAmount,
+            vibeTags: vibeTags,
+            stayPreference: stayPreference,
+            travelDate: travelDate,
+            currencyCode: currencyCode,
+            currencySymbol: currencySymbol,
+          )
+        : _buildRoadTripPrompt(
+            startLocation: startLocation,
+            endLocation: endLocation,
+            selectedPlaces: selectedPlaces,
+            route: route,
+            durationDays: durationDays,
+            budgetAmount: budgetAmount,
+            vehicle: vehicle,
+            vibeTags: vibeTags,
+            stayPreference: stayPreference,
+            travelDate: travelDate,
+            currencyCode: currencyCode,
+            currencySymbol: currencySymbol,
+          );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
     debugPrint(
@@ -389,20 +531,33 @@ class GeminiService {
     String currencyCode = 'INR',
     String currencySymbol = '₹',
   }) async {
-    final promptStr = _buildPlanPrompt(
-      startLocation: startLocation,
-      endLocation: endLocation,
-      selectedPlaces: selectedPlaces,
-      route: route,
-      durationDays: durationDays,
-      budgetAmount: budgetAmount,
-      vehicle: vehicle,
-      vibeTags: vibeTags,
-      stayPreference: stayPreference,
-      travelDate: travelDate,
-      currencyCode: currencyCode,
-      currencySymbol: currencySymbol,
-    );
+    final isSingleDestination = startLocation == endLocation;
+    final promptStr = isSingleDestination
+        ? _buildSingleDestinationPrompt(
+            endLocation: endLocation,
+            selectedPlaces: selectedPlaces,
+            durationDays: durationDays,
+            budgetAmount: budgetAmount,
+            vibeTags: vibeTags,
+            stayPreference: stayPreference,
+            travelDate: travelDate,
+            currencyCode: currencyCode,
+            currencySymbol: currencySymbol,
+          )
+        : _buildRoadTripPrompt(
+            startLocation: startLocation,
+            endLocation: endLocation,
+            selectedPlaces: selectedPlaces,
+            route: route,
+            durationDays: durationDays,
+            budgetAmount: budgetAmount,
+            vehicle: vehicle,
+            vibeTags: vibeTags,
+            stayPreference: stayPreference,
+            travelDate: travelDate,
+            currencyCode: currencyCode,
+            currencySymbol: currencySymbol,
+          );
 
     final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
     final timeoutSecs = 60 + (selectedPlaces.length * 3).clamp(0, 60);

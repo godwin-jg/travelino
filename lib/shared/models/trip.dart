@@ -60,6 +60,9 @@ class Trip extends Equatable {
     return aiItinerary != null && (timeline is! List || timeline.isNotEmpty);
   }
 
+  /// Whether this trip is a single-destination city stay rather than a road trip.
+  bool get isSingleDestination => startLat == endLat && startLng == endLng;
+
   /// UI-safe status. A trip with a persisted AI plan is ready even if older
   /// rows still have the raw DB status `draft`.
   String get effectiveStatus =>

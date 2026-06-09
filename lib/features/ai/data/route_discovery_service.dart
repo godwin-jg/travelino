@@ -133,6 +133,19 @@ class RouteDiscoveryService {
         ...?_vibeExtraTypes[tag],
     }.toList();
 
+    final isSingleDestination = origin.latitude == destination.latitude &&
+        origin.longitude == destination.longitude;
+
+    if (isSingleDestination) {
+      return _discoverRadial(
+        destination: destination,
+        effectiveTypes: effectiveTypes,
+        vibeTags: vibeTags,
+        onPlaceDiscovered: onPlaceDiscovered,
+        onProbeProgress: onProbeProgress,
+      );
+    }
+
     final directionsResult = await _directions.getDirections(
       origin: origin,
       destination: destination,
@@ -240,6 +253,71 @@ class RouteDiscoveryService {
     // pre-decided and fought the Google Maps-style "tap to add" mental model.)
 
     return RouteDiscoveryResult(routes: routes, places: places);
+  }
+
+  Future<RouteDiscoveryResult> _discoverRadial({
+    required LatLng destination,
+    required List<String> effectiveTypes,
+    required List<String> vibeTags,
+    void Function(DiscoveredPlace place)? onPlaceDiscovered,
+    void Function(int done, int total)? onProbeProgress,
+  }) async {
+    // Create a dummy RouteOption so the rest of the app doesn't break
+    final dummyRoute = RouteOption(
+      index: 0,
+      polylinePoints: [destination],
+      distance: '0 km',
+      duration: '0 mins',
+      summary: 'City Stay',
+      distanceKm: 0.0,
+      durationMinutes: 0,
+    );
+
+    final placeMap = <String, DiscoveredPlace>{};
+    final tasks = <Future<void> Function()>[];
+    
+    // We do one central probe, or a few concentric ones.
+    // For 30km radius, max radius for Nearby Search is 50000 (50km).
+    // So one probe at the center with 30000 radius is perfect.
+    final probe = destination;
+    final radius = 30000.0;
+    
+    var probesDone = 0;
+    final probesTotal = effectiveTypes.length;
+    onProbeProgress?.call(0, probesTotal);
+
+    for (final searchType in effectiveTypes) {
+      tasks.add(() async {
+        try {
+          final results = await _places.searchNearby(
+            lat: probe.latitude,
+            lng: probe.longitude,
+            radius: radius,
+            category: searchType,
+            maxPages: 2,
+          );
+          for (final place in results) {
+            _processPlace(place, dummyRoute, placeMap, onPlaceDiscovered);
+          }
+        } catch (_) {
+          // ignore
+        } finally {
+          probesDone++;
+          onProbeProgress?.call(probesDone, probesTotal);
+        }
+      });
+    }
+
+    await _runBounded(tasks, _maxConcurrentRequests);
+
+    final places = _rankAndBalancePlaces(
+      placeMap.values.toList(),
+      vibeTags: vibeTags,
+      origin: destination,
+      destination: destination,
+    );
+
+    return RouteDiscoveryResult(routes: [dummyRoute], places: places);
   }
 
   /// Rank everything that survived filtering by composite score, then trim

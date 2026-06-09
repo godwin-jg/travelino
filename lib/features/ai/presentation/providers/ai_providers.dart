@@ -9,6 +9,7 @@ import 'package:travelino/features/trip/presentation/providers/trip_providers.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/core/services/places_service.dart';
 
 /// Whether the plan is still streaming from Gemini.
 final isPlanStreamingProvider =
@@ -36,12 +37,33 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
     _ref.read(isPlanStreamingProvider(_tripId).notifier).state = true;
 
     try {
+      final placesService = _ref.read(placesServiceProvider);
+      
+      // Fetch opening hours for selected places concurrently
+      final enrichedPlacesFutures = selectedPlaces.map((dp) async {
+        try {
+          final details = await placesService.getPlaceDetails(placeId: dp.placeId);
+          final openingHours = details['opening_hours'];
+          if (openingHours != null && openingHours['weekday_text'] != null) {
+            final weekdayText = (openingHours['weekday_text'] as List)
+                .map((e) => e.toString())
+                .toList();
+            return dp.copyWith(openingHoursText: weekdayText);
+          }
+        } catch (e) {
+          // Fallback gracefully without throwing
+          return dp;
+        }
+        return dp;
+      });
+      final enrichedPlaces = await Future.wait(enrichedPlacesFutures);
+
       final stream = _repository.generatePlanStream(
         trip: trip,
         stops: stops,
         vehicle: vehicle,
         route: route,
-        selectedPlaces: selectedPlaces,
+        selectedPlaces: enrichedPlaces,
         vibeTags: vibeTags,
       );
 
