@@ -130,7 +130,7 @@ class _PlanTemplateDetailScreenState
     }
 
     final currency = currencySymbol(template.currency);
-    final currencyCode = template.currency ?? 'INR';
+    final currencyCode = template.currency ?? 'USD';
     final totalCost = (itinerary['total_cost_estimate'] as num?)?.round();
 
     return BackToFallback(

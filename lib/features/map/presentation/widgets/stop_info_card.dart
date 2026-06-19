@@ -14,8 +14,8 @@ class StopInfoCard extends ConsumerWidget {
     required this.onGetDetails,
     required this.onDismiss,
     this.onToggleFavorite,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final Stop stop;

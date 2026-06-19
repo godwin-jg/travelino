@@ -22,8 +22,8 @@ class PlanTimelineCard extends StatelessWidget {
     required this.isLast,
     this.day,
     this.isFirstInDay = false,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final String time;

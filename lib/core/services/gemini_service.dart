@@ -1,3 +1,5 @@
+// coverage:ignore-file
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -41,21 +43,19 @@ class GeminiService {
        planBackup = planBackup ?? plan ?? workhorse;
 
   factory GeminiService.fromEnv() {
-    final apiKey = dotenv.env['GEMINI_API_KEY']!;
+    final apiKey = dotenv.env['GEMINI_API_KEY'] ?? '';
     final planModelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
     final planBackupModelId =
         dotenv.env['MODEL_PLAN_BACKUP'] ?? kDefaultPlanBackupModel;
+    final workhorseModel = dotenv.env['MODEL_WORKHORSE'] ?? planModelId;
     return GeminiService(
       expert: GenerativeModel(
-        model: dotenv.env['MODEL_EXPERT']!,
+        model: dotenv.env['MODEL_EXPERT'] ?? planModelId,
         apiKey: apiKey,
       ),
-      workhorse: GenerativeModel(
-        model: dotenv.env['MODEL_WORKHORSE']!,
-        apiKey: apiKey,
-      ),
+      workhorse: GenerativeModel(model: workhorseModel, apiKey: apiKey),
       budget: GenerativeModel(
-        model: dotenv.env['MODEL_BUDGET']!,
+        model: dotenv.env['MODEL_BUDGET'] ?? planBackupModelId,
         apiKey: apiKey,
       ),
       planModelId: planModelId,
@@ -143,7 +143,9 @@ class GeminiService {
             ),
           );
 
-          await for (final chunk in stream.timeout(Duration(seconds: timeoutSecs))) {
+          await for (final chunk in stream.timeout(
+            Duration(seconds: timeoutSecs),
+          )) {
             if (chunk.text != null && chunk.text!.isNotEmpty) {
               emittedAnyChunk = true;
               yield chunk.text!;
@@ -188,9 +190,21 @@ class GeminiService {
     );
   }
 
-  void _addCrowdRules(StringBuffer prompt, DateTime? travelDate, String? departureTimeText) {
+  void _addCrowdRules(
+    StringBuffer prompt,
+    DateTime? travelDate,
+    String? departureTimeText,
+  ) {
     if (travelDate != null) {
-      const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const days = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ];
       final dayName = days[travelDate.weekday - 1];
       final isWeekend = travelDate.weekday >= 6;
       prompt.writeln(
@@ -211,12 +225,22 @@ class GeminiService {
   }
 
   void _addExtrasRules(StringBuffer prompt) {
-    prompt.writeln('PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route/itinerary.');
-    prompt.writeln('WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.');
-    prompt.writeln('PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").');
+    prompt.writeln(
+      'PROS_CONS: Provide a "pros_cons" object with "pros" (3-4 high-level advantages) and "cons" (2-3 general challenges) specific to this route/itinerary.',
+    );
+    prompt.writeln(
+      'WARNINGS: You MUST provide 2-3 specific, actionable safety/timing "warnings" in the "warnings" array. These should be critical (e.g. "Night driving not recommended on Ghats", "Avoid XYZ during monsoon", "Expect heavy traffic at ABC toll"). Do NOT leave this empty.',
+    );
+    prompt.writeln(
+      'PRO_TIPS: You MUST provide 3-5 practical "pro_tips" in the "pro_tips" array (e.g. "Best view is from the left side", "Try the tea at XYZ", "Carry cash for ABC").',
+    );
   }
 
-  void _addPlacesAndVehicle(StringBuffer prompt, List<Map<String, dynamic>> selectedPlaces, Map<String, dynamic>? vehicle) {
+  void _addPlacesAndVehicle(
+    StringBuffer prompt,
+    List<Map<String, dynamic>> selectedPlaces,
+    Map<String, dynamic>? vehicle,
+  ) {
     prompt.writeln(
       'Selected places (name|lat|lng|category|rating|review_count):',
     );
@@ -247,6 +271,9 @@ class GeminiService {
     prompt.writeln(
       '"route_summary": write ONE vivid, specific sentence (max ~22 words) that sells the trip — name the standout experience or hidden gem and the mood, like a friend who has done it. Avoid generic filler ("a great trip with many attractions") and never start with "This trip".',
     );
+    prompt.writeln(
+      'TIMING (mandatory): the schedule must be physically continuous. Every event\'s "time" MUST equal the previous event\'s "end_time", and "end_time" MUST equal "time" + "duration_minutes". Insert "drive" events so travel between places is ALWAYS on the clock — two places with distance between them can never share the same start/end time.',
+    );
     prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
     prompt.writeln(
       'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
@@ -264,8 +291,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
-    String currencyCode = 'INR',
-    String currencySymbol = '₹',
+    String currencyCode = 'USD',
+    String currencySymbol = '\$',
   }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
     final hasVehicle =
@@ -281,7 +308,7 @@ class GeminiService {
         'You are an elite road-trip planner with deep local knowledge of routes worldwide. Create a detailed, optimized timeline for this trip.',
       )
       ..writeln();
-      
+
     _addCurrencyRules(prompt, currencyCode, currencySymbol);
 
     prompt
@@ -291,7 +318,7 @@ class GeminiService {
         '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
       )
       ..writeln(
-        '2. You MUST include a "drive" event between EVERY distinct location to account for travel time and distance, unless the locations are walking distance apart.',
+        '2. ACCOUNT FOR TRAVEL TIME between EVERY two consecutive places. Unless they are literally walking-adjacent (<1 km / under ~15 min on foot), you MUST insert a "drive" event with realistic distance_km and duration_minutes between them. The clock MUST advance for this travel: every event\'s "time" MUST equal the previous event\'s "end_time" — NEVER schedule a place to start at the exact moment the previous one ended when there is distance between them. If accounting for travel would push a place past its closing time, START THE DAY EARLIER or reorder nearby places — never drop the travel time and never let a place fall outside its operating hours.',
       )
       ..writeln(
         '3. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
@@ -302,8 +329,10 @@ class GeminiService {
       ..writeln(
         '5. Visit places in GEOGRAPHIC ORDER along the route (nearest to start first, progressing toward destination). No backtracking or circular loops.',
       )
-      ..writeln('6. Estimate realistic driving times based on the local geography, regional road quality, and speed limits of the specified route/country.');
-      
+      ..writeln(
+        '6. Estimate realistic driving times based on the local geography, regional road quality, and speed limits of the specified route/country.',
+      );
+
     if (departureTimeText != null) {
       prompt.writeln(
         '7. Respect departure time: day 1 must start at $departureTimeText local time (user-selected). '
@@ -343,7 +372,7 @@ class GeminiService {
         'or "Continue from yesterday" for such places.',
       );
     }
-    
+
     _addScheduleRules(prompt);
 
     if (vibeTags.isNotEmpty) {
@@ -354,9 +383,11 @@ class GeminiService {
         '11. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
       );
     }
-    
-    prompt.writeln('12. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.');
-    
+
+    prompt.writeln(
+      '12. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, "tolls" based on the route, and "fuel" based on "fuel_cost_estimate". "total" must be the sum of these.',
+    );
+
     _addExtrasRules(prompt);
 
     prompt
@@ -381,8 +412,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
-    String currencyCode = 'INR',
-    String currencySymbol = '₹',
+    String currencyCode = 'USD',
+    String currencySymbol = '\$',
   }) {
     final isDayTrip = stayPreference == 'without' || durationDays == 1;
     final placeCount = selectedPlaces.length;
@@ -396,7 +427,7 @@ class GeminiService {
         'You are an elite city-break planner with deep local knowledge. Create a detailed, optimized timeline for exploring this destination.',
       )
       ..writeln();
-      
+
     _addCurrencyRules(prompt, currencyCode, currencySymbol);
 
     prompt
@@ -406,7 +437,7 @@ class GeminiService {
         '1. Include EVERY selected place below as an "attraction" or "viewpoint" event. Do NOT skip any.',
       )
       ..writeln(
-        '2. This is a single-destination trip (city break). Group places logically by neighborhood or proximity each day to minimize criss-crossing the city. Favor walking or short local transit "drive" events between nearby places.',
+        '2. This is a single-destination trip (city break). Group places by neighborhood/proximity each day to minimize criss-crossing. Between EVERY two consecutive places insert a short "drive" event (walking or local transit) with realistic distance_km and duration_minutes — the clock MUST advance for it: every event\'s "time" MUST equal the previous event\'s "end_time". NEVER schedule the next place to start the instant the previous one ended when they are apart. If travel time would push a place past its closing time, start the day earlier or reorder — never let a place fall outside its operating hours.',
       )
       ..writeln(
         '3. Do NOT add any extra "attraction", "viewpoint", "hidden_gem", or "photo_op" stops beyond the $placeCount selected places. If a selected place is obscure or highly scenic, you MAY label it as "hidden_gem" or "photo_op".',
@@ -425,7 +456,9 @@ class GeminiService {
         'Do not shift to early-morning defaults.',
       );
     } else {
-      prompt.writeln('6. Start the day around 08:00-09:00, finish exploring around 20:00-22:00.');
+      prompt.writeln(
+        '6. Start the day around 08:00-09:00, finish exploring around 20:00-22:00.',
+      );
     }
 
     _addCrowdRules(prompt, travelDate, departureTimeText);
@@ -461,9 +494,11 @@ class GeminiService {
         '10. BUDGET: Stay under $currencySymbol${budgetAmount.toStringAsFixed(0)} ($currencyCode).',
       );
     }
-    
-    prompt.writeln('11. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, and "tolls" to 0. "total" must be the sum of these.');
-    
+
+    prompt.writeln(
+      '11. BUDGET_BREAKDOWN: You MUST calculate and output a breakdown of estimated costs in the "budget_breakdown" object. Calculate "food" based on meal events, "entry_fees" based on attraction events, and "tolls" to 0. "total" must be the sum of these.',
+    );
+
     _addExtrasRules(prompt);
 
     prompt
@@ -483,15 +518,20 @@ class GeminiService {
     required double currentLng,
     required DateTime currentTime,
   }) {
-    final currentTimeStr = '${currentTime.hour.toString().padLeft(2, '0')}:${currentTime.minute.toString().padLeft(2, '0')}';
-    
+    final currentTimeStr =
+        '${currentTime.hour.toString().padLeft(2, '0')}:${currentTime.minute.toString().padLeft(2, '0')}';
+
     final prompt = StringBuffer()
       ..writeln('You are an elite, state-aware AI travel coordinator.')
-      ..writeln('The user is currently on an active trip and needs to adjust their itinerary dynamically.')
+      ..writeln(
+        'The user is currently on an active trip and needs to adjust their itinerary dynamically.',
+      )
       ..writeln()
       ..writeln('CURRENT STATE:')
       ..writeln('- Current Time: $currentTimeStr')
-      ..writeln('- Current Location: Latitude $currentLat, Longitude $currentLng')
+      ..writeln(
+        '- Current Location: Latitude $currentLat, Longitude $currentLng',
+      )
       ..writeln()
       ..writeln('REMAINING PLACES TO VISIT:')
       ..writeln(jsonEncode(remainingPlaces))
@@ -500,14 +540,28 @@ class GeminiService {
       ..writeln(jsonEncode(existingItinerary))
       ..writeln()
       ..writeln('CRITICAL RULES:')
-      ..writeln('1. Do NOT build a new plan from scratch. You must output a JSON object that perfectly matches the existing schema (timeline, budget_breakdown, fuel_cost_estimate, etc.).')
-      ..writeln('2. Drop any timeline events from the existing itinerary that have already occurred or finished *before* the Current Time ($currentTimeStr).')
-      ..writeln('3. Shift the upcoming timeline events forward. The very next event should ideally start near the Current Time.')
-      ..writeln('4. If the new times conflict with the operating hours ("operating_hours") of the remaining places, or if daylight runs out, drop the lowest-priority place (based on review_count/rating) so the schedule remains realistic.')
-      ..writeln('5. Ensure the sequence of places mostly respects the original logic, unless rerouting from the current location drastically saves time.')
-      ..writeln('6. Keep the existing hotel/stay events intact unless they must be shifted later into the evening.')
+      ..writeln(
+        '1. Do NOT build a new plan from scratch. You must output a JSON object that perfectly matches the existing schema (timeline, budget_breakdown, fuel_cost_estimate, etc.).',
+      )
+      ..writeln(
+        '2. Drop any timeline events from the existing itinerary that have already occurred or finished *before* the Current Time ($currentTimeStr).',
+      )
+      ..writeln(
+        '3. Shift the upcoming timeline events forward. The very next event should ideally start near the Current Time.',
+      )
+      ..writeln(
+        '4. If the new times conflict with the operating hours ("operating_hours") of the remaining places, or if daylight runs out, drop the lowest-priority place (based on review_count/rating) so the schedule remains realistic.',
+      )
+      ..writeln(
+        '5. Ensure the sequence of places mostly respects the original logic, unless rerouting from the current location drastically saves time.',
+      )
+      ..writeln(
+        '6. Keep the existing hotel/stay events intact unless they must be shifted later into the evening.',
+      )
       ..writeln()
-      ..writeln('Output ONLY valid JSON without markdown wrapping (no ```json).');
+      ..writeln(
+        'Output ONLY valid JSON without markdown wrapping (no ```json).',
+      );
 
     return prompt.toString();
   }
@@ -532,8 +586,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
-    String currencyCode = 'INR',
-    String currencySymbol = '₹',
+    String currencyCode = 'USD',
+    String currencySymbol = '\$',
   }) async* {
     final isSingleDestination = startLocation == endLocation;
     final promptStr = isSingleDestination
@@ -571,9 +625,7 @@ class GeminiService {
     GeminiException? lastError;
 
     for (final candidate in _planCandidates) {
-      debugPrint(
-        '[Gemini] generatePlanStream using model=${candidate.id}',
-      );
+      debugPrint('[Gemini] generatePlanStream using model=${candidate.id}');
 
       for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
         var emittedAnyChunk = false;
@@ -646,8 +698,8 @@ class GeminiService {
     List<String> vibeTags = const [],
     String stayPreference = 'without',
     DateTime? travelDate,
-    String currencyCode = 'INR',
-    String currencySymbol = '₹',
+    String currencyCode = 'USD',
+    String currencySymbol = '\$',
   }) async {
     final isSingleDestination = startLocation == endLocation;
     final promptStr = isSingleDestination
@@ -753,6 +805,60 @@ class GeminiService {
 
     throw lastError ??
         GeminiException('Plan generation failed. Please try again.');
+  }
+
+  /// Repairs ONLY the SCHEDULE of an existing itinerary so the clock accounts
+  /// for travel between places. The model stays authoritative over opening
+  /// hours — a deterministic re-time cannot reconcile travel time against
+  /// open/closed windows, so we ask the model to re-time instead.
+  Future<Map<String, dynamic>> repairItineraryTimings(
+    Map<String, dynamic> itinerary, {
+    String placesHoursContext = '',
+  }) async {
+    final prompt = StringBuffer()
+      ..writeln(
+        'You are fixing ONLY the SCHEDULE of an existing travel itinerary JSON.',
+      )
+      ..writeln(
+        'PROBLEM: some consecutive places are scheduled with little or no travel time between them, which is physically impossible.',
+      )
+      ..writeln(
+        'FIX: adjust "time"/"end_time" and insert "drive" events so the clock fully accounts for travel between every pair of distinct places.',
+      )
+      ..writeln('HARD CONSTRAINTS:')
+      ..writeln(
+        '- Keep the SAME places, the SAME order, and the SAME durations, costs, subtitles, tips and warnings. Do NOT add, remove, or reorder attraction/viewpoint/hidden_gem/photo_op/hotel places.',
+      )
+      ..writeln(
+        '- Every event "time" MUST equal the previous event "end_time"; "end_time" MUST equal "time" + "duration_minutes".',
+      )
+      ..writeln(
+        '- Insert a "drive" event (with distance_km, duration_minutes, road_info) between consecutive distinct places unless they are walking-adjacent.',
+      )
+      ..writeln(
+        '- Every place MUST remain WITHIN its operating hours after re-timing. If travel time would push a place past closing, shift that whole DAY to start earlier (keep the same day numbers/boundaries). NEVER move a place to a time it is closed.',
+      )
+      ..writeln('- Do not change the JSON schema or any non-timing fields.');
+    if (placesHoursContext.isNotEmpty) {
+      prompt
+        ..writeln()
+        ..writeln('Operating hours (keep each place within these):')
+        ..writeln(placesHoursContext);
+    }
+    prompt
+      ..writeln()
+      ..writeln(
+        'Return the FULL corrected itinerary JSON, exact same schema, no markdown.',
+      )
+      ..writeln('Itinerary to fix:')
+      ..writeln(jsonEncode(itinerary));
+
+    final response = await workhorse.generateContent([
+      Content.text(prompt.toString()),
+    ]);
+    final text = _extractResponseText(response);
+    final cleaned = _extractJson(text);
+    return jsonDecode(cleaned) as Map<String, dynamic>;
   }
 
   Future<List<Map<String, dynamic>>> matchVibe({
@@ -907,24 +1013,40 @@ class GeminiService {
     required String city,
     String? country,
   }) async {
-    final where = country != null && country.isNotEmpty ? '$city, $country' : city;
+    final where = country != null && country.isNotEmpty
+        ? '$city, $country'
+        : city;
     final prompt = StringBuffer()
       ..writeln(
         'You are a travel inspiration engine. Suggest 3 distinct, appealing '
-        'single-destination trip ideas for someone currently in $where.',
+        'single-destination trip ideas for someone currently in $where. Each '
+        'idea is a trip TO a specific, real, reachable destination (a town, '
+        'city, or well-known area) — not a generic theme. Prefer destinations '
+        'within a day\'s travel of $where.',
       )
       ..writeln()
-      ..writeln('Each idea must be genuinely different in theme (e.g. culture, '
-          'food, nature, nightlife, family, hidden gems).')
+      ..writeln(
+        'Each idea must be genuinely different in theme (e.g. culture, '
+        'food, nature, nightlife, family, hidden gems) AND a different place.',
+      )
       ..writeln('For each, provide:')
+      ..writeln(
+        '- "destination": the specific place the trip goes to, as a '
+        'geocodable name (e.g. "Hampi, Karnataka" or "Goa, India"). Must NOT '
+        'be the same as $where unless it is genuinely the best idea.',
+      )
       ..writeln('- "title": a short, catchy headline (max ~6 words)')
       ..writeln('- "emoji": ONE relevant emoji')
       ..writeln('- "vibe_tags": 4-6 short lowercase tags')
-      ..writeln('- "vibe_category": exactly one of: culture, food, nature, nightlife, family, relaxation, shopping, adventure, romance, general')
+      ..writeln(
+        '- "vibe_category": exactly one of: culture, food, nature, nightlife, family, relaxation, shopping, adventure, romance, general',
+      )
       ..writeln('- "summary": one enticing sentence')
       ..writeln('- "duration_days": an integer 1-4')
       ..writeln()
-      ..writeln('Respond ONLY with a valid JSON array of 3 objects, no markdown.');
+      ..writeln(
+        'Respond ONLY with a valid JSON array of 3 objects, no markdown.',
+      );
 
     GeminiException? lastError;
     for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {

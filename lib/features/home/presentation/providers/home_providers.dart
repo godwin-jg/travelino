@@ -4,8 +4,10 @@ import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/services/unsplash_service.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
+import 'package:travelino/features/journal/data/journal_repository.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
+import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/shared/models/trip.dart';
 
 final recentTripsProvider = FutureProvider<List<Trip>>((ref) async {
@@ -81,6 +83,61 @@ final allTripPhotosProvider = FutureProvider<List<PlacePhoto>>((ref) async {
     }
   }
   return photos;
+});
+
+// ---------------------------------------------------------------------------
+// Journal memories — powers the home carousel and the /memories screen
+// ---------------------------------------------------------------------------
+
+typedef JournalMemory = ({
+  JournalEntry entry,
+  String tripId,
+  String tripTitle,
+});
+
+typedef TripMemories = ({
+  Trip trip,
+  List<JournalEntry> entries,
+});
+
+/// Fetches up to 15 recent journal entries (with photos or text) across all
+/// trips, newest first. Used by the home "Your memories" carousel.
+final recentJournalMemoriesProvider = FutureProvider<List<JournalMemory>>((ref) async {
+  final trips = await ref.watch(recentTripsProvider.future);
+  final repo = ref.watch(journalRepositoryProvider);
+  final List<JournalMemory> memories = [];
+  for (final trip in trips) {
+    if (memories.length >= 20) break;
+    final entries = await repo.getEntriesForTrip(trip.id);
+    final title = trip.title ??
+        '${trip.startLocationName} → ${trip.endLocationName}';
+    for (final e in entries) {
+      final hasPhoto = e.entryType == 'photo' && e.photoUrl != null;
+      final hasText = e.content != null && e.content!.isNotEmpty;
+      if (hasPhoto || hasText) {
+        memories.add((entry: e, tripId: trip.id, tripTitle: title));
+      }
+    }
+  }
+  memories.sort((a, b) => b.entry.recordedAt.compareTo(a.entry.recordedAt));
+  return memories.take(15).toList();
+});
+
+/// All trips that have at least one journal entry, grouped and sorted newest
+/// trip first. Used by MemoriesScreen.
+final memoriesByTripProvider = FutureProvider<List<TripMemories>>((ref) async {
+  final trips = await ref.watch(recentTripsProvider.future);
+  final repo = ref.watch(journalRepositoryProvider);
+  final List<TripMemories> result = [];
+  for (final trip in trips) {
+    final entries = await repo.getEntriesForTrip(trip.id);
+    final rich = entries.where((e) {
+      if (e.entryType == 'photo') return e.photoUrl != null;
+      return e.content != null && e.content!.isNotEmpty;
+    }).toList();
+    if (rich.isNotEmpty) result.add((trip: trip, entries: rich));
+  }
+  return result;
 });
 
 /// Dynamically resolves a high-quality homepage hero image matching either the searched

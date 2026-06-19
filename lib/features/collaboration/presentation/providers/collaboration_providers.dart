@@ -7,25 +7,31 @@ import 'package:travelino/shared/models/trip_collaborator.dart';
 
 final collaboratorsProvider =
     FutureProvider.family<List<TripCollaborator>, String>((ref, tripId) {
-  return ref.watch(collaborationRepositoryProvider).getCollaborators(tripId);
-});
+      return ref
+          .watch(collaborationRepositoryProvider)
+          .getCollaborators(tripId);
+    });
 
 final collaboratorProfilesProvider =
     FutureProvider.family<Map<String, Profile>, String>((ref, tripId) async {
-  final collaborators = await ref.watch(collaboratorsProvider(tripId).future);
-  return ref
-      .watch(collaborationRepositoryProvider)
-      .getCollaboratorProfiles(collaborators);
-});
+      final collaborators = await ref.watch(
+        collaboratorsProvider(tripId).future,
+      );
+      return ref
+          .watch(collaborationRepositoryProvider)
+          .getCollaboratorProfiles(collaborators);
+    });
 
-final tripByShareCodeProvider =
-    FutureProvider.family<Trip?, String>((ref, code) {
+final tripByShareCodeProvider = FutureProvider.family<Trip?, String>((
+  ref,
+  code,
+) {
   return ref.watch(collaborationRepositoryProvider).findTripByShareCode(code);
 });
 
 class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
   CollaborationNotifier(this._repository, this._ref)
-      : super(const AsyncData(null));
+    : super(const AsyncData(null));
 
   final CollaborationRepository _repository;
   final Ref _ref;
@@ -77,12 +83,26 @@ class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
       rethrow;
     }
   }
+
+  Future<TripCollaborator?> joinTripByShareCode(String code) async {
+    state = const AsyncLoading();
+    try {
+      final collaborator = await _repository.joinTripByShareCode(code);
+      state = const AsyncData(null);
+      _ref.invalidate(collaboratorsProvider(collaborator.tripId));
+      _ref.invalidate(tripByShareCodeProvider(code));
+      return collaborator;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
+  }
 }
 
 final collaborationNotifierProvider =
     StateNotifierProvider<CollaborationNotifier, AsyncValue<void>>((ref) {
-  return CollaborationNotifier(
-    ref.watch(collaborationRepositoryProvider),
-    ref,
-  );
-});
+      return CollaborationNotifier(
+        ref.watch(collaborationRepositoryProvider),
+        ref,
+      );
+    });

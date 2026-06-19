@@ -13,8 +13,8 @@ class RouteSummaryCard extends ConsumerStatefulWidget {
     required this.routes,
     required this.selectedStops,
     this.primaryAction,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final List<RouteInfo> routes;

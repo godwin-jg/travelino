@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/services/gemini_service.dart';
 import 'package:travelino/core/services/geocoding_service.dart';
+import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/services/unsplash_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
@@ -64,25 +65,37 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
       country: city.country,
     );
     debugPrint('[dynamicTeasersProvider] Gemini returned ${raw.length} raw teaser models.');
-    final currency = currencyForCountry(city.country);
-    final teasers = raw
-        .map((m) => PlanTeaser.fromGemini(m).withContext(
-              cityName: city.name,
-              cityLat: city.lat,
-              cityLng: city.lng,
-              currency: currency,
-            ))
-        .where((t) => t.title.isNotEmpty)
-        .toList();
+    final places = ref.watch(placesServiceProvider);
+    final geocoding = ref.watch(geocodingServiceProvider);
 
-    debugPrint('[dynamicTeasersProvider] Fetching Unsplash images for ${teasers.length} teasers...');
-    // Fetch Unsplash photos concurrently
+    // Each idea names its own destination — resolve that to real coordinates
+    // (so tapping "Hampi" plans Hampi, not the user's city) and fetch an image,
+    // all concurrently. Resolution falls back to the current city on failure.
+    final rawModels = raw
+        .map(PlanTeaser.fromGemini)
+        .where((t) => t.title.isNotEmpty && t.cityName.isNotEmpty)
+        .toList();
+    debugPrint('[dynamicTeasersProvider] Resolving ${rawModels.length} destinations...');
+
     final populatedTeasers = await Future.wait(
-      teasers.map((t) async {
-        final query = '${t.cityName} ${t.vibeCategory}';
+      rawModels.map((t) async {
+        final loc = await _resolveDestination(
+          places,
+          geocoding,
+          t.cityName,
+          fallback: city,
+        );
+        final withCtx = t.withContext(
+          cityName: t.cityName,
+          cityLat: loc.lat,
+          cityLng: loc.lng,
+          currency: currencyForCountry(loc.country),
+        );
+        final query = '${withCtx.cityName} ${withCtx.vibeCategory}';
         final imageUrl = await unsplash.getRandomPhotoUrl(query: query);
-        debugPrint('  - Query: "$query" -> Image: $imageUrl');
-        return t.copyWith(imageUrl: imageUrl);
+        debugPrint(
+            '  - "${withCtx.cityName}" -> (${loc.lat}, ${loc.lng}) image: $imageUrl');
+        return withCtx.copyWith(imageUrl: imageUrl);
       }),
     );
 
@@ -96,3 +109,35 @@ final dynamicTeasersProvider = FutureProvider<List<PlanTeaser>>((ref) async {
     return const [];
   }
 });
+
+/// Resolves a free-text destination (e.g. "Hampi, Karnataka") to coordinates
+/// and a country code via Places autocomplete → details, then a reverse
+/// geocode for the country. Falls back to the user's current city when any
+/// step fails, so a teaser always builds *something* rather than erroring.
+Future<({double lat, double lng, String? country})> _resolveDestination(
+  PlacesService places,
+  GeocodingService geocoding,
+  String destination, {
+  required CurrentCity fallback,
+}) async {
+  try {
+    final predictions = await places.autocomplete(query: destination);
+    final placeId =
+        predictions.isNotEmpty ? predictions.first['place_id'] as String? : null;
+    if (placeId != null) {
+      final details = await places.getPlaceDetails(placeId: placeId);
+      final loc = (details['geometry'] as Map<String, dynamic>?)?['location']
+          as Map<String, dynamic>?;
+      final lat = (loc?['lat'] as num?)?.toDouble();
+      final lng = (loc?['lng'] as num?)?.toDouble();
+      if (lat != null && lng != null) {
+        final country = await geocoding.countryCodeForCoordinates(lat, lng);
+        return (lat: lat, lng: lng, country: country ?? fallback.country);
+      }
+    }
+  } catch (e) {
+    debugPrint(
+        '[dynamicTeasersProvider] destination resolve failed for "$destination": $e');
+  }
+  return (lat: fallback.lat, lng: fallback.lng, country: fallback.country);
+}

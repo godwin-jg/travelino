@@ -7,8 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Geocoding. Used to infer the trip's currency from its start location.
 class GeocodingService {
   GeocodingService({Dio? dio})
-      : _dio = dio ?? Dio(),
-        _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY']!;
+    : _dio = dio ?? Dio(),
+      _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
 
   final Dio _dio;
   final String _apiKey;
@@ -27,8 +27,7 @@ class GeocodingService {
   /// (`lat`, `lng`), or null on failure. Best-effort: callers should fall
   /// back to the profile currency when this returns null.
   Future<String?> countryCodeForCoordinates(double lat, double lng) async {
-    final cacheKey =
-        '${lat.toStringAsFixed(0)}_${lng.toStringAsFixed(0)}';
+    final cacheKey = '${lat.toStringAsFixed(0)}_${lng.toStringAsFixed(0)}';
     if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
 
     try {
@@ -79,10 +78,7 @@ class GeocodingService {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         _baseUrl,
-        queryParameters: {
-          'latlng': '$lat,$lng',
-          'key': _apiKey,
-        },
+        queryParameters: {'latlng': '$lat,$lng', 'key': _apiKey},
       );
       final results = response.data?['results'] as List? ?? [];
       for (final type in preferred) {

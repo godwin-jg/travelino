@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:ui';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,10 +43,19 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   String _searchQuery = '';
   String? _activeCategory;
   final _sheetController = DraggableScrollableController();
+  final _showScrollToTop = ValueNotifier<bool>(false);
   GoogleMapController? _mapController;
   // Local mutable copy of the trip — lets the capacity-warning sheet bump
   // the duration in place without bouncing the user back to preferences.
   late Trip _trip = widget.trip;
+
+  // Radius for the discovery circle (single-destination trips only).
+  // _pendingRadiusKm is what the circle visually shows; _activeRadiusKm is
+  // what the last discovery run used. They diverge while the user is
+  // adjusting — a "Rediscover" pill appears to commit the new value.
+  double _pendingRadiusKm = 25.0;
+  double _activeRadiusKm = 25.0;
+  static const _radiusPresets = [25.0, 50.0, 100.0];
 
   static const _routeColors = [
     AppTheme.limeGreen,
@@ -74,20 +85,37 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
     ref.read(routeDiscoveryProvider(widget.trip.id).notifier).clear();
     _mapController?.dispose();
+    _showScrollToTop.dispose();
     super.dispose();
+  }
+
+  bool get _isSingleDestination =>
+      widget.trip.startLat == widget.trip.endLat &&
+      widget.trip.startLng == widget.trip.endLng;
+
+  /// Haversine distance in km between two LatLng points.
+  double _haversineKm(LatLng a, LatLng b) {
+    const r = 6371.0;
+    final dLat = (b.latitude - a.latitude) * math.pi / 180.0;
+    final dLng = (b.longitude - a.longitude) * math.pi / 180.0;
+    final lat1 = a.latitude * math.pi / 180.0;
+    final lat2 = b.latitude * math.pi / 180.0;
+    final sinDLat = math.sin(dLat / 2);
+    final sinDLng = math.sin(dLng / 2);
+    final x = sinDLat * sinDLat +
+        sinDLng * sinDLng * math.cos(lat1) * math.cos(lat2);
+    return r * 2 * math.atan2(math.sqrt(x), math.sqrt(1 - x));
   }
 
   void _fitBounds(RouteDiscoveryResult result, int index) {
     if (_mapController == null || result.routes.isEmpty) return;
 
-    final isSingleDestination = widget.trip.startLat == widget.trip.endLat &&
-        widget.trip.startLng == widget.trip.endLng;
-
-    if (isSingleDestination) {
+    if (_isSingleDestination) {
       final center = LatLng(widget.trip.startLat, widget.trip.startLng);
-      final double latDelta = 30.0 / 111.0; // 30km / ~111km per degree
+      final double span = _activeRadiusKm * 1.25; // 25 % margin beyond circle
+      final double latDelta = span / 111.0;
       final double latRad = center.latitude * math.pi / 180.0;
-      final double lngDelta = 30.0 / (111.0 * math.cos(latRad));
+      final double lngDelta = span / (111.0 * math.cos(latRad));
 
       _mapController!.animateCamera(
         CameraUpdate.newLatLngBounds(
@@ -127,6 +155,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   }
 
   void _startDiscovery() {
+    setState(() => _activeRadiusKm = _pendingRadiusKm);
     ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
     ref.read(selectedRouteIndexProvider(widget.trip.id).notifier).state = 0;
     ref
@@ -139,6 +168,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
               .map((s) => LatLng(s.lat, s.lng))
               .toList(),
           vibeTags: widget.trip.vibeTags,
+          radiusMeters: _pendingRadiusKm * 1000,
         );
   }
 
@@ -189,19 +219,46 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   }
 
   Set<Circle> _buildCircles(LatLng center) {
-    final isSingleDestination = widget.trip.startLat == widget.trip.endLat &&
-        widget.trip.startLng == widget.trip.endLng;
-    if (!isSingleDestination) return {};
-
+    if (!_isSingleDestination) return {};
     final cs = Theme.of(context).colorScheme;
     return {
       Circle(
         circleId: const CircleId('discovery_search_area'),
         center: center,
-        radius: 30000, // 30km in meters
+        radius: _pendingRadiusKm * 1000,
         fillColor: cs.primary.withValues(alpha: 0.06),
         strokeColor: cs.primary.withValues(alpha: 0.25),
         strokeWidth: 2,
+      ),
+    };
+  }
+
+  /// A single draggable marker on the east edge of the discovery circle.
+  /// Dragging it outward / inward resizes _pendingRadiusKm in real time.
+  Set<Marker> _radiusHandleMarkers(LatLng center) {
+    if (!_isSingleDestination) return {};
+    final latRad = center.latitude * math.pi / 180.0;
+    final deltaLng = _pendingRadiusKm / (111.320 * math.cos(latRad));
+    final handlePos = LatLng(center.latitude, center.longitude + deltaLng);
+    return {
+      Marker(
+        markerId: const MarkerId('_radius_handle'),
+        position: handlePos,
+        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+        draggable: true,
+        anchor: const Offset(0.5, 0.5),
+        infoWindow: InfoWindow(
+          title: '${_pendingRadiusKm.round()} km radius',
+          snippet: 'Drag to resize',
+        ),
+        onDrag: (pos) {
+          final km = _haversineKm(center, pos).clamp(5.0, 120.0);
+          setState(() => _pendingRadiusKm = km);
+        },
+        onDragEnd: (pos) {
+          final km = _haversineKm(center, pos).clamp(5.0, 120.0);
+          setState(() => _pendingRadiusKm = km);
+        },
       ),
     };
   }
@@ -410,10 +467,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                 child: GoogleMap(
                   initialCameraPosition: CameraPosition(
                     target: center,
-                    zoom: (widget.trip.startLat == widget.trip.endLat &&
-                            widget.trip.startLng == widget.trip.endLng)
-                        ? 10.0
-                        : 7.0,
+                    zoom: _isSingleDestination ? 10.0 : 7.0,
                   ),
                   onMapCreated: (ctl) {
                     _mapController = ctl;
@@ -422,7 +476,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   style: MapStyles.retroPaper,
                   polylines: _buildPolylines(result, selectedRouteIdx),
                   circles: _buildCircles(center),
-                  markers: _buildMarkers(displayPlaces, selectedRouteIdx),
+                  markers: {
+                    ..._buildMarkers(displayPlaces, selectedRouteIdx),
+                    ..._radiusHandleMarkers(center),
+                  },
                   myLocationEnabled: true,
                   myLocationButtonEnabled: false,
                   zoomControlsEnabled: false,
@@ -441,7 +498,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                 ),
               ),
 
-              // Route selector pills (top-right)
+              // Route selector pills (top-right) — road trips only
               if (result.routes.length > 1)
                 Positioned(
                   top: MediaQuery.of(context).padding.top + 8,
@@ -454,6 +511,27 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   ),
                 ),
 
+              // Radius chips — city stay (single-destination) only
+              if (_isSingleDestination)
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 8,
+                  right: 12,
+                  child: _RadiusChips(
+                    selected: _pendingRadiusKm,
+                    onSelect: (km) => setState(() => _pendingRadiusKm = km),
+                    presets: _radiusPresets,
+                  ),
+                ),
+
+              // Rediscover pill — appears when pending radius drifted from active
+              if (_isSingleDestination &&
+                  (_pendingRadiusKm - _activeRadiusKm).abs() > 1)
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 52,
+                  right: 12,
+                  child: _RediscoverPill(onTap: _startDiscovery),
+                ),
+
               // Bottom sheet
               DraggableScrollableSheet(
                 controller: _sheetController,
@@ -463,7 +541,18 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                 snap: true,
                 snapSizes: const [0.15, 0.45, 0.88],
                 builder: (context, scrollController) {
-                  return Container(
+                  return Stack(
+                    children: [
+                      NotificationListener<ScrollUpdateNotification>(
+                        onNotification: (_) {
+                          final show = scrollController.hasClients &&
+                              scrollController.offset > 400;
+                          if (_showScrollToTop.value != show) {
+                            _showScrollToTop.value = show;
+                          }
+                          return false;
+                        },
+                        child: Container(
                     decoration: BoxDecoration(
                       color: colorScheme.surface,
                       borderRadius: const BorderRadius.vertical(
@@ -732,6 +821,35 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                         const SliverToBoxAdapter(child: SizedBox(height: 100)),
                       ],
                     ),
+                        ),
+                      ),
+                      // Scroll-to-top — appears once the list is scrolled deep,
+                      // sits above the bottom plan bar.
+                      Positioned(
+                        right: 16,
+                        bottom: 92,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _showScrollToTop,
+                          builder: (context, show, _) => IgnorePointer(
+                            ignoring: !show,
+                            child: AnimatedScale(
+                              scale: show ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutBack,
+                              child: FloatingActionButton.small(
+                                heroTag: 'discover_scroll_top',
+                                onPressed: () => scrollController.animateTo(
+                                  0,
+                                  duration: const Duration(milliseconds: 400),
+                                  curve: Curves.easeOutCubic,
+                                ),
+                                child: const Icon(Icons.arrow_upward_rounded),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -860,20 +978,24 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
 
     return Scaffold(
       backgroundColor: cs.surface,
-      body: SafeArea(
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: _DiscoveryHeader(
-                trip: widget.trip,
-                placesFound: progress.places.length,
-                progress: fraction,
-                hint: _rotatingHints[hintIndex],
-                pulse: _pulseController,
-                onCancel: _showCancelOptions ? widget.onCancel : null,
-              ),
-            ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: _DiscoveryBackdrop(places: progress.places),
+          ),
+          SafeArea(
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: _DiscoveryHeader(
+                    trip: widget.trip,
+                    progress: fraction,
+                    hint: _rotatingHints[hintIndex],
+                    pulse: _pulseController,
+                    onCancel: _showCancelOptions ? widget.onCancel : null,
+                  ),
+                ),
             if (progress.places.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
@@ -910,23 +1032,25 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
                   padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
                   child: Row(
                     children: [
-                      Icon(Icons.bolt_rounded,
+                      Icon(Icons.star_rounded,
                           size: 16, color: cs.primary),
                       const SizedBox(width: 6),
                       Text(
-                        'Latest finds',
+                        'Top finds',
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       const Spacer(),
-                      Text(
-                        '${progress.places.length} total',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w700,
+                      // Total count is dev-only; users don't need a raw tally.
+                      if (kDebugMode)
+                        Text(
+                          '${progress.places.length} total',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -939,8 +1063,121 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
                 child: _WarmupState(pulse: _pulseController),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A slow, semi-transparent cross-fading carousel of the photos we're
+/// discovering — gives the loading screen a living backdrop without competing
+/// with the foreground. Photos dwell for several seconds and fade gently
+/// rather than snapping between frames.
+class _DiscoveryBackdrop extends ConsumerStatefulWidget {
+  const _DiscoveryBackdrop({required this.places});
+  final List<DiscoveredPlace> places;
+
+  @override
+  ConsumerState<_DiscoveryBackdrop> createState() => _DiscoveryBackdropState();
+}
+
+class _DiscoveryBackdropState extends ConsumerState<_DiscoveryBackdrop> {
+  static const _dwell = Duration(seconds: 5);
+  static const _fade = Duration(milliseconds: 1400);
+
+  Timer? _timer;
+  final List<String> _photoUrls = [];
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncPhotos();
+    _timer = Timer.periodic(_dwell, (_) {
+      if (!mounted || _photoUrls.length < 2) return;
+      setState(() => _index = (_index + 1) % _photoUrls.length);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiscoveryBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.places.length != widget.places.length) _syncPhotos();
+  }
+
+  // Prefer the best-rated places — their photos tend to be the most appealing.
+  // Append (don't rebuild) so the currently shown image never jumps.
+  void _syncPhotos() {
+    final service = ref.read(placesServiceProvider);
+    final ranked = widget.places
+        .where((p) => p.photoReference != null)
+        .toList()
+      ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+    final urls = ranked
+        .take(12)
+        .map((p) => service.getPlacePhotoUrl(
+              photoReference: p.photoReference!,
+              maxWidth: 800,
+            ))
+        .toList();
+    for (final url in urls) {
+      if (!_photoUrls.contains(url)) _photoUrls.add(url);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final hasPhoto = _photoUrls.isNotEmpty;
+    final url = hasPhoto ? _photoUrls[_index % _photoUrls.length] : null;
+
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: cs.surface),
+          AnimatedSwitcher(
+            duration: _fade,
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            child: url == null
+                ? const SizedBox.shrink(key: ValueKey('empty'))
+                : Opacity(
+                    key: ValueKey(url),
+                    opacity: 0.16,
+                    child: CachedNetworkImage(
+                      imageUrl: url,
+                      fit: BoxFit.cover,
+                      fadeInDuration: _fade,
+                      errorWidget: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+          ),
+          // Scrim so foreground content stays readable over any photo.
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  cs.surface.withValues(alpha: 0.86),
+                  cs.surface.withValues(alpha: 0.62),
+                  cs.surface.withValues(alpha: 0.86),
+                ],
+                stops: const [0.0, 0.45, 1.0],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -949,7 +1186,6 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
 class _DiscoveryHeader extends StatelessWidget {
   const _DiscoveryHeader({
     required this.trip,
-    required this.placesFound,
     required this.progress,
     required this.hint,
     required this.pulse,
@@ -957,7 +1193,6 @@ class _DiscoveryHeader extends StatelessWidget {
   });
 
   final Trip trip;
-  final int placesFound;
   final double progress;
   final String hint;
   final Animation<double> pulse;
@@ -1273,15 +1508,25 @@ class _DiscoveryHighlights extends StatelessWidget {
       return best;
     });
 
+    // Most common category — a qualitative read of the mix, no raw counts.
+    String? topCategory;
+    var topCategoryCount = 0;
+    counts.forEach((cat, count) {
+      if (count > topCategoryCount) {
+        topCategoryCount = count;
+        topCategory = cat;
+      }
+    });
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
         children: [
           Expanded(
             child: _HighlightTile(
-              icon: Icons.place_rounded,
-              label: 'Places found',
-              value: '${places.length}',
+              icon: Icons.local_fire_department_rounded,
+              label: 'Most found',
+              value: topCategory == null ? '—' : _shortCategory(topCategory!),
               tint: cs.primary,
             ),
           ),
@@ -1378,14 +1623,64 @@ class _HighlightTile extends StatelessWidget {
   }
 }
 
-class _LatestFindsRail extends ConsumerWidget {
+class _LatestFindsRail extends ConsumerStatefulWidget {
   const _LatestFindsRail({required this.places});
   final List<DiscoveredPlace> places;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Show newest first, capped so the rail doesn't grow unbounded.
-    final newest = places.reversed.take(14).toList();
+  ConsumerState<_LatestFindsRail> createState() => _LatestFindsRailState();
+}
+
+class _LatestFindsRailState extends ConsumerState<_LatestFindsRail> {
+  // Keep a generous pool of the best finds, then show them in a shuffled
+  // order so the rail isn't the same lineup every run.
+  static const _poolCap = 18;
+  final _rng = math.Random();
+  final List<DiscoveredPlace> _display = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LatestFindsRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.places.length != widget.places.length) _sync();
+  }
+
+  void _sync() {
+    // Rank by quality (rating, then review volume) and cap to the best pool.
+    final ranked = [...widget.places]..sort((a, b) {
+        final byRating = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        if (byRating != 0) return byRating;
+        return (b.userRatingsTotal ?? 0).compareTo(a.userRatingsTotal ?? 0);
+      });
+    final pool = ranked.take(_poolCap).toList();
+    final poolIds = pool.map((p) => p.placeId).toSet();
+
+    // Drop anything that fell out of the top pool as better finds arrived.
+    _display.removeWhere((p) => !poolIds.contains(p.placeId));
+
+    final shownIds = _display.map((p) => p.placeId).toSet();
+    final fresh = pool.where((p) => !shownIds.contains(p.placeId)).toList();
+
+    if (_display.isEmpty) {
+      // First fill: shuffle so each session's lineup differs.
+      fresh.shuffle(_rng);
+      _display.addAll(fresh);
+    } else {
+      // Splice new finds in at random spots — lively, without reshuffling
+      // (and re-animating) the cards already on screen.
+      for (final p in fresh) {
+        _display.insert(_rng.nextInt(_display.length + 1), p);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final placesService = ref.read(placesServiceProvider);
 
     return SizedBox(
@@ -1393,12 +1688,12 @@ class _LatestFindsRail extends ConsumerWidget {
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         scrollDirection: Axis.horizontal,
-        itemCount: newest.length,
+        itemCount: _display.length,
         separatorBuilder: (_, _) => const SizedBox(width: 10),
         itemBuilder: (context, i) {
           return _StreamingPlaceCard(
-            key: ValueKey(newest[i].placeId),
-            place: newest[i],
+            key: ValueKey(_display[i].placeId),
+            place: _display[i],
             placesService: placesService,
           );
         },
@@ -1716,14 +2011,17 @@ class _CategoryGrid extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  '${e.value}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.primary,
-                    fontWeight: FontWeight.w800,
+                // Per-category tally is dev-only.
+                if (kDebugMode) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    '${e.value}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.primary,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           );
@@ -3329,6 +3627,126 @@ class _PulsingPlusState extends State<_PulsingPlus>
           ),
         );
       },
+    );
+  }
+}
+
+// ─── Radius controls (single-destination / city-stay only) ────────────────────
+
+class _RadiusChips extends StatelessWidget {
+  const _RadiusChips({
+    required this.selected,
+    required this.onSelect,
+    required this.presets,
+  });
+
+  final double selected;
+  final void Function(double km) onSelect;
+  final List<double> presets;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHigh.withValues(alpha: 0.88),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: cs.outlineVariant.withValues(alpha: 0.5),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: cs.shadow.withValues(alpha: 0.12),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: presets.map((km) {
+              final isSelected = (km - selected).abs() < 1;
+              return GestureDetector(
+                onTap: () => onSelect(km),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isSelected ? cs.primary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    '${km.toInt()} km',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: isSelected ? cs.onPrimary : cs.onSurface,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RediscoverPill extends StatelessWidget {
+  const _RediscoverPill({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: cs.primary.withValues(alpha: 0.3),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.refresh_rounded, size: 14, color: cs.onPrimary),
+                const SizedBox(width: 5),
+                Text(
+                  'Rediscover',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: cs.onPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -85,8 +85,9 @@ class AIRepository {
       debugPrint(
         '[Perf][AIRepo] generatePlanStream:emit trip=${trip.id} totalMs=${totalStopwatch.elapsedMilliseconds}',
       );
-      yield directPlan;
-      unawaited(_persistItinerary(trip, directPlan));
+      final finalDirect = await _finalizeItinerary(directPlan, selectedPlaces);
+      yield finalDirect;
+      unawaited(_persistItinerary(trip, finalDirect));
       return;
     }
 
@@ -96,7 +97,7 @@ class AIRepository {
     try {
       final buffer = StringBuffer();
       final streamStopwatch = Stopwatch()..start();
-      final tripCurrency = trip.currency ?? 'INR';
+      final tripCurrency = trip.currency ?? 'USD';
       final rawStream = _gemini.generatePlanStream(
         startLocation: start,
         endLocation: end,
@@ -132,7 +133,8 @@ class AIRepository {
       try {
         final parseStopwatch = Stopwatch()..start();
         final decoded = jsonDecode(cleaned) as Map<String, dynamic>;
-        final finalPlan = _normalizePlan(decoded);
+        final finalPlan =
+            await _finalizeItinerary(_normalizePlan(decoded), selectedPlaces);
         parseStopwatch.stop();
         final timelineLen = (finalPlan['timeline'] as List?)?.length ?? 0;
         debugPrint(
@@ -163,7 +165,8 @@ class AIRepository {
         vibeTags: vTags,
       );
       fallbackStopwatch.stop();
-      final normalizedFallback = _normalizePlan(fallbackPlan);
+      final normalizedFallback =
+          await _finalizeItinerary(_normalizePlan(fallbackPlan), selectedPlaces);
       final timelineLen =
           (normalizedFallback['timeline'] as List?)?.length ?? 0;
       debugPrint(
@@ -379,6 +382,156 @@ class AIRepository {
     return null;
   }
 
+  // ---------------------------------------------------------------------------
+  // Travel-time correctness
+  //
+  // The AI sometimes schedules consecutive places back-to-back, ignoring the
+  // drive between them. We fix this WITHOUT mechanically re-timing (which would
+  // desync the model's open/closed scheduling): we render drive legs in any gap
+  // the model already left (zero-risk), and when two places are genuinely packed
+  // with no travel time we ask the model itself to re-time, keeping it
+  // authoritative over opening hours.
+  // ---------------------------------------------------------------------------
+
+  static const _placeEventTypes = {
+    'attraction',
+    'viewpoint',
+    'hidden_gem',
+    'photo_op',
+    'hotel',
+  };
+
+  Future<Map<String, dynamic>> _finalizeItinerary(
+    Map<String, dynamic> plan,
+    List<DiscoveredPlace> places,
+  ) async {
+    final filled = _fillDriveGaps(plan);
+    if (!_hasTravelViolation(filled)) return filled;
+
+    try {
+      final repaired = await _gemini.repairItineraryTimings(
+        filled,
+        placesHoursContext: _hoursContext(places),
+      );
+      // Re-normalize + re-fill the repaired plan. We keep it even if a tiny
+      // residual remains — it is never worse, and we never mechanically
+      // re-time (that could break the model's open/closed placement).
+      return _fillDriveGaps(_normalizePlan(repaired));
+    } catch (e) {
+      debugPrint('[AIRepo] timeline repair failed, keeping gap-filled plan: $e');
+      return filled;
+    }
+  }
+
+  /// Inserts a `drive` event into any gap the model already left between two
+  /// consecutive place events. Never moves an existing time, so it cannot
+  /// affect the model's open/closed scheduling.
+  Map<String, dynamic> _fillDriveGaps(Map<String, dynamic> plan) {
+    final timeline = (plan['timeline'] as List?)
+        ?.whereType<Map>()
+        .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+        .toList();
+    if (timeline == null || timeline.length < 2) return plan;
+
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < timeline.length; i++) {
+      final cur = timeline[i];
+      out.add(cur);
+      if (i + 1 >= timeline.length) break;
+      final next = timeline[i + 1];
+      // Only between two adjacent place events (no logistic event between them).
+      if (!_placeEventTypes.contains(cur['type']) ||
+          !_placeEventTypes.contains(next['type'])) {
+        continue;
+      }
+      if ((cur['day'] as num?)?.toInt() != (next['day'] as num?)?.toInt()) {
+        continue;
+      }
+      final endA = _parseHhmm(cur['end_time'] ?? cur['time']);
+      final startB = _parseHhmm(next['time']);
+      if (endA == null || startB == null) continue;
+      final gap = startB - endA;
+      if (gap < 5) continue; // no meaningful gap to surface as a drive
+
+      final km = _legKm(cur, next);
+      out.add({
+        'day': cur['day'],
+        'time': cur['end_time'] ?? cur['time'],
+        'end_time': next['time'],
+        'title': 'Drive to ${next['title'] ?? 'next stop'}',
+        'type': 'drive',
+        'duration_minutes': gap,
+        if (km != null) 'distance_km': km,
+        'is_hidden_gem': false,
+      });
+      // Avoid showing the same distance twice (drive leg + destination chip).
+      if (km != null) next['distance_km'] = null;
+    }
+    return {...plan, 'timeline': out};
+  }
+
+  /// True when two adjacent place events are packed with far less time than the
+  /// distance between them requires — the case the model must re-time.
+  bool _hasTravelViolation(Map<String, dynamic> plan) {
+    final timeline = (plan['timeline'] as List?)?.whereType<Map>().toList();
+    if (timeline == null) return false;
+    for (var i = 0; i < timeline.length - 1; i++) {
+      final a = timeline[i];
+      final b = timeline[i + 1];
+      if (!_placeEventTypes.contains(a['type']) ||
+          !_placeEventTypes.contains(b['type'])) {
+        continue;
+      }
+      if ((a['day'] as num?)?.toInt() != (b['day'] as num?)?.toInt()) continue;
+      final km = _legKm(a, b);
+      if (km == null || km < 1.0) continue;
+      final endA = _parseHhmm(a['end_time'] ?? a['time']);
+      final startB = _parseHhmm(b['time']);
+      if (endA == null || startB == null) continue;
+      final gap = startB - endA;
+      if (gap < _driveMinutes(km) * 0.5) return true;
+    }
+    return false;
+  }
+
+  double? _legKm(Map<dynamic, dynamic> a, Map<dynamic, dynamic> b) {
+    final d = _asNum(b['distance_km'])?.toDouble();
+    if (d != null && d > 0) return d;
+    final aLat = _asNum(a['lat'])?.toDouble();
+    final aLng = _asNum(a['lng'])?.toDouble();
+    final bLat = _asNum(b['lat'])?.toDouble();
+    final bLng = _asNum(b['lng'])?.toDouble();
+    if (aLat == null || aLng == null || bLat == null || bLng == null) {
+      return null;
+    }
+    if ((aLat == 0 && aLng == 0) || (bLat == 0 && bLng == 0)) return null;
+    return _haversineKm(aLat, aLng, bLat, bLng);
+  }
+
+  int _driveMinutes(double km) {
+    final speed = km < 8 ? 25.0 : 45.0; // km/h: dense city vs. open road
+    return max(5, (km / speed * 60).round());
+  }
+
+  int? _parseHhmm(Object? value) {
+    if (value is! String) return null;
+    final parts = value.split(':');
+    if (parts.length != 2) return null;
+    final h = int.tryParse(parts[0].trim());
+    final m = int.tryParse(parts[1].trim());
+    if (h == null || m == null) return null;
+    return h * 60 + m;
+  }
+
+  String _hoursContext(List<DiscoveredPlace> places) {
+    final lines = <String>[];
+    for (final p in places) {
+      final h = p.openingHoursText;
+      if (h != null && h.isNotEmpty) lines.add('${p.name}: ${h.join("; ")}');
+    }
+    return lines.join('\n');
+  }
+
   String? _extractStringField(String text, String field) {
     final match = RegExp('"$field"\\s*:\\s*"([^"]*)').firstMatch(text);
     return match?.group(1);
@@ -406,7 +559,7 @@ class AIRepository {
     required Map<String, dynamic>? vehicleMap,
     required List<String> vibeTags,
   }) {
-    final tripCurrency = trip.currency ?? 'INR';
+    final tripCurrency = trip.currency ?? 'USD';
     return _gemini.generatePlan(
       startLocation: start,
       endLocation: end,
@@ -446,25 +599,7 @@ class AIRepository {
   }) async* {
     if (remainingStops.isEmpty) return;
 
-    final vehicleMap = _buildVehicleMap(vehicle);
     final now = DateTime.now();
-
-    final start = 'Current location ($currentLat, $currentLng)';
-    final end = '${trip.endLocationName} (${trip.endLat}, ${trip.endLng})';
-
-    // Straight-line estimate: haversine to trip end, assume ~55 km/h avg.
-    final distKm = _haversineKm(
-        currentLat, currentLng, trip.endLat, trip.endLng);
-    final durationMin = (distKm / 55 * 60).round();
-
-    final routeJson = {
-      'route_index': 0,
-      'summary': 'Replan from current position',
-      'distance': '${distKm.round()} km',
-      'distance_km': distKm,
-      'duration': '${(durationMin / 60).toStringAsFixed(1)}h',
-      'duration_minutes': durationMin,
-    };
 
     final placesJson = remainingStops.map((s) {
       final map = {

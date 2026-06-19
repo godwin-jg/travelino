@@ -263,15 +263,6 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _TripSummaryCard(
-                    trip: widget.trip,
-                    stopsCount:
-                        (widget.selectedPlaces?.length ?? widget.stops.length),
-                    vehicle: widget.vehicle,
-                    currencyCode: tripCurrency,
-                    profileCurrencyCode: profileCurrency,
-                  ),
-                  const SizedBox(height: 24),
                   planState.when(
                     data: (plan) {
                       if (plan == null) return const SizedBox.shrink();
@@ -386,145 +377,6 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
   }
 }
 
-class _TripSummaryCard extends StatelessWidget {
-  const _TripSummaryCard({
-    required this.trip,
-    required this.stopsCount,
-    this.vehicle,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
-  });
-
-  final Trip trip;
-  final int stopsCount;
-  final Vehicle? vehicle;
-  final String currencyCode;
-  final String profileCurrencyCode;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colorScheme.primaryContainer.withAlpha(100),
-            colorScheme.tertiaryContainer.withAlpha(60),
-          ],
-        ),
-        border: Border.all(color: colorScheme.outlineVariant.withAlpha(60)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Trip Summary',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 14),
-          _SummaryRow(
-            icon: Icons.trip_origin_rounded,
-            label: 'From',
-            value: trip.startLocationName,
-            color: const Color(0xFF4CAF50),
-          ),
-          const SizedBox(height: 8),
-          _SummaryRow(
-            icon: Icons.flag_rounded,
-            label: 'To',
-            value: trip.endLocationName,
-            color: const Color(0xFFE53935),
-          ),
-          const SizedBox(height: 8),
-          _SummaryRow(
-            icon: Icons.place_rounded,
-            label: 'Stops',
-            value: '$stopsCount selected',
-            color: colorScheme.primary,
-          ),
-          if (trip.budget != null) ...[
-            const SizedBox(height: 8),
-            _SummaryRow(
-              icon: Icons.account_balance_wallet_rounded,
-              label: 'Budget',
-              value: formatPrice(trip.budget!, currencyCode: currencyCode, profileCurrencyCode: profileCurrencyCode),
-              color: const Color(0xFFFF9800),
-            ),
-          ],
-          if (vehicle != null) ...[
-            const SizedBox(height: 8),
-            _SummaryRow(
-              icon: Icons.directions_car_rounded,
-              label: 'Vehicle',
-              value: '${vehicle!.name} (${vehicle!.mileageKmPerLiter} km/L)',
-              color: colorScheme.secondary,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: color.withAlpha(25),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Icon(icon, size: 16, color: color),
-        ),
-        const SizedBox(width: 12),
-        SizedBox(
-          width: 50,
-          child: Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _PlanResult extends StatelessWidget {
   const _PlanResult({
     required this.plan,
@@ -534,8 +386,8 @@ class _PlanResult extends StatelessWidget {
     this.scrollTriggerNotifier,
     this.onRegenerate,
     this.onApply,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final Map<String, dynamic> plan;
@@ -558,7 +410,20 @@ class _PlanResult extends StatelessWidget {
     final totalDrivingHrs = plan['total_driving_hours'] as num? ?? 0;
     final totalTripHrs = plan['total_trip_hours'] as num? ?? 0;
     final fuelCost = plan['fuel_cost_estimate'] as num?;
-    final totalCost = plan['total_cost_estimate'] as num? ?? 0;
+    final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
+    // Derive the canonical total by summing breakdown components so the top
+    // stat and the breakdown card always agree, regardless of what the model
+    // returns in total_cost_estimate vs budget_breakdown.total.
+    final num totalCost;
+    if (budgetBreakdown != null) {
+      final bdFuel = (budgetBreakdown['fuel'] as num?) ?? 0;
+      final bdFood = (budgetBreakdown['food'] as num?) ?? 0;
+      final bdEntry = (budgetBreakdown['entry_fees'] as num?) ?? 0;
+      final bdTolls = (budgetBreakdown['tolls'] as num?) ?? 0;
+      totalCost = bdFuel + bdFood + bdEntry + bdTolls;
+    } else {
+      totalCost = plan['total_cost_estimate'] as num? ?? 0;
+    }
     final timeline = ((plan['timeline'] as List<dynamic>?) ?? const [])
         .whereType<Map>()
         .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
@@ -566,7 +431,6 @@ class _PlanResult extends StatelessWidget {
     final warnings = (plan['warnings'] as List<dynamic>?) ?? [];
     final proTips = (plan['pro_tips'] as List<dynamic>?) ?? [];
     final prosCons = plan['pros_cons'] as Map<String, dynamic>?;
-    final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -598,39 +462,7 @@ class _PlanResult extends StatelessWidget {
         ),
         const SizedBox(height: 24),
         if (summary.isNotEmpty) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              color: colorScheme.primaryContainer.withAlpha(60),
-              border: Border.all(color: colorScheme.primary.withAlpha(40)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 18,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Route Summary',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(summary, style: theme.textTheme.bodyMedium),
-              ],
-            ),
-          ),
+          _CollapsibleRouteSummary(summary: summary),
           const SizedBox(height: 16),
         ],
 
@@ -815,29 +647,20 @@ class _PlanResult extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                ...warnings.map(
-                  (w) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Icon(Icons.error_outline_rounded, 
-                            size: 14, color: colorScheme.error.withAlpha(180)),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            w.toString(),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onErrorContainer,
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                      ],
+                _CollapsibleBulletList(
+                  items: warnings,
+                  accentColor: colorScheme.error,
+                  bullet: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Icon(
+                      Icons.error_outline_rounded,
+                      size: 14,
+                      color: colorScheme.error.withAlpha(180),
                     ),
+                  ),
+                  textStyle: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onErrorContainer,
+                    height: 1.3,
                   ),
                 ),
               ],
@@ -876,29 +699,18 @@ class _PlanResult extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                ...proTips.map(
-                  (t) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '• ',
-                          style: TextStyle(
-                            color: colorScheme.primary,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            t.toString(),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ],
+                _CollapsibleBulletList(
+                  items: proTips,
+                  accentColor: colorScheme.primary,
+                  bullet: Text(
+                    '• ',
+                    style: TextStyle(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w900,
                     ),
+                  ),
+                  textStyle: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurface,
                   ),
                 ),
               ],
@@ -955,13 +767,79 @@ class _PlanResult extends StatelessWidget {
   }
 }
 
+class _CollapsibleRouteSummary extends StatefulWidget {
+  const _CollapsibleRouteSummary({required this.summary});
+  final String summary;
+
+  @override
+  State<_CollapsibleRouteSummary> createState() =>
+      _CollapsibleRouteSummaryState();
+}
+
+class _CollapsibleRouteSummaryState extends State<_CollapsibleRouteSummary> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return GestureDetector(
+      onTap: () => setState(() => _expanded = !_expanded),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: colorScheme.primaryContainer.withAlpha(60),
+          border: Border.all(color: colorScheme.primary.withAlpha(40)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    size: 18, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'Route Summary',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.primary,
+                  ),
+                ),
+                const Spacer(),
+                Icon(
+                  _expanded
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  size: 18,
+                  color: colorScheme.primary.withAlpha(160),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              widget.summary,
+              style: theme.textTheme.bodyMedium,
+              maxLines: _expanded ? null : 2,
+              overflow:
+                  _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AnimatedTimelineList extends StatefulWidget {
   const _AnimatedTimelineList({
     required this.timeline,
     this.stickyDayNotifier,
     this.scrollTriggerNotifier,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final List<Map<String, dynamic>> timeline;
@@ -1193,8 +1071,8 @@ class _BudgetBreakdownCard extends StatelessWidget {
   const _BudgetBreakdownCard({
     required this.breakdown,
     this.showFuel = true,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
   final Map<String, dynamic> breakdown;
   final bool showFuel;
@@ -1210,7 +1088,7 @@ class _BudgetBreakdownCard extends StatelessWidget {
     final food = (breakdown['food'] as num?)?.toDouble() ?? 0;
     final entryFees = (breakdown['entry_fees'] as num?)?.toDouble() ?? 0;
     final tolls = (breakdown['tolls'] as num?)?.toDouble() ?? 0;
-    final total = (breakdown['total'] as num?)?.toDouble() ?? 0;
+    final total = fuel + food + entryFees + tolls;
 
     return Container(
       width: double.infinity,
@@ -1301,8 +1179,8 @@ class _BudgetRow extends StatelessWidget {
     required this.label,
     required this.amount,
     required this.color,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
   final String label;
   final double amount;
@@ -1637,16 +1515,12 @@ class _ProsConsCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  ...pros.map((p) => Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('• ', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                        Expanded(child: Text(p, style: theme.textTheme.bodySmall)),
-                      ],
-                    ),
-                  )),
+                  _CollapsibleBulletList(
+                    items: pros,
+                    accentColor: Colors.green.shade800,
+                    bullet: const Text('• ', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                    textStyle: theme.textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
@@ -1673,21 +1547,111 @@ class _ProsConsCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  ...cons.map((c) => Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('• ', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
-                        Expanded(child: Text(c, style: theme.textTheme.bodySmall)),
-                      ],
-                    ),
-                  )),
+                  _CollapsibleBulletList(
+                    items: cons,
+                    accentColor: Colors.orange.shade900,
+                    bullet: const Text('• ', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
+                    textStyle: theme.textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reusable Collapsible Bullet List Component
+// ---------------------------------------------------------------------------
+class _CollapsibleBulletList extends StatefulWidget {
+  const _CollapsibleBulletList({
+    required this.items,
+    required this.accentColor,
+    this.bullet,
+    this.textStyle,
+  });
+
+  final List<dynamic> items;
+  final Widget? bullet;
+  final TextStyle? textStyle;
+  final Color accentColor;
+
+  @override
+  State<_CollapsibleBulletList> createState() => _CollapsibleBulletListState();
+}
+
+class _CollapsibleBulletListState extends State<_CollapsibleBulletList> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = widget.items.length;
+    final showCount = _expanded ? total : (total > 3 ? 3 : total);
+    final hasMore = total > 3;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...List.generate(showCount, (index) {
+          final item = widget.items[index].toString();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                widget.bullet ??
+                    Text(
+                      '• ',
+                      style: TextStyle(
+                        color: widget.accentColor,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    item,
+                    style: widget.textStyle ?? theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        if (hasMore) ...[
+          const SizedBox(height: 2),
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _expanded ? 'Show less' : 'Show ${total - 3} more',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: widget.accentColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 14,
+                    color: widget.accentColor,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

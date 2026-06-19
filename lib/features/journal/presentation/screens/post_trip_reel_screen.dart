@@ -83,7 +83,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
       ..writeln(
           '${dateFormat.format(_trip.startedAt ?? _trip.createdAt)} – ${dateFormat.format(_trip.completedAt ?? DateTime.now())}')
       ..writeln('Duration: $_duration')
-      ..writeln('Spent: ${formatPrice(_trip.budgetSpent, currencyCode: _trip.currency ?? 'INR')}')
+      ..writeln('Spent: ${formatPrice(_trip.budgetSpent, currencyCode: _trip.currency ?? 'USD')}')
       ..writeln()
       ..writeln(narrative)
       ..writeln()

@@ -6,13 +6,15 @@ import 'package:travelino/features/plans/data/plan_template_repository.dart';
 
 typedef LatLngPair = ({double lat, double lng});
 
-/// Best-effort current location for ranking nearby plans. Only reads the GPS
-/// when permission is *already* granted — never triggers a permission prompt on
-/// home load. Returns null otherwise (callers fall back to popular plans).
+/// Best-effort current location for ranking nearby plans and showing city-based
+/// teasers. Requests permission on first run (shows the system dialog once;
+/// subsequent calls return the cached result without prompting). Returns null
+/// on denial or GPS failure — callers fall back gracefully.
 final userLocationProvider = FutureProvider<LatLngPair?>((ref) async {
   final service = ref.watch(locationServiceProvider);
   try {
-    if (!await service.checkLocationPermission()) return null;
+    final granted = await service.requestLocationPermission();
+    if (!granted) return null;
     final pos = await service.getCurrentLocation();
     return (lat: pos.latitude, lng: pos.longitude);
   } catch (_) {

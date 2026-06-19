@@ -22,8 +22,12 @@ class LocationService {
 
   Stream<Position> getLocationStream({
     int distanceFilter = 10,
-  }) {
-    return Geolocator.getPositionStream(
+  }) async* {
+    // Guard against starting the stream without permission — Geolocator throws
+    // a PermissionDeniedException on iOS if the stream is opened before the
+    // user has responded to the system dialog.
+    if (!await checkLocationPermission()) return;
+    yield* Geolocator.getPositionStream(
       locationSettings: LocationSettings(
         accuracy: LocationAccuracy.high,
         distanceFilter: distanceFilter,

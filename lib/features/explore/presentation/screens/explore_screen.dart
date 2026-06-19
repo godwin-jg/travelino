@@ -7,8 +7,11 @@ import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
+import 'package:travelino/features/plans/data/plan_teaser.dart';
+import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
@@ -17,7 +20,82 @@ class ExploreScreen extends ConsumerStatefulWidget {
   ConsumerState<ExploreScreen> createState() => _ExploreScreenState();
 }
 
+/// The city the "Plan a day" autopilot will build for.
+typedef _AutoCenter = ({String name, double lat, double lng, String? country});
+
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
+  /// Builds a single-day [PlanTeaser] from the current Explore context and
+  /// hands it to the shared autopilot pipeline (discover → generate →
+  /// materialize → land in the trip). Reuses [TeaserGenerateScreen] via the
+  /// `/plans/teaser` route so all of its persistence lives in one place.
+  void _planDay(BuildContext context, _AutoCenter center, String? vibe) {
+    final v = _vibeToTeaser(vibe);
+    final title = vibe != null
+        ? 'A ${vibe.toLowerCase()} day in ${center.name}'
+        : 'A day in ${center.name}';
+    final teaser = PlanTeaser(
+      title: title,
+      emoji: v.emoji,
+      summary: 'A hand-picked day of the best spots around ${center.name}.',
+      vibeTags: v.tags,
+      durationDays: 1,
+      cityName: center.name,
+      cityLat: center.lat,
+      cityLng: center.lng,
+      vibeCategory: v.category,
+      currency: currencyForCountry(center.country),
+    );
+    context.push('/plans/teaser', extra: teaser);
+  }
+
+  /// Maps an Explore vibe to discovery tags, a teaser category, and an emoji.
+  ({List<String> tags, String category, String emoji}) _vibeToTeaser(
+      String? vibe) {
+    switch (vibe) {
+      case 'Spiritual':
+        return (
+          tags: const ['spiritual', 'temples', 'culture', 'heritage'],
+          category: 'culture',
+          emoji: '🛕',
+        );
+      case 'Adventure':
+        return (
+          tags: const ['adventure', 'outdoors', 'thrill', 'activities'],
+          category: 'adventure',
+          emoji: '🧗',
+        );
+      case 'Scenic':
+        return (
+          tags: const ['scenic', 'viewpoints', 'nature', 'photography'],
+          category: 'nature',
+          emoji: '🌄',
+        );
+      case 'Foodie':
+        return (
+          tags: const ['food', 'restaurants', 'cafes', 'street food'],
+          category: 'food',
+          emoji: '🍽️',
+        );
+      case 'Heritage':
+        return (
+          tags: const ['heritage', 'history', 'culture', 'monuments'],
+          category: 'culture',
+          emoji: '🏛️',
+        );
+      case 'Nature':
+        return (
+          tags: const ['nature', 'parks', 'outdoors', 'wildlife'],
+          category: 'nature',
+          emoji: '🌳',
+        );
+      default:
+        return (
+          tags: const ['popular', 'must see', 'top rated'],
+          category: 'general',
+          emoji: '✨',
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +105,26 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final nearbyAsync = ref.watch(exploreNearbyProvider);
     final hasLocation = ref.watch(userLocationProvider) != null;
     final searchLocation = ref.watch(exploreSearchLocationProvider);
+
+    // Resolve the autopilot center: a searched city if set, otherwise the
+    // resolved current city. Only when we have a *name* (not just raw GPS) do
+    // we offer the one-tap "Plan a day in {City}" autopilot.
+    final currentCity = ref.watch(currentCityProvider).valueOrNull;
+    final _AutoCenter? autoCenter = searchLocation != null
+        ? (
+            name: searchLocation.label,
+            lat: searchLocation.lat,
+            lng: searchLocation.lng,
+            country: null,
+          )
+        : currentCity != null
+            ? (
+                name: currentCity.name,
+                lat: currentCity.lat,
+                lng: currentCity.lng,
+                country: currentCity.country,
+              )
+            : null;
 
     return Scaffold(
       body: CustomScrollView(
@@ -275,7 +373,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               ),
             ),
 
-          // Plan a trip CTA
+          // Autopilot CTA — one tap turns the current city into a ready-made
+          // day plan. Falls back to the manual planner when we don't yet know
+          // which city to build for.
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 32, 20, 120),
@@ -298,32 +398,47 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 child: Column(
                   children: [
                     Icon(
-                      Icons.travel_explore_rounded,
+                      Icons.auto_awesome_rounded,
                       size: 32,
                       color: colorScheme.primary,
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Found something you like?',
+                      autoCenter != null
+                          ? (selectedVibe != null
+                              ? 'A ${selectedVibe.toLowerCase()} day in ${autoCenter.name}?'
+                              : 'A day in ${autoCenter.name}?')
+                          : 'Found something you like?',
+                      textAlign: TextAlign.center,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Plan a full trip with AI-powered route discovery.',
+                      autoCenter != null
+                          ? "We'll pick the top spots and build a ready-to-go itinerary."
+                          : 'Plan a full trip with AI-powered route discovery.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 14),
-                    FilledButton.icon(
-                      onPressed: () =>
-                          StatefulNavigationShell.of(context).goBranch(0),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Plan a trip'),
-                    ),
+                    if (autoCenter != null)
+                      FilledButton.icon(
+                        onPressed: () =>
+                            _planDay(context, autoCenter, selectedVibe),
+                        icon: const Icon(Icons.bolt_rounded, size: 18),
+                        label: const Text('Plan my day'),
+                      )
+                    else
+                      FilledButton.icon(
+                        onPressed: () =>
+                            StatefulNavigationShell.of(context).goBranch(0),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Plan a trip'),
+                      ),
                   ],
                 ),
               ),
@@ -711,7 +826,22 @@ class _PlaceCard extends ConsumerWidget {
         final location = geometry?['location'] as Map<String, dynamic>?;
         final lat = (location?['lat'] as num?)?.toDouble();
         final lng = (location?['lng'] as num?)?.toDouble();
+
+        // Plan a trip FROM where the user is browsing TO the tapped place.
+        // Use the same origin the nearby results are centered on (a searched
+        // city if set, otherwise current GPS) so /trip/create has a valid
+        // start — without it, NewTripScreen errors with "Start and end
+        // locations are required".
+        final searchLoc = ref.read(exploreSearchLocationProvider);
+        final gps = ref.read(userLocationProvider);
+        final startLat = searchLoc?.lat ?? gps?.latitude;
+        final startLng = searchLoc?.lng ?? gps?.longitude;
+        final startName = searchLoc?.label ?? 'Current Location';
+
         context.push('/trip/create', extra: {
+          'startName': startName,
+          if (startLat != null) 'startLat': startLat,
+          if (startLng != null) 'startLng': startLng,
           'endName': name,
           if (lat != null) 'endLat': lat,
           if (lng != null) 'endLng': lng,

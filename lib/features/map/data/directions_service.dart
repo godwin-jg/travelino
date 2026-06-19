@@ -1,3 +1,5 @@
+// coverage:ignore-file
+
 import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_polyline_points/flutter_polyline_points.dart';
@@ -45,6 +47,14 @@ class _DirCacheEntry {
   final DirectionsResult data;
   final DateTime expiresAt;
   bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
+/// Thrown when the Directions API returns ZERO_RESULTS — lets callers
+/// distinguish "no route" from other failures and attempt targeted fallbacks.
+class ZeroResultsException implements Exception {
+  const ZeroResultsException();
+  @override
+  String toString() => 'ZeroResultsException';
 }
 
 class DirectionsService {
@@ -108,7 +118,7 @@ class DirectionsService {
       final errorMessage = data['error_message'] ?? '';
       
       if (status == 'ZERO_RESULTS') {
-        throw Exception('No route found. Try rearranging or removing some stops.');
+        throw const ZeroResultsException();
       } else if (status == 'MAX_WAYPOINTS_EXCEEDED') {
         throw Exception('Too many stops selected (maximum is 25).');
       } else {

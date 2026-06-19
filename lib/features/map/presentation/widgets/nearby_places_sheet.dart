@@ -516,10 +516,10 @@ class _NearbyPlaceItem extends StatelessWidget {
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 250),
                         height: 36,
+                        alignment: Alignment.center,
                         padding: EdgeInsets.symmetric(
                             horizontal: isAdded ? 12 : 0),
-                        constraints:
-                            BoxConstraints(minWidth: isAdded ? 0 : 36),
+                        constraints: const BoxConstraints(minWidth: 36),
                         decoration: BoxDecoration(
                           color: isAdded
                               ? cs.primary
@@ -533,28 +533,31 @@ class _NearbyPlaceItem extends StatelessWidget {
                             ),
                           ],
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isAdded
-                                  ? Icons.check_rounded
-                                  : Icons.add_rounded,
-                              size: 20,
-                              color: isAdded ? cs.onPrimary : cs.primary,
-                            ),
-                            if (isAdded) ...[
-                              const SizedBox(width: 4),
-                              Text(
-                                'Added',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: cs.onPrimary,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                        child: isAdded
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.check_rounded,
+                                    size: 20,
+                                    color: cs.onPrimary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Added',
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      color: cs.onPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Icon(
+                                Icons.add_rounded,
+                                size: 20,
+                                color: cs.primary,
                               ),
-                            ],
-                          ],
-                        ),
                       ),
                     ),
                   ),

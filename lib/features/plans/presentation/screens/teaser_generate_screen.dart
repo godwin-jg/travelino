@@ -130,8 +130,21 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
             placeIdLookup: placeIdLookup,
             photoUrlLookup: photoUrlLookup,
           );
+
+      // Persist the itinerary onto the trip. generatePlanStream also writes this
+      // in the background (unawaited), but doing it here — and awaiting it —
+      // guarantees the Plan view doesn't open to an empty "No Plan Yet" state.
+      try {
+        await ref
+            .read(tripDetailRepositoryProvider)
+            .updateTrip(trip.copyWith(aiItinerary: plan));
+      } catch (_) {
+        // Non-fatal: the background persist will still land the itinerary.
+      }
+
       ref.invalidate(recentTripsProvider);
       ref.invalidate(tripStopsProvider(trip.id));
+      ref.invalidate(tripDetailProvider(trip.id));
 
       // 4b. Promote into the shared "Trending near you" tier (best-effort —
       // must never block the user reaching their trip). Linking the trip to the

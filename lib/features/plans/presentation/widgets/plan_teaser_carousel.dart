@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_teaser_card.dart';
 
-/// Home-screen "Ideas for {City}" row — cheap, on-demand AI trip ideas for the
-/// user's current city. Hidden entirely when there's nothing to show (no
-/// location, generation failed, or still loading) so it never leaves a gap.
+/// Home-screen "Ideas from {City}" row — cheap, on-demand AI trip ideas for
+/// destinations reachable from the user's current city.
+/// Now styled as a horizontal scroll of tall "story-like" portrait cards.
 class PlanTeaserCarousel extends ConsumerWidget {
   const PlanTeaserCarousel({super.key});
 
@@ -21,7 +21,7 @@ class PlanTeaserCarousel extends ConsumerWidget {
       error: (_, __) => const SizedBox.shrink(),
       data: (teasers) {
         if (teasers.isEmpty) return const SizedBox.shrink();
-        final cityName = city?.name ?? teasers.first.cityName;
+        final cityName = city?.name ?? '';
         return Padding(
           padding: const EdgeInsets.only(bottom: 24),
           child: Column(
@@ -30,7 +30,7 @@ class PlanTeaserCarousel extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                 child: Text(
-                  cityName.isNotEmpty ? 'Ideas for $cityName' : 'Trip ideas',
+                  cityName.isNotEmpty ? 'Ideas from $cityName' : 'Trip ideas',
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
@@ -45,7 +45,7 @@ class PlanTeaserCarousel extends ConsumerWidget {
                         size: 13, color: theme.colorScheme.primary),
                     const SizedBox(width: 5),
                     Text(
-                      'AI ideas, tap to build the full plan',
+                      'AI generated, tap to build',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -54,12 +54,12 @@ class PlanTeaserCarousel extends ConsumerWidget {
                 ),
               ),
               SizedBox(
-                height: 188,
+                height: 220, // Increased height for the portrait "story" look
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   itemCount: teasers.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 14),
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
                   itemBuilder: (context, index) =>
                       PlanTeaserCard(teaser: teasers[index]),
                 ),
@@ -95,17 +95,17 @@ class _Loading extends StatelessWidget {
             ),
           ),
           SizedBox(
-            height: 188,
+            height: 220, // Match the new portrait height
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: 3,
-              separatorBuilder: (_, __) => const SizedBox(width: 14),
+              itemCount: 4, // Show more loading blocks since they are narrower
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, __) => Container(
-                width: 220,
+                width: 140, // Match the new width
                 decoration: BoxDecoration(
                   color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(16),
                 ),
               ),
             ),

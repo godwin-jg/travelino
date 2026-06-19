@@ -50,8 +50,9 @@ class PlanTeaser extends Equatable {
   /// Inferred from the city's country; may be null.
   final String? currency;
 
-  /// Parses one item from the Gemini teaser JSON array. City/coords/currency
-  /// are layered on afterwards via [withContext].
+  /// Parses one item from the Gemini teaser JSON array. The model's
+  /// `destination` seeds [cityName]; its coordinates/currency are resolved and
+  /// layered on afterwards via [withContext].
   factory PlanTeaser.fromGemini(Map<String, dynamic> json) {
     return PlanTeaser(
       title: (json['title'] ?? '').toString(),
@@ -61,7 +62,7 @@ class PlanTeaser extends Equatable {
           .map((e) => e.toString())
           .toList(),
       durationDays: _asInt(json['duration_days']) ?? 2,
-      cityName: '',
+      cityName: (json['destination'] ?? '').toString().trim(),
       cityLat: 0,
       cityLng: 0,
       vibeCategory: (json['vibe_category'] ?? 'general').toString().toLowerCase(),

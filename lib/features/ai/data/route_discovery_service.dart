@@ -56,8 +56,12 @@ class RouteDiscoveryService {
   /// and Google's `tourist_attraction` tag isn't reliable enough to use as
   /// an escape hatch. Schools are already handled by `_nonTouristTypes`.
   static const _nonTouristNameKeywords = <String>[
-    'coaching', 'tuition', 'training centre', 'training center',
-    'pg ', ' pg',
+    'coaching',
+    'tuition',
+    'training centre',
+    'training center',
+    'pg ',
+    ' pg',
   ];
 
   /// Quality floor: rated places with this many reviews must clear this
@@ -129,11 +133,11 @@ class RouteDiscoveryService {
     // Assemble the effective search types: base + any vibe-specific boosts.
     final effectiveTypes = <String>{
       ..._baseSearchTypes,
-      for (final tag in vibeTags)
-        ...?_vibeExtraTypes[tag],
+      for (final tag in vibeTags) ...?_vibeExtraTypes[tag],
     }.toList();
 
-    final isSingleDestination = origin.latitude == destination.latitude &&
+    final isSingleDestination =
+        origin.latitude == destination.latitude &&
         origin.longitude == destination.longitude;
 
     if (isSingleDestination) {
@@ -141,6 +145,7 @@ class RouteDiscoveryService {
         destination: destination,
         effectiveTypes: effectiveTypes,
         vibeTags: vibeTags,
+        radiusMeters: searchRadiusMeters ?? 25000.0,
         onPlaceDiscovered: onPlaceDiscovered,
         onProbeProgress: onProbeProgress,
       );
@@ -160,15 +165,17 @@ class RouteDiscoveryService {
     final routes = <RouteOption>[];
     for (var i = 0; i < directionsResult.routes.length && i < 3; i++) {
       final r = directionsResult.routes[i];
-      routes.add(RouteOption(
-        index: i,
-        polylinePoints: r.polylinePoints,
-        distance: r.distance,
-        duration: r.duration,
-        summary: r.summary,
-        distanceKm: _parseDistanceKm(r.distance),
-        durationMinutes: _parseDurationMinutes(r.duration),
-      ));
+      routes.add(
+        RouteOption(
+          index: i,
+          polylinePoints: r.polylinePoints,
+          distance: r.distance,
+          duration: r.duration,
+          summary: r.summary,
+          distanceKm: _parseDistanceKm(r.distance),
+          durationMinutes: _parseDurationMinutes(r.duration),
+        ),
+      );
     }
 
     final placeMap = <String, DiscoveredPlace>{};
@@ -188,7 +195,8 @@ class RouteDiscoveryService {
 
       final uniqueProbes = <LatLng>[];
       for (final probe in probes) {
-        final probeKey = '${(probe.latitude * 100).round()}_${(probe.longitude * 100).round()}';
+        final probeKey =
+            '${(probe.latitude * 100).round()}_${(probe.longitude * 100).round()}';
         if (!probedPoints.contains(probeKey)) {
           probedPoints.add(probeKey);
           uniqueProbes.add(probe);
@@ -210,8 +218,8 @@ class RouteDiscoveryService {
     for (final route in routes) {
       final uniqueProbes = routeUniqueProbes[route] ?? [];
       // Adaptive radius: shorter routes don't need a 50km sweep.
-      final radius = searchRadiusMeters ??
-          (route.distanceKm < 150 ? 25000.0 : 50000.0);
+      final radius =
+          searchRadiusMeters ?? (route.distanceKm < 150 ? 25000.0 : 50000.0);
 
       for (final probe in uniqueProbes) {
         for (final searchType in effectiveTypes) {
@@ -240,7 +248,6 @@ class RouteDiscoveryService {
 
     await _runBounded(tasks, _maxConcurrentRequests);
 
-
     final places = _rankAndBalancePlaces(
       placeMap.values.toList(),
       vibeTags: vibeTags,
@@ -259,6 +266,7 @@ class RouteDiscoveryService {
     required LatLng destination,
     required List<String> effectiveTypes,
     required List<String> vibeTags,
+    required double radiusMeters,
     void Function(DiscoveredPlace place)? onPlaceDiscovered,
     void Function(int done, int total)? onProbeProgress,
   }) async {
@@ -273,39 +281,61 @@ class RouteDiscoveryService {
       durationMinutes: 0,
     );
 
+    // Nearby Search API cap is 50,000 m. For larger radii, fan out with
+    // satellite probes at half-radius in the four cardinal directions so we
+    // cover the full requested area without exceeding the API limit.
+    const double _apiMax = 50000.0;
+    final double clamped = radiusMeters.clamp(3000.0, 100000.0);
+
+    final List<LatLng> probes;
+    final double probeRadius;
+    if (clamped <= _apiMax) {
+      probes = [destination];
+      probeRadius = clamped;
+    } else {
+      probeRadius = _apiMax;
+      final double offsetM = clamped / 2;
+      final double latOff = offsetM / 111320.0;
+      final double latRad = destination.latitude * pi / 180.0;
+      final double lngOff = offsetM / (111320.0 * cos(latRad));
+      probes = [
+        destination,
+        LatLng(destination.latitude + latOff, destination.longitude),
+        LatLng(destination.latitude - latOff, destination.longitude),
+        LatLng(destination.latitude, destination.longitude + lngOff),
+        LatLng(destination.latitude, destination.longitude - lngOff),
+      ];
+    }
+
     final placeMap = <String, DiscoveredPlace>{};
     final tasks = <Future<void> Function()>[];
-    
-    // We do one central probe, or a few concentric ones.
-    // For 30km radius, max radius for Nearby Search is 50000 (50km).
-    // So one probe at the center with 30000 radius is perfect.
-    final probe = destination;
-    final radius = 30000.0;
-    
+
+    final probesTotal = probes.length * effectiveTypes.length;
     var probesDone = 0;
-    final probesTotal = effectiveTypes.length;
     onProbeProgress?.call(0, probesTotal);
 
-    for (final searchType in effectiveTypes) {
-      tasks.add(() async {
-        try {
-          final results = await _places.searchNearby(
-            lat: probe.latitude,
-            lng: probe.longitude,
-            radius: radius,
-            category: searchType,
-            maxPages: 2,
-          );
-          for (final place in results) {
-            _processPlace(place, dummyRoute, placeMap, onPlaceDiscovered);
+    for (final probe in probes) {
+      for (final searchType in effectiveTypes) {
+        tasks.add(() async {
+          try {
+            final results = await _places.searchNearby(
+              lat: probe.latitude,
+              lng: probe.longitude,
+              radius: probeRadius,
+              category: searchType,
+              maxPages: 2,
+            );
+            for (final place in results) {
+              _processPlace(place, dummyRoute, placeMap, onPlaceDiscovered);
+            }
+          } catch (_) {
+            // ignore
+          } finally {
+            probesDone++;
+            onProbeProgress?.call(probesDone, probesTotal);
           }
-        } catch (_) {
-          // ignore
-        } finally {
-          probesDone++;
-          onProbeProgress?.call(probesDone, probesTotal);
-        }
-      });
+        });
+      }
     }
 
     await _runBounded(tasks, _maxConcurrentRequests);
@@ -333,13 +363,16 @@ class RouteDiscoveryService {
   }) {
     if (candidates.isEmpty) return const [];
 
-    final scored = candidates
-        .map((p) => (
-              place: p,
-              score: _placeScore(p, vibeTags, origin, destination),
-            ))
-        .toList()
-      ..sort((a, b) => b.score.compareTo(a.score));
+    final scored =
+        candidates
+            .map(
+              (p) => (
+                place: p,
+                score: _placeScore(p, vibeTags, origin, destination),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.score.compareTo(a.score));
 
     final keep = scored.length > _softTotalCap
         ? scored.sublist(0, _softTotalCap)
@@ -357,15 +390,16 @@ class RouteDiscoveryService {
     final ratingNorm = ((place.rating ?? 0) / 5.0).clamp(0.0, 1.0);
     final reviews = (place.userRatingsTotal ?? 0).toDouble();
     final reviewsNorm = (log(1 + reviews) / log(1 + 5000)).clamp(0.0, 1.0);
-    final distanceNorm =
-        (1 - (place.distanceFromRouteKm / _distanceSoftCapKm)).clamp(0.0, 1.0);
+    final distanceNorm = (1 - (place.distanceFromRouteKm / _distanceSoftCapKm))
+        .clamp(0.0, 1.0);
 
     // Endpoint-proximity bonus: places near origin or destination get a boost
     // so famous landmarks at the journey's actual endpoints aren't outranked
     // by mid-route picks. Destination is weighted higher than origin since
     // users typically already know their home area.
     final placeLatLng = LatLng(place.lat, place.lng);
-    final originBonus = 0.7 *
+    final originBonus =
+        0.7 *
         (1 - (_haversineKm(placeLatLng, origin) / _endpointBonusRadiusKm))
             .clamp(0.0, 1.0);
     final destBonus =
@@ -374,9 +408,7 @@ class RouteDiscoveryService {
     final endpointProximity = max(originBonus, destBonus);
 
     final vibeBoost = _matchesVibe(place, vibeTags) ? 1.0 : 0.0;
-    final openNow = place.openNow == null
-        ? 0.5
-        : (place.openNow! ? 1.0 : 0.0);
+    final openNow = place.openNow == null ? 0.5 : (place.openNow! ? 1.0 : 0.0);
     final mustVisitBonus = place.isMustVisit ? 0.08 : 0.0;
 
     return 0.25 * distanceNorm +
@@ -400,7 +432,9 @@ class RouteDiscoveryService {
       return true;
     }
     if (normalized.contains('scenic') &&
-        (category == 'nature' || category == 'viewpoint' || category == 'park')) {
+        (category == 'nature' ||
+            category == 'viewpoint' ||
+            category == 'park')) {
       return true;
     }
     if (normalized.contains('offbeat') && place.isLocal) return true;
@@ -418,9 +452,8 @@ class RouteDiscoveryService {
     if (placeId == null) return;
 
     final name = place['name'] as String? ?? '';
-    final types = (place['types'] as List<dynamic>?)
-            ?.map((e) => e.toString())
-            .toList() ??
+    final types =
+        (place['types'] as List<dynamic>?)?.map((e) => e.toString()).toList() ??
         [];
 
     if (_isNonTouristPlace(types, name)) return;
@@ -454,10 +487,7 @@ class RouteDiscoveryService {
       if (!existing.onRouteIndices.contains(route.index)) {
         placeMap[placeId] = existing.copyWith(
           onRouteIndices: [...existing.onRouteIndices, route.index],
-          distanceFromRouteKm: min(
-            existing.distanceFromRouteKm,
-            distFromRoute,
-          ),
+          distanceFromRouteKm: min(existing.distanceFromRouteKm, distFromRoute),
         );
       }
     } else {
@@ -505,7 +535,9 @@ class RouteDiscoveryService {
     if (points.isEmpty) return [];
 
     final isDenseRoute = _isDenseArea(routeSummary);
-    final interval = isDenseRoute ? _denseProbeIntervalKm : _defaultProbeIntervalKm;
+    final interval = isDenseRoute
+        ? _denseProbeIntervalKm
+        : _defaultProbeIntervalKm;
 
     final probes = <LatLng>[];
     var accumulated = 0.0;
@@ -593,7 +625,8 @@ class RouteDiscoveryService {
     final dAB = _haversineKm(a, b);
     if (dAB < 0.001) return _haversineKm(p, a);
 
-    final t = ((p.latitude - a.latitude) * (b.latitude - a.latitude) +
+    final t =
+        ((p.latitude - a.latitude) * (b.latitude - a.latitude) +
             (p.longitude - a.longitude) * (b.longitude - a.longitude)) /
         (dAB * dAB * 111 * 111);
     final clamped = t.clamp(0.0, 1.0);
@@ -610,7 +643,8 @@ class RouteDiscoveryService {
     final dLon = _toRad(b.longitude - a.longitude);
     final sinLat = sin(dLat / 2);
     final sinLon = sin(dLon / 2);
-    final h = sinLat * sinLat +
+    final h =
+        sinLat * sinLat +
         cos(_toRad(a.latitude)) * cos(_toRad(b.latitude)) * sinLon * sinLon;
     return 2 * R * asin(sqrt(h));
   }
@@ -640,25 +674,43 @@ class RouteDiscoveryService {
   }
 
   static const _templeTypes = {
-    'hindu_temple', 'buddhist_temple', 'church', 'mosque',
-    'synagogue', 'place_of_worship',
+    'hindu_temple',
+    'buddhist_temple',
+    'church',
+    'mosque',
+    'synagogue',
+    'place_of_worship',
   };
   static const _landmarkTypes = {
-    'cultural_landmark', 'historical_landmark', 'monument', 'castle',
+    'cultural_landmark',
+    'historical_landmark',
+    'monument',
+    'castle',
   };
   static const _natureTypes = {
-    'scenic_spot', 'beach', 'nature_preserve', 'mountain_peak',
-    'hiking_area', 'lake', 'wildlife_park', 'botanical_garden',
-    'natural_feature', 'campground',
+    'scenic_spot',
+    'beach',
+    'nature_preserve',
+    'mountain_peak',
+    'hiking_area',
+    'lake',
+    'wildlife_park',
+    'botanical_garden',
+    'natural_feature',
+    'campground',
   };
   static const _museumTypes = {'museum', 'art_gallery'};
   static const _entertainmentTypes = {
-    'amusement_park', 'zoo', 'aquarium', 'observation_deck',
+    'amusement_park',
+    'zoo',
+    'aquarium',
+    'observation_deck',
   };
 
   String? _inferCategory(List<String> types) {
     if (types.any(_museumTypes.contains)) return 'museum';
-    if (types.contains('park') || types.contains('national_park')) return 'park';
+    if (types.contains('park') || types.contains('national_park'))
+      return 'park';
     if (types.any(_templeTypes.contains)) return 'temple';
     if (types.any(_landmarkTypes.contains)) return 'landmark';
     if (types.any(_natureTypes.contains)) return 'nature';

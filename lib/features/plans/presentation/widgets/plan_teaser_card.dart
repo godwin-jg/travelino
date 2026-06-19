@@ -3,9 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 
-/// Emoji-forward card for the home "Ideas for {City}" row. Displays a high-quality
-/// Unsplash photo matching the trip's theme, and falls back to a beautiful local
-/// category image if the network image is missing or loading.
+/// Portrait "story-style" card for the home "Ideas for {City}" row.
+/// Distinctly different aspect ratio to break carousel fatigue.
 class PlanTeaserCard extends StatelessWidget {
   const PlanTeaserCard({super.key, required this.teaser});
 
@@ -35,9 +34,9 @@ class PlanTeaserCard extends StatelessWidget {
     final fallbackAsset = _getFallbackAsset(teaser.vibeCategory);
 
     return SizedBox(
-      width: 220,
+      width: 140, // Portrait width
       child: Material(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         elevation: 0,
         child: InkWell(
@@ -46,7 +45,7 @@ class PlanTeaserCard extends StatelessWidget {
             color: Colors.black,
             child: Stack(
               children: [
-                // Photo layer (Unsplash network image with local fallback asset, or local fallback directly)
+                // Photo layer
                 Positioned.fill(
                   child: teaser.imageUrl != null
                       ? CachedNetworkImage(
@@ -66,7 +65,7 @@ class PlanTeaserCard extends StatelessWidget {
                           fit: BoxFit.cover,
                         ),
                 ),
-                // Gradient scrim overlay for text readability
+                // Gradient scrim overlay
                 Positioned.fill(
                   child: Container(
                     decoration: BoxDecoration(
@@ -74,8 +73,8 @@ class PlanTeaserCard extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.black.withValues(alpha: 0.05),
-                          Colors.black.withValues(alpha: 0.35),
+                          Colors.black.withValues(alpha: 0.1),
+                          Colors.black.withValues(alpha: 0.2),
                           Colors.black.withValues(alpha: 0.85),
                         ],
                         stops: const [0.0, 0.4, 1.0],
@@ -83,76 +82,51 @@ class PlanTeaserCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Card Content
+                // Content
                 Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(teaser.emoji, style: const TextStyle(fontSize: 30)),
-                      const SizedBox(height: 10),
+                      // Emoji at the top
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(teaser.emoji, style: const TextStyle(fontSize: 22)),
+                      ),
+                      const Spacer(),
+                      // Title at the bottom
                       Text(
                         teaser.title,
-                        maxLines: 2,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w800,
-                          fontSize: 16,
+                          fontSize: 14,
                           height: 1.15,
-                          letterSpacing: -0.3,
+                          letterSpacing: -0.2,
                         ),
                       ),
                       const SizedBox(height: 6),
-                      Expanded(
+                      // Duration pill
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                         child: Text(
-                          teaser.summary,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+                          '${teaser.durationDays} ${teaser.durationDays == 1 ? 'day' : 'days'}',
                           style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontSize: 12,
-                            height: 1.3,
+                            color: Colors.white.withValues(alpha: 0.95),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Text(
-                            '${teaser.durationDays} ${teaser.durationDays == 1 ? 'day' : 'days'}',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.9),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.22),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  "Let's go",
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                SizedBox(width: 3),
-                                Icon(Icons.arrow_forward_rounded,
-                                    size: 13, color: Colors.white),
-                              ],
-                            ),
-                          ),
-                        ],
                       ),
                     ],
                   ),

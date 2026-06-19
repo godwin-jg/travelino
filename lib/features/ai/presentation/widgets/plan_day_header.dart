@@ -50,8 +50,8 @@ class PlanDayHeader extends StatelessWidget {
     super.key,
     required this.summary,
     this.single = false,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final PlanDaySummary summary;

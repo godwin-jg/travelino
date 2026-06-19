@@ -7,7 +7,7 @@ import 'package:travelino/core/services/palette_cache_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
-import 'package:travelino/core/theme/app_theme.dart';
+
 import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
@@ -58,9 +58,10 @@ class _TripCardState extends ConsumerState<TripCard> {
     } else {
       date = fmt.format(widget.trip.createdAt);
     }
+    final isDark = theme.brightness == Brightness.dark;
     final statusColor = tripStatusColor(status);
     final accentColor = _extractedColor ?? colorScheme.primary;
-    final accentTextColor = _darkenForReadableText(accentColor, colorScheme);
+    final accentTextColor = _getReadableTextColor(accentColor, isDark, colorScheme);
 
     // Build metadata string for the image overlay
     final metaParts = <String>[date];
@@ -391,21 +392,32 @@ class _TripCardState extends ConsumerState<TripCard> {
   }
 
   // Keep text/icons legible over soft tinted card sections.
-  static Color _darkenForReadableText(Color base, ColorScheme colorScheme) {
+  static Color _getReadableTextColor(Color base, bool isDark, ColorScheme colorScheme) {
     final hsl = HSLColor.fromColor(base);
-    final darker = hsl
-        .withLightness((hsl.lightness * 0.45).clamp(0.16, 0.34))
-        .withSaturation((hsl.saturation * 0.95).clamp(0.35, 1.0))
-        .toColor();
+    if (isDark) {
+      // In dark mode, we want a light, desaturated version of the color (pastel)
+      // to ensure it stands out clearly on dark surfaces.
+      final lighter = hsl
+          .withLightness((hsl.lightness * 1.5).clamp(0.70, 0.90))
+          .withSaturation((hsl.saturation * 0.70).clamp(0.20, 0.70))
+          .toColor();
+      return lighter;
+    } else {
+      // In light mode, we want a dark, saturated version to read easily on light backgrounds.
+      final darker = hsl
+          .withLightness((hsl.lightness * 0.45).clamp(0.16, 0.34))
+          .withSaturation((hsl.saturation * 0.95).clamp(0.35, 1.0))
+          .toColor();
 
-    // If extracted color is already very dark, avoid crushing contrast.
-    if (base.computeLuminance() < 0.14) {
-      return Color.alphaBlend(
-        colorScheme.onSurface.withValues(alpha: 0.28),
-        base,
-      );
+      // If extracted color is already very dark, avoid crushing contrast.
+      if (base.computeLuminance() < 0.14) {
+        return Color.alphaBlend(
+          colorScheme.onSurface.withValues(alpha: 0.28),
+          base,
+        );
+      }
+      return darker;
     }
-    return darker;
   }
 }
 

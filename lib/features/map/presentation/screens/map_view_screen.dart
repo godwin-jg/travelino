@@ -125,7 +125,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             // first frame so the permission dialog doesn't overlap with
             // the initial map paint.
             _maybeScheduleMeals(trip);
-            final travelEstimates = travelEstimatesAsync.valueOrNull ?? const <String, StopTravelEstimate>{};
+            final travelEstimates =
+                travelEstimatesAsync.valueOrNull ??
+                const <String, StopTravelEstimate>{};
             return _buildMap(
               trip,
               stops,
@@ -181,7 +183,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     final selectedStops = stops.where((s) => s.isSelected).toList()
       ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
-    final markers = _buildMarkers(stops, travelEstimates, tripCurrency: tripCurrency, profileCurrency: profileCurrency);
+    final markers = _buildMarkers(
+      stops,
+      travelEstimates,
+      tripCurrency: tripCurrency,
+      profileCurrency: profileCurrency,
+    );
     final polylines = _buildPolylines(selectedRouteIndex);
 
     final tripStartLatLng = (trip.startLat != 0.0 || trip.startLng != 0.0)
@@ -221,7 +228,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       fillColor: colorScheme.primary.withValues(alpha: 0.15),
                       strokeColor: colorScheme.primary.withValues(alpha: 0.4),
                       strokeWidth: 2,
-                    )
+                    ),
                   }
                 : const <Circle>{},
             myLocationEnabled: true,
@@ -292,183 +299,196 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
 
-          // ── "Starting from" chip for single destination loop routing ────
-          if (!_showNearbySheet &&
-              _selectedStop == null &&
-              trip.isSingleDestination &&
-              selectedStops.isNotEmpty &&
-              _directionsResult?.hasRoutes != true)
-            Positioned(
-              bottom: 82,
-              left: 16,
-              right: 16,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  onTap: () => _showLoopOriginPicker(trip, stops, selectedStops),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: colorScheme.outlineVariant.withAlpha(120)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withAlpha(20),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+        // ── "Starting from" chip for single destination loop routing ────
+        if (!_showNearbySheet &&
+            _selectedStop == null &&
+            trip.isSingleDestination &&
+            selectedStops.isNotEmpty &&
+            _directionsResult?.hasRoutes != true)
+          Positioned(
+            bottom: 82,
+            left: 16,
+            right: 16,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                onTap: () => _showLoopOriginPicker(trip, stops, selectedStops),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: colorScheme.outlineVariant.withAlpha(120),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.trip_origin_rounded,
-                            size: 14, color: colorScheme.primary),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            'Starting from: $_loopOriginLabel',
-                            style:
-                                theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurface,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(20),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.trip_origin_rounded,
+                        size: 14,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Starting from: $_loopOriginLabel',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: colorScheme.onSurface,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 4),
-                        Icon(Icons.expand_more_rounded,
-                            size: 16,
-                            color: colorScheme.onSurfaceVariant),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: 16,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
+          ),
 
-          // ── Action buttons (Explore Nearby + Get Route) ──────────────────
-          // Fade out when route summary is visible or nearby sheet is open.
-          if (!_showNearbySheet && _selectedStop == null)
-            Positioned(
-              bottom: 30,
-              left: 16,
-              right: 16,
-              child: AnimatedOpacity(
-                opacity: (_directionsResult?.hasRoutes == true) ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOut,
-                child: IgnorePointer(
-                  ignoring: _directionsResult?.hasRoutes == true,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: (selectedStops.length >= 2 || (trip.isSingleDestination && selectedStops.isNotEmpty))
-                        ? Row(
-                            key: const ValueKey('with_route'),
-                            children: [
-                              _buildDiscoverNearbyButton(),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 200),
-                                  child: _loadingDirections
-                                      ? const SizedBox(
-                                          key: ValueKey('loading'),
-                                          height: 44,
-                                          child: Center(
-                                            child: SizedBox(
-                                              width: 20,
-                                              height: 20,
-                                              child: CircularProgressIndicator(
-                                                  strokeWidth: 2.5),
+        // ── Action buttons (Explore Nearby + Get Route) ──────────────────
+        // Fade out when route summary is visible or nearby sheet is open.
+        if (!_showNearbySheet && _selectedStop == null)
+          Positioned(
+            bottom: 30,
+            left: 16,
+            right: 16,
+            child: AnimatedOpacity(
+              opacity: (_directionsResult?.hasRoutes == true) ? 0.0 : 1.0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              child: IgnorePointer(
+                ignoring: _directionsResult?.hasRoutes == true,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child:
+                      (selectedStops.length >= 2 ||
+                          (trip.isSingleDestination &&
+                              selectedStops.isNotEmpty))
+                      ? Row(
+                          key: const ValueKey('with_route'),
+                          children: [
+                            _buildDiscoverNearbyButton(),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 200),
+                                child: _loadingDirections
+                                    ? const SizedBox(
+                                        key: ValueKey('loading'),
+                                        height: 44,
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.5,
                                             ),
                                           ),
-                                        )
-                                      : SizedBox(
-                                          key: const ValueKey('route'),
-                                          width: double.infinity,
-                                          child: _buildGetRouteButton(
-                                              trip, selectedStops),
                                         ),
-                                ),
+                                      )
+                                    : SizedBox(
+                                        key: const ValueKey('route'),
+                                        width: double.infinity,
+                                        child: _buildGetRouteButton(
+                                          trip,
+                                          selectedStops,
+                                        ),
+                                      ),
                               ),
-                            ],
-                          )
-                        : SizedBox(
-                            key: const ValueKey('only_nearby'),
-                            width: double.infinity,
-                            child: _buildDiscoverNearbyButton(),
-                          ),
-                  ),
-                ),
-              ),
-            ),
-
-          // ── Route summary sheet (fades in over action buttons) ────────────
-          if (!_showNearbySheet && _selectedStop == null)
-            Positioned.fill(
-              child: AnimatedOpacity(
-                opacity: (_directionsResult?.hasRoutes == true) ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOut,
-                child: IgnorePointer(
-                  ignoring: _directionsResult?.hasRoutes != true,
-                  child: (_directionsResult != null &&
-                          _directionsResult!.hasRoutes)
-                      ? RouteSummaryCard(
-                          routes: _directionsResult!.routes,
-                          selectedStops:
-                              _optimizedRouteStops ?? selectedStops,
-                          primaryAction:
-                              _buildPrimaryNavigationButton(selectedStops),
-                          currencyCode: tripCurrency,
-                          profileCurrencyCode: profileCurrency,
+                            ),
+                          ],
                         )
-                      : const SizedBox.shrink(),
+                      : SizedBox(
+                          key: const ValueKey('only_nearby'),
+                          width: double.infinity,
+                          child: _buildDiscoverNearbyButton(),
+                        ),
                 ),
               ),
             ),
+          ),
 
-          // ── Stop info card (slides in from bottom) ────────────────────────
-          if (!_showNearbySheet && _selectedStop != null)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: StopInfoCard(
-                stop: _selectedStop!,
-                isInRoute: _selectedStop!.isSelected,
-                currencyCode: tripCurrency,
-                profileCurrencyCode: profileCurrency,
-                onToggleRoute: () => _toggleStopRoute(_selectedStop!),
-                onGetDetails: () {
-                  context.push(
-                    '/trip/${widget.tripId}/landmark-qa',
-                    extra: {'stop': _selectedStop!},
-                  );
-                },
-                onToggleFavorite: () async {
-                  final stop = _selectedStop!;
-                  final newFav = !stop.isFavorite;
-                  await ref
-                      .read(stopRepositoryProvider)
-                      .toggleStopFavorite(stop.id, newFav);
-                  ref.invalidate(tripStopsProvider(widget.tripId));
-                  if (mounted) {
-                    setState(() {
-                      _selectedStop = stop.copyWith(isFavorite: newFav);
-                    });
-                  }
-                },
-                onDismiss: () => setState(() => _selectedStop = null),
+        // ── Route summary sheet (fades in over action buttons) ────────────
+        if (!_showNearbySheet && _selectedStop == null)
+          Positioned.fill(
+            child: AnimatedOpacity(
+              opacity: (_directionsResult?.hasRoutes == true) ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOut,
+              child: IgnorePointer(
+                ignoring: _directionsResult?.hasRoutes != true,
+                child:
+                    (_directionsResult != null && _directionsResult!.hasRoutes)
+                    ? RouteSummaryCard(
+                        routes: _directionsResult!.routes,
+                        selectedStops: _optimizedRouteStops ?? selectedStops,
+                        primaryAction: _buildPrimaryNavigationButton(
+                          _optimizedRouteStops ?? selectedStops,
+                        ),
+                        currencyCode: tripCurrency,
+                        profileCurrencyCode: profileCurrency,
+                      )
+                    : const SizedBox.shrink(),
               ),
             ),
+          ),
+
+        // ── Stop info card (slides in from bottom) ────────────────────────
+        if (!_showNearbySheet && _selectedStop != null)
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: StopInfoCard(
+              stop: _selectedStop!,
+              isInRoute: _selectedStop!.isSelected,
+              currencyCode: tripCurrency,
+              profileCurrencyCode: profileCurrency,
+              onToggleRoute: () => _toggleStopRoute(_selectedStop!),
+              onGetDetails: () {
+                context.push(
+                  '/trip/${widget.tripId}/landmark-qa',
+                  extra: {'stop': _selectedStop!},
+                );
+              },
+              onToggleFavorite: () async {
+                final stop = _selectedStop!;
+                final newFav = !stop.isFavorite;
+                await ref
+                    .read(stopRepositoryProvider)
+                    .toggleStopFavorite(stop.id, newFav);
+                ref.invalidate(tripStopsProvider(widget.tripId));
+                if (mounted) {
+                  setState(() {
+                    _selectedStop = stop.copyWith(isFavorite: newFav);
+                  });
+                }
+              },
+              onDismiss: () => setState(() => _selectedStop = null),
+            ),
+          ),
 
         // Meal banner before bottom sheets so SOS / Explore sheets are not
         // covered by the banner when it is visible.
@@ -483,12 +503,18 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         if (_showNearbySheet)
           Positioned.fill(
             child: NearbyPlacesSheet(
-              lat: _userLocation?.latitude ?? (stops.isNotEmpty ? stops.first.lat : trip.startLat),
-              lng: _userLocation?.longitude ?? (stops.isNotEmpty ? stops.first.lng : trip.startLng),
+              lat:
+                  _userLocation?.latitude ??
+                  (stops.isNotEmpty ? stops.first.lat : trip.startLat),
+              lng:
+                  _userLocation?.longitude ??
+                  (stops.isNotEmpty ? stops.first.lng : trip.startLng),
               userLat: _userLocation?.latitude ?? trip.startLat,
               userLng: _userLocation?.longitude ?? trip.startLng,
-              addedPlaceIds:
-                  stops.map((s) => s.placeId).whereType<String>().toSet(),
+              addedPlaceIds: stops
+                  .map((s) => s.placeId)
+                  .whereType<String>()
+                  .toSet(),
               onAddPlace: _addPlaceAsStop,
               onClose: () => setState(() {
                 _showNearbySheet = false;
@@ -498,67 +524,66 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
 
         // ── Map control FABs — always visible, positioned above active sheet ──
-        Builder(builder: (context) {
-          final screenH = MediaQuery.of(context).size.height;
-          final hasRoute = _directionsResult?.hasRoutes == true;
+        Builder(
+          builder: (context) {
+            final screenH = MediaQuery.of(context).size.height;
+            final hasRoute = _directionsResult?.hasRoutes == true;
 
-          final child = Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FloatingActionButton.small(
-                heroTag: 'locate',
-                backgroundColor: colorScheme.surface,
-                foregroundColor: colorScheme.onSurface,
-                elevation: 3,
-                onPressed: _goToUserLocation,
-                child: const Icon(Icons.my_location_rounded, size: 20),
-              ),
-              const SizedBox(height: 8),
-              if (stops.isNotEmpty || trip.isSingleDestination)
+            final child = Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 FloatingActionButton.small(
-                  heroTag: 'fit_route',
+                  heroTag: 'locate',
                   backgroundColor: colorScheme.surface,
                   foregroundColor: colorScheme.onSurface,
                   elevation: 3,
-                  onPressed: () => _fitBounds(
-                      selectedStops.isNotEmpty ? selectedStops : stops, trip),
-                  child: const Icon(Icons.zoom_out_map_rounded, size: 20),
+                  onPressed: _goToUserLocation,
+                  child: const Icon(Icons.my_location_rounded, size: 20),
                 ),
-            ],
-          );
-
-          if (_showNearbySheet) {
-            return AnimatedBuilder(
-              animation: _nearbySheetController,
-              builder: (context, child) {
-                final sheetSize = _nearbySheetController.isAttached
-                    ? _nearbySheetController.size
-                    : 0.45;
-                final fabBottom = screenH * sheetSize + 16.0;
-
-                return Positioned(
-                  bottom: fabBottom,
-                  right: 16,
-                  child: child!,
-                );
-              },
-              child: child,
+                const SizedBox(height: 8),
+                if (stops.isNotEmpty || trip.isSingleDestination)
+                  FloatingActionButton.small(
+                    heroTag: 'fit_route',
+                    backgroundColor: colorScheme.surface,
+                    foregroundColor: colorScheme.onSurface,
+                    elevation: 3,
+                    onPressed: () => _fitBounds(
+                      selectedStops.isNotEmpty ? selectedStops : stops,
+                      trip,
+                    ),
+                    child: const Icon(Icons.zoom_out_map_rounded, size: 20),
+                  ),
+              ],
             );
-          }
 
-          final fabBottom = _selectedStop != null
-              ? 250.0
-              : hasRoute
-                  ? screenH * 0.37
-                  : 100.0;
+            if (_showNearbySheet) {
+              return AnimatedBuilder(
+                animation: _nearbySheetController,
+                builder: (context, child) {
+                  final sheetSize = _nearbySheetController.isAttached
+                      ? _nearbySheetController.size
+                      : 0.45;
+                  final fabBottom = screenH * sheetSize + 16.0;
 
-          return Positioned(
-            bottom: fabBottom,
-            right: 16,
-            child: child,
-          );
-        }),
+                  return Positioned(
+                    bottom: fabBottom,
+                    right: 16,
+                    child: child!,
+                  );
+                },
+                child: child,
+              );
+            }
 
+            final fabBottom = _selectedStop != null
+                ? 250.0
+                : hasRoute
+                ? screenH * 0.37
+                : 100.0;
+
+            return Positioned(bottom: fabBottom, right: 16, child: child);
+          },
+        ),
       ],
     );
   }
@@ -566,8 +591,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   Future<void> _buildCustomMarkers(
     List<Stop> stops,
     Map<String, StopTravelEstimate> travelEstimates, {
-    String tripCurrency = 'INR',
-    String profileCurrency = 'INR',
+    String tripCurrency = 'USD',
+    String profileCurrency = 'USD',
   }) async {
     final buildId = ++_markerBuildId;
 
@@ -635,8 +660,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     Stop stop,
     StopTravelEstimate? estimate, {
     required bool isSelected,
-    String tripCurrency = 'INR',
-    String profileCurrency = 'INR',
+    String tripCurrency = 'USD',
+    String profileCurrency = 'USD',
   }) {
     // Keep the map clean: show rich meta on selected marker, and only show
     // minimal ETA for others at very high zoom.
@@ -648,33 +673,38 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       parts.add(_formatDurationCompact(estimate.durationText));
     }
     if (stop.entryFee > 0) {
-      parts.add(formatPrice(stop.entryFee, currencyCode: tripCurrency, profileCurrencyCode: profileCurrency));
+      parts.add(
+        formatPrice(
+          stop.entryFee,
+          currencyCode: tripCurrency,
+          profileCurrencyCode: profileCurrency,
+        ),
+      );
     }
     if (parts.isEmpty) return null;
     // Keep delimiter stable so labels look consistent across markers.
     return parts.join('  ·  ');
   }
 
-
   Set<Marker> _buildMarkers(
     List<Stop> stops,
     Map<String, StopTravelEstimate> travelEstimates, {
-    String tripCurrency = 'INR',
-    String profileCurrency = 'INR',
+    String tripCurrency = 'USD',
+    String profileCurrency = 'USD',
   }) {
-    _buildCustomMarkers(stops, travelEstimates, tripCurrency: tripCurrency, profileCurrency: profileCurrency);
+    _buildCustomMarkers(
+      stops,
+      travelEstimates,
+      tripCurrency: tripCurrency,
+      profileCurrency: profileCurrency,
+    );
 
     return stops.map((stop) {
       final isSelected = stop.id == _selectedStop?.id;
       final showLabel = _shouldShowMarkerLabel(isSelected);
       final scale = _getMarkerScale(_currentZoom);
       final estimate = travelEstimates[stop.id];
-      final key = _markerCacheKey(
-        stop,
-        isSelected,
-        estimate,
-        scale,
-      );
+      final key = _markerCacheKey(stop, isSelected, estimate, scale);
       final icon = _customMarkerIcons[key];
 
       return Marker(
@@ -682,9 +712,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         position: LatLng(stop.lat, stop.lng),
         icon: showLabel
             ? (icon ?? BitmapDescriptor.defaultMarker)
-            : BitmapDescriptor.defaultMarkerWithHue(
-                BitmapDescriptor.hueAzure,
-              ),
+            : BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
         zIndexInt: isSelected ? 2 : (stop.isSelected ? 1 : 0),
         alpha: stop.isSelected ? 1.0 : 0.5,
         onTap: () => setState(() => _selectedStop = stop),
@@ -702,10 +730,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     bool isSelected,
     StopTravelEstimate? estimate,
     double scale, {
-    String tripCurrency = 'INR',
-    String profileCurrency = 'INR',
+    String tripCurrency = 'USD',
+    String profileCurrency = 'USD',
   }) {
-    final subtitle = _buildMarkerSubtitle(
+    final subtitle =
+        _buildMarkerSubtitle(
           stop,
           estimate,
           isSelected: isSelected,
@@ -885,35 +914,47 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       _optimizedRouteStops = null;
     });
 
+    late LatLng origin;
+    late LatLng dest;
+    var waypointStops = selectedStops.toList();
+    var routeSelectedStops = selectedStops.toList();
+
     try {
       final service = ref.read(directionsServiceProvider);
-      
-      late final LatLng origin;
-      late final LatLng dest;
-      var waypointStops = selectedStops.toList();
+
       var useFirstStopAsOrigin = false;
       var useLastStopAsDestination = false;
 
       if (trip.isSingleDestination) {
         // Optimal loop: use custom origin if set, else GPS, else city center.
-        final loopStart = _loopOriginLatLng ??
-            _userLocation ??
-            LatLng(trip.endLat, trip.endLng);
+        final loopStart = _effectiveLoopOrigin(trip);
         origin = loopStart;
         dest = loopStart;
         useFirstStopAsOrigin = false;
         useLastStopAsDestination = false;
+
+        final originStopIndex = waypointStops.indexWhere(
+          (stop) => _isSamePoint(LatLng(stop.lat, stop.lng), loopStart),
+        );
+        if (originStopIndex >= 0) {
+          final originStop = waypointStops.removeAt(originStopIndex);
+          routeSelectedStops = [
+            originStop,
+            ...selectedStops.where((stop) => stop.id != originStop.id),
+          ];
+          useFirstStopAsOrigin = true;
+        }
       } else {
         useFirstStopAsOrigin = trip.startLat == 0.0 && trip.startLng == 0.0;
         useLastStopAsDestination = trip.endLat == 0.0 && trip.endLng == 0.0;
         origin = useFirstStopAsOrigin
             ? LatLng(selectedStops.first.lat, selectedStops.first.lng)
             : LatLng(trip.startLat, trip.startLng);
-            
+
         dest = useLastStopAsDestination
             ? LatLng(selectedStops.last.lat, selectedStops.last.lng)
             : LatLng(trip.endLat, trip.endLng);
-            
+
         if (useFirstStopAsOrigin && waypointStops.isNotEmpty) {
           waypointStops = waypointStops.sublist(1);
         }
@@ -921,9 +962,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           waypointStops = waypointStops.sublist(0, waypointStops.length - 1);
         }
       }
-      
+
       var waypoints = waypointStops.map((s) => LatLng(s.lat, s.lng)).toList();
-      
+
       // Keep within max 25 limits by evenly sampling if over limit
       if (waypoints.length > 25) {
         final originalCount = waypoints.length;
@@ -946,7 +987,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       );
       final optimizedStops = _optimizedStopsFromDirections(
         result,
-        selectedStops: selectedStops,
+        selectedStops: routeSelectedStops,
         waypointStops: waypointStops,
         useFirstStopAsOrigin: useFirstStopAsOrigin,
         useLastStopAsDestination: useLastStopAsDestination,
@@ -962,6 +1003,40 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       });
 
       ref.read(selectedRouteIndexProvider.notifier).state = 0;
+    } on ZeroResultsException {
+      setState(() => _loadingDirections = false);
+      if (!mounted) return;
+      // Test each waypoint individually in parallel to find which stop(s) have
+      // no road access, then name them in the error so the user knows exactly
+      // what to remove.
+      if (waypointStops.isEmpty) {
+        context.showErrorToast(
+          'No road route between your start and destination.',
+        );
+        return;
+      }
+      final service = ref.read(directionsServiceProvider);
+      final bad = await _findUnroutableStops(
+        origin,
+        dest,
+        waypointStops,
+        service,
+      );
+      if (!mounted) return;
+      if (bad.isEmpty) {
+        // Individual stops all routed — combination/order is the problem.
+        context.showErrorToast(
+          'No route connecting all stops in this order. '
+          'Try removing a stop or changing the sequence.',
+        );
+      } else {
+        final names = bad.map((s) => '"${s.name}"').join(', ');
+        context.showErrorToast(
+          'Can\'t find a road route via $names. '
+          '${bad.length == 1 ? "It" : "They"} may be in a restricted or trail-only area. '
+          'Try removing ${bad.length == 1 ? "it" : "them"} from your stops.',
+        );
+      }
     } catch (e) {
       setState(() => _loadingDirections = false);
       if (mounted) {
@@ -969,6 +1044,34 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         context.showErrorToast(msg);
       }
     }
+  }
+
+  /// Tests each waypoint stop individually (origin → stop → dest) in parallel.
+  /// Returns stops that produce ZERO_RESULTS — these are the unreachable ones.
+  Future<List<Stop>> _findUnroutableStops(
+    LatLng origin,
+    LatLng dest,
+    List<Stop> stops,
+    DirectionsService service,
+  ) async {
+    final checks = await Future.wait(
+      stops.map((stop) async {
+        try {
+          await service.getDirections(
+            origin: origin,
+            destination: dest,
+            waypoints: [LatLng(stop.lat, stop.lng)],
+            alternatives: false,
+          );
+          return null;
+        } on ZeroResultsException {
+          return stop;
+        } catch (_) {
+          return null; // other errors — don't blame the stop
+        }
+      }),
+    );
+    return checks.whereType<Stop>().toList();
   }
 
   List<Stop>? _optimizedStopsFromDirections(
@@ -997,13 +1100,27 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     return optimized.length == selectedStops.length ? optimized : null;
   }
 
+  LatLng _effectiveLoopOrigin(Trip trip) {
+    return _loopOriginLatLng ??
+        _userLocation ??
+        LatLng(trip.endLat, trip.endLng);
+  }
+
+  String _effectiveLoopOriginLabel(Trip trip) {
+    if (_loopOriginLatLng != null) return _loopOriginLabel;
+    return _userLocation != null ? 'My Location' : trip.endLocationName;
+  }
+
+  bool _isSamePoint(LatLng a, LatLng b) {
+    return (a.latitude - b.latitude).abs() < 0.00001 &&
+        (a.longitude - b.longitude).abs() < 0.00001;
+  }
+
   Future<void> _persistOptimizedStopOrder(List<Stop> optimizedStops) async {
     try {
       final repo = ref.read(stopRepositoryProvider);
       final allStops = await repo.getStopsForTrip(widget.tripId);
-      final optimizedById = {
-        for (final stop in optimizedStops) stop.id: stop,
-      };
+      final optimizedById = {for (final stop in optimizedStops) stop.id: stop};
       final selectedIds = optimizedById.keys.toSet();
       final reordered = <Stop>[];
       var cursor = 0;
@@ -1125,8 +1242,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
           decoration: BoxDecoration(
             color: colorScheme.surface,
-            borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1144,12 +1260,17 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                 ),
               ),
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
                 child: Row(
                   children: [
-                    Icon(Icons.trip_origin_rounded,
-                        size: 20, color: colorScheme.primary),
+                    Icon(
+                      Icons.trip_origin_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
+                    ),
                     const SizedBox(width: 10),
                     Text(
                       'Start your loop from',
@@ -1204,7 +1325,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                     if (selectedStops.isNotEmpty) ...[
                       Padding(
                         padding: const EdgeInsets.only(
-                            left: 20, top: 12, bottom: 4),
+                          left: 20,
+                          top: 12,
+                          bottom: 4,
+                        ),
                         child: Text(
                           'OR START FROM A SAVED PLACE',
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -1222,7 +1346,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                           title: stop.name,
                           subtitle: stop.category != null
                               ? stop.category![0].toUpperCase() +
-                                  stop.category!.substring(1)
+                                    stop.category!.substring(1)
                               : 'Place',
                           isSelected: _loopOriginLatLng == stopLatLng,
                           onTap: () {
@@ -1251,6 +1375,19 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     ref
         .read(tripPlanningProvider(widget.tripId).notifier)
         .updateTripStatus('active');
+    final trip = ref.read(tripDetailProvider(widget.tripId)).valueOrNull;
+    if (trip != null && trip.isSingleDestination) {
+      final origin = _effectiveLoopOrigin(trip);
+      context.push(
+        '/trip/${widget.tripId}/drive',
+        extra: {
+          'loopOriginLat': origin.latitude,
+          'loopOriginLng': origin.longitude,
+          'loopOriginLabel': _effectiveLoopOriginLabel(trip),
+        },
+      );
+      return;
+    }
     context.push('/trip/${widget.tripId}/drive');
   }
 
@@ -1310,7 +1447,9 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       final vehicle = vehiclesAsync.valueOrNull?.isNotEmpty == true
           ? vehiclesAsync.value!.first
           : null;
-      ref.read(replanProvider(widget.tripId).notifier).replan(
+      ref
+          .read(replanProvider(widget.tripId).notifier)
+          .replan(
             trip: trip,
             remainingStops: remaining,
             currentPos: userPos,
@@ -1365,10 +1504,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 }
 
 class _MapErrorBody extends StatelessWidget {
-  const _MapErrorBody({
-    required this.message,
-    required this.onRetry,
-  });
+  const _MapErrorBody({required this.message, required this.onRetry});
 
   final String message;
   final VoidCallback onRetry;
@@ -1433,8 +1569,9 @@ class _TripProgressChip extends ConsumerWidget {
     final trip = tripAsync.valueOrNull;
     if (trip == null) return const SizedBox.shrink();
 
-    final progress =
-        ref.watch(tripProgressProvider((trip: trip, stops: stops)));
+    final progress = ref.watch(
+      tripProgressProvider((trip: trip, stops: stops)),
+    );
     if (progress.totalStops == 0) return const SizedBox.shrink();
 
     // React to replan completion / errors with a snackbar.
@@ -1469,8 +1606,7 @@ class _TripProgressChip extends ConsumerWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.route_rounded,
-                    size: 16, color: colorScheme.primary),
+                Icon(Icons.route_rounded, size: 16, color: colorScheme.primary),
                 const SizedBox(width: 6),
                 Text(
                   '${progress.visitedStops} of ${progress.totalStops}',
@@ -1513,7 +1649,9 @@ class _TripProgressChip extends ConsumerWidget {
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
                         color: AppTheme.darkGreen,
                         borderRadius: BorderRadius.circular(8),
@@ -1521,8 +1659,11 @@ class _TripProgressChip extends ConsumerWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_rounded,
-                              size: 12, color: Colors.white),
+                          const Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: Colors.white,
+                          ),
                           const SizedBox(width: 3),
                           Text(
                             'Complete',
@@ -1545,9 +1686,7 @@ class _TripProgressChip extends ConsumerWidget {
                 value: progress.progressFraction,
                 minHeight: 4,
                 backgroundColor: colorScheme.surfaceContainerHighest,
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  AppTheme.limeGreen,
-                ),
+                valueColor: AlwaysStoppedAnimation<Color>(AppTheme.limeGreen),
               ),
             ),
           ],
@@ -1588,8 +1727,7 @@ class _OriginOptionTile extends StatelessWidget {
 
     return ListTile(
       dense: true,
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
       leading: Container(
         width: 36,
         height: 36,
@@ -1614,8 +1752,11 @@ class _OriginOptionTile extends StatelessWidget {
         ),
       ),
       trailing: isSelected
-          ? Icon(Icons.check_circle_rounded,
-              size: 20, color: colorScheme.primary)
+          ? Icon(
+              Icons.check_circle_rounded,
+              size: 20,
+              color: colorScheme.primary,
+            )
           : null,
       onTap: onTap,
     );

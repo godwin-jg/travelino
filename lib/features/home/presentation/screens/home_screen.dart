@@ -12,10 +12,10 @@ import 'package:travelino/features/auth/presentation/providers/auth_providers.da
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
-import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/home/presentation/widgets/journal_memories_carousel.dart';
+import 'package:travelino/features/home/presentation/widgets/quick_access_row.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_carousel.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_teaser_carousel.dart';
-import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -284,6 +284,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
 
+          // Quick access shortcuts
+          const SliverToBoxAdapter(
+            child: QuickAccessRow(),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
+
           // Dynamic AI teasers — "Ideas for {City}" (inspiration leads)
           const SliverToBoxAdapter(
             child: PlanTeaserCarousel(),
@@ -294,21 +300,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             child: PlanTemplateCarousel(),
           ),
 
-          // Places slideshow
+          // Journal memories carousel
           SliverToBoxAdapter(
-            child: ref
-                .watch(allTripPhotosProvider)
-                .when(
-                  data: (photos) {
-                    if (photos.length < 2) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      child: _PlacesSlideshow(photos: photos),
-                    );
-                  },
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
-                ),
+            child: ref.watch(recentJournalMemoriesProvider).when(
+              data: (memories) {
+                if (memories.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  child: JournalMemoriesCarousel(memories: memories),
+                );
+              },
+              loading: () => const SizedBox.shrink(),
+              error: (_, __) => const SizedBox.shrink(),
+            ),
           ),
 
           const SliverToBoxAdapter(child: SizedBox(height: 32)),
@@ -1207,281 +1211,3 @@ class _SelectedLocationTile extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Auto-scrolling places slideshow
-// ---------------------------------------------------------------------------
-class _PlacesSlideshow extends StatefulWidget {
-  const _PlacesSlideshow({required this.photos});
-  final List<PlacePhoto> photos;
-
-  @override
-  State<_PlacesSlideshow> createState() => _PlacesSlideshowState();
-}
-
-class _PlacesSlideshowState extends State<_PlacesSlideshow>
-    with WidgetsBindingObserver {
-  late final PageController _pageController;
-  Timer? _autoScrollTimer;
-  int _currentPage = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _pageController = PageController(viewportFraction: 0.82);
-    _startAutoScroll();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      if (_autoScrollTimer == null) _startAutoScroll();
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      _autoScrollTimer?.cancel();
-      _autoScrollTimer = null;
-    }
-  }
-
-  void _startAutoScroll() {
-    _autoScrollTimer?.cancel();
-    _autoScrollTimer = Timer.periodic(const Duration(seconds: 7), (_) {
-      if (!mounted || widget.photos.isEmpty) return;
-      _currentPage = (_currentPage + 1) % widget.photos.length;
-      _pageController.animateToPage(
-        _currentPage,
-        duration: const Duration(milliseconds: 600),
-        curve: Curves.easeInOutCubic,
-      );
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _autoScrollTimer?.cancel();
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            children: [
-              Icon(
-                Icons.photo_library_rounded,
-                size: 16,
-                color: colorScheme.primary,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Your memories',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: colorScheme.onSurface,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 180,
-          child: Listener(
-            onPointerDown: (_) {
-              _autoScrollTimer?.cancel();
-              _autoScrollTimer = null;
-            },
-            onPointerUp: (_) => Future.delayed(
-              const Duration(seconds: 3),
-              () { if (mounted && _autoScrollTimer == null) _startAutoScroll(); },
-            ),
-            child: PageView.builder(
-              controller: _pageController,
-              onPageChanged: (i) => setState(() => _currentPage = i),
-              itemCount: widget.photos.length,
-              itemBuilder: (context, index) {
-                final photo = widget.photos[index];
-                return _SlideshowPage(
-                  animation: _pageController,
-                  photo: photo,
-                  index: index,
-                );
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        // Dot indicators
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: List.generate(widget.photos.length.clamp(0, 8), (i) {
-              final isActive =
-                  i == _currentPage % widget.photos.length.clamp(1, 8);
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                width: isActive ? 18 : 6,
-                height: 6,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant.withAlpha(50),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              );
-            }),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SlideshowPage extends StatelessWidget {
-  const _SlideshowPage({
-    super.key,
-    required this.animation,
-    required this.photo,
-    required this.index,
-  });
-
-  final PageController animation;
-  final PlacePhoto photo;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    double scale = 1.0;
-    if (animation.position.haveDimensions) {
-      final page = animation.page ?? 0.0;
-      scale = (1 - (page - index).abs() * 0.12).clamp(0.88, 1.0);
-    }
-
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: scale, end: scale),
-      duration: const Duration(milliseconds: 200),
-      builder: (context, value, child) {
-        return Transform.scale(scale: value, child: child);
-      },
-      child: GestureDetector(
-        onTap: () {
-          if (photo.placeId != null) {
-            showModalBottomSheet(
-              context: context,
-              isScrollControlled: true,
-              backgroundColor: Colors.transparent,
-              builder: (_) => PlaceDetailSheet(
-                place: DiscoveredPlace(
-                  placeId: photo.placeId!,
-                  name: photo.placeName,
-                  lat: photo.lat,
-                  lng: photo.lng,
-                  onRouteIndices: const [],
-                  distanceFromRouteKm: 0,
-                ),
-              ),
-            );
-          } else {
-            context.push('/trip/${photo.tripId}');
-          }
-        },
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [
-              BoxShadow(
-                color: colorScheme.shadow.withAlpha(30),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                CachedNetworkImage(
-                  imageUrl: photo.url,
-                  cacheManager: HomeImageCacheManager.instance,
-                  useOldImageOnUrlChange: true,
-                  fit: BoxFit.cover,
-                  placeholder: (_, __) => Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    child: Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-                  errorWidget: (_, __, ___) => Container(
-                    color: colorScheme.surfaceContainerHighest,
-                    child: Icon(
-                      Icons.image_not_supported_rounded,
-                      size: 32,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                // Bottom gradient with place name
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 28, 14, 12),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withAlpha(160),
-                        ],
-                      ),
-                    ),
-                    child: Text(
-                      photo.placeName,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                        shadows: [
-                          Shadow(
-                            color: Colors.black.withAlpha(100),
-                            blurRadius: 6,
-                          ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}

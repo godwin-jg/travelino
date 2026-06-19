@@ -6,6 +6,7 @@ import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_day_header.dart';
@@ -39,19 +40,68 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
-  /// Photos for a place-type timeline event: find the saved [Stop] with a
-  /// matching normalized name and reuse its photos. The stops already carry
-  /// Places photos from discovery, so this needs no extra network calls.
-  List<String> _photosForEvent(Map<String, dynamic> event, List<Stop> stops) {
+  /// Returns stored photos + placeId for a place-type timeline event.
+  ({List<String> photos, String? placeId}) _stopDataForEvent(
+      Map<String, dynamic> event, List<Stop> stops) {
     final title = (event['title'] as String? ?? '').trim();
-    if (title.isEmpty) return const [];
+    if (title.isEmpty) return (photos: const [], placeId: null);
     final key = _normalize(title);
     for (final stop in stops) {
-      if (_normalize(stop.name) == key && stop.photoUrls.isNotEmpty) {
-        return stop.photoUrls;
+      if (_normalize(stop.name) == key) {
+        return (photos: stop.photoUrls, placeId: stop.placeId);
       }
     }
-    return const [];
+    return (photos: const [], placeId: null);
+  }
+
+  /// Opens the photo gallery for a stop. If the stop has a placeId, fetches
+  /// up to 5 photo references from the Places API (already cached from
+  /// discovery — no extra cost) and merges them with any stored URLs.
+  Future<void> _openPhotoGallery(
+    String title,
+    List<String> storedPhotos,
+    String? placeId,
+  ) async {
+    if (placeId == null) {
+      if (mounted && storedPhotos.isNotEmpty) {
+        await showStopPhotoGallery(context,
+            title: title, imageUrls: storedPhotos);
+      }
+      return;
+    }
+
+    final placesService = ref.read(placesServiceProvider);
+    try {
+      final details =
+          await placesService.getPlaceDetails(placeId: placeId);
+      final rawPhotos = details['photos'] as List<dynamic>? ?? [];
+      final urls = rawPhotos
+          .take(5)
+          .map((p) =>
+              (p as Map<String, dynamic>)['photo_reference'] as String?)
+          .whereType<String>()
+          .map((ref) => placesService.getPlacePhotoUrl(
+              photoReference: ref, maxWidth: 800))
+          .toList();
+
+      // Prepend Places API photos, then append any stored URLs not already in the list
+      for (final u in storedPhotos) {
+        if (!urls.contains(u)) urls.add(u);
+      }
+
+      if (mounted && urls.isNotEmpty) {
+        await showStopPhotoGallery(context,
+            title: title, imageUrls: urls);
+      } else if (mounted && storedPhotos.isNotEmpty) {
+        await showStopPhotoGallery(context,
+            title: title, imageUrls: storedPhotos);
+      }
+    } catch (_) {
+      if (mounted && storedPhotos.isNotEmpty) {
+        await showStopPhotoGallery(context,
+            title: title, imageUrls: storedPhotos);
+      }
+    }
   }
 
   /// Per-stop action hub opened from the card's corner control. Currently:
@@ -60,9 +110,11 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     Trip trip,
     Map<String, dynamic> event,
     List<String> photos,
+    String? placeId,
     bool removable,
   ) {
     final title = (event['title'] as String? ?? 'Stop').trim();
+    final canViewPhotos = photos.isNotEmpty || placeId != null;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -70,15 +122,13 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (photos.isNotEmpty)
+            if (canViewPhotos)
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
-                title: Text(photos.length > 1
-                    ? 'View photos (${photos.length})'
-                    : 'View photo'),
+                title: const Text('View photos'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  showStopPhotoGallery(context, title: title, imageUrls: photos);
+                  _openPhotoGallery(title, photos, placeId);
                 },
               ),
             if (removable)
@@ -223,7 +273,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       ),
       body: tripAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => const Center(child: Text('Could not load plan. Please try again.')),
+        error: (err, stack) => const Center(child: Text('Could not load plan. Please try again.')),
         data: (trip) {
           if (trip == null) {
             return const Center(child: Text('Trip not found'));
@@ -273,6 +323,12 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             ));
           }
 
+          final prosCons = itinerary['pros_cons'] as Map<String, dynamic>?;
+          final pros = (prosCons?['pros'] as List<dynamic>?)?.cast<String>() ?? const [];
+          final cons = (prosCons?['cons'] as List<dynamic>?)?.cast<String>() ?? const [];
+          final warnings = (itinerary['warnings'] as List<dynamic>?)?.cast<String>() ?? const [];
+          final proTips = (itinerary['pro_tips'] as List<dynamic>?)?.cast<String>() ?? const [];
+
           final overview = _PlanOverviewHeader(
             totalDist: totalDist,
             totalTripHrs: totalTripHrs,
@@ -282,6 +338,10 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             onOpenMap: () => context.push('/trip/${widget.tripId}/map'),
             currencyCode: tripCurrency,
             profileCurrencyCode: profileCurrency,
+            pros: pros,
+            cons: cons,
+            warnings: warnings,
+            proTips: proTips,
           );
           final actions = _BottomActions(
             isApplying: _isApplying,
@@ -340,14 +400,20 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               currencyCode: tripCurrency,
               profileCurrencyCode: profileCurrency,
               onMoreFor: (event) {
-                final photos = _photosForEvent(event, allStops);
+                final data = _stopDataForEvent(event, allStops);
                 final removable = placeTypes.contains(event['type']);
-                if (photos.isEmpty && !removable) return null;
-                return () => _showStopActions(trip, event, photos, removable);
+                final hasPhotos =
+                    data.photos.isNotEmpty || data.placeId != null;
+                if (!hasPhotos && !removable) return null;
+                return () => _showStopActions(
+                    trip, event, data.photos, data.placeId, removable);
               },
-              moreIconFor: (event) => _photosForEvent(event, allStops).isNotEmpty
-                  ? Icons.photo_library_outlined
-                  : Icons.more_horiz_rounded,
+              moreIconFor: (event) {
+                final data = _stopDataForEvent(event, allStops);
+                return (data.photos.isNotEmpty || data.placeId != null)
+                    ? Icons.photo_library_outlined
+                    : Icons.more_horiz_rounded;
+              },
             );
           }
 
@@ -387,8 +453,12 @@ class _PlanOverviewHeader extends StatelessWidget {
     required this.summary,
     required this.points,
     required this.onOpenMap,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
+    required this.pros,
+    required this.cons,
+    required this.warnings,
+    required this.proTips,
   });
 
   final num? totalDist;
@@ -399,6 +469,10 @@ class _PlanOverviewHeader extends StatelessWidget {
   final VoidCallback onOpenMap;
   final String currencyCode;
   final String profileCurrencyCode;
+  final List<String> pros;
+  final List<String> cons;
+  final List<String> warnings;
+  final List<String> proTips;
 
   @override
   Widget build(BuildContext context) {
@@ -467,6 +541,307 @@ class _PlanOverviewHeader extends StatelessWidget {
               ),
             ),
           ),
+        if (pros.isNotEmpty || cons.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: _ProsConsCard(pros: pros, cons: cons),
+          ),
+        if (warnings.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: colorScheme.errorContainer.withAlpha(40),
+                border: Border.all(color: colorScheme.error.withAlpha(60), width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: colorScheme.error.withAlpha(15),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: colorScheme.error,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.warning_amber_rounded,
+                          size: 14,
+                          color: colorScheme.onError,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Safety Warnings',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _CollapsibleBulletList(
+                    items: warnings,
+                    accentColor: colorScheme.error,
+                    bullet: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Icon(
+                        Icons.error_outline_rounded,
+                        size: 14,
+                        color: colorScheme.error.withAlpha(180),
+                      ),
+                    ),
+                    textStyle: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (proTips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: colorScheme.primary.withAlpha(10),
+                border: Border.all(color: colorScheme.primary.withAlpha(30)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.lightbulb_rounded,
+                        size: 20,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Expert Pro-Tips',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _CollapsibleBulletList(
+                    items: proTips,
+                    accentColor: colorScheme.primary,
+                    bullet: Text(
+                      '• ',
+                      style: TextStyle(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    textStyle: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ProsConsCard extends StatelessWidget {
+  const _ProsConsCard({required this.pros, required this.cons});
+  final List<String> pros;
+  final List<String> cons;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Container(
+      width: double.infinity,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: colorScheme.surface,
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(50)),
+      ),
+      child: Column(
+        children: [
+          if (pros.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: Colors.green.withAlpha(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.thumb_up_alt_rounded, size: 16, color: Colors.green),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Why this plan works',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.green.shade800,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _CollapsibleBulletList(
+                    items: pros,
+                    accentColor: Colors.green.shade800,
+                    bullet: const Text('• ', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                    textStyle: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          if (pros.isNotEmpty && cons.isNotEmpty)
+            Divider(height: 1, color: colorScheme.outlineVariant.withAlpha(50)),
+          if (cons.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: Colors.orange.withAlpha(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, size: 16, color: Colors.orange),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Keep in mind',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _CollapsibleBulletList(
+                    items: cons,
+                    accentColor: Colors.orange.shade900,
+                    bullet: const Text('• ', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
+                    textStyle: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CollapsibleBulletList extends StatefulWidget {
+  const _CollapsibleBulletList({
+    required this.items,
+    required this.accentColor,
+    this.bullet,
+    this.textStyle,
+  });
+
+  final List<dynamic> items;
+  final Widget? bullet;
+  final TextStyle? textStyle;
+  final Color accentColor;
+
+  @override
+  State<_CollapsibleBulletList> createState() => _CollapsibleBulletListState();
+}
+
+class _CollapsibleBulletListState extends State<_CollapsibleBulletList> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = widget.items.length;
+    final showCount = _expanded ? total : (total > 3 ? 3 : total);
+    final hasMore = total > 3;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...List.generate(showCount, (index) {
+          final item = widget.items[index].toString();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                widget.bullet ??
+                    Text(
+                      '• ',
+                      style: TextStyle(
+                        color: widget.accentColor,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    item,
+                    style: widget.textStyle ?? theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        if (hasMore) ...[
+          const SizedBox(height: 2),
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _expanded ? 'Show less' : 'Show ${total - 3} more',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: widget.accentColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 14,
+                    color: widget.accentColor,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -477,8 +852,8 @@ class _LegacyTimelineItem extends StatelessWidget {
     required this.stop,
     required this.index,
     required this.isLast,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final Map<String, dynamic> stop;
@@ -826,8 +1201,8 @@ class _DayGroupedTimeline extends StatefulWidget {
     required this.footer,
     required this.onMoreFor,
     required this.moreIconFor,
-    this.currencyCode = 'INR',
-    this.profileCurrencyCode = 'INR',
+    this.currencyCode = 'USD',
+    this.profileCurrencyCode = 'USD',
   });
 
   final List<Map<String, dynamic>> timeline;

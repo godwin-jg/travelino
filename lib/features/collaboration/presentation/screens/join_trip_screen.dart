@@ -33,14 +33,24 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     final user = ref.read(currentUserProvider);
     if (user == null) return;
 
-    final tripAsync = await ref.read(tripByShareCodeProvider(widget.shareCode).future);
+    final tripAsync = await ref.read(
+      tripByShareCodeProvider(widget.shareCode).future,
+    );
     if (tripAsync == null) return;
+    if (tripAsync.userId == user.id) {
+      if (mounted) setState(() => _alreadyMember = true);
+      return;
+    }
 
-    final collaborators = await ref
-        .read(collaborationRepositoryProvider)
-        .getCollaborators(tripAsync.id);
-    final isMember = collaborators.any((c) => c.userId == user.id) ||
-        tripAsync.userId == user.id;
+    var isMember = false;
+    try {
+      final collaborators = await ref
+          .read(collaborationRepositoryProvider)
+          .getCollaborators(tripAsync.id);
+      isMember = collaborators.any((c) => c.userId == user.id);
+    } catch (_) {
+      isMember = false;
+    }
 
     if (mounted && isMember) {
       setState(() => _alreadyMember = true);
@@ -55,7 +65,7 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     try {
       await ref
           .read(collaborationNotifierProvider.notifier)
-          .joinTrip(trip.id);
+          .joinTripByShareCode(widget.shareCode);
       if (mounted) {
         context.showSuccessToast('You joined the trip!');
         context.go('/trip/${trip.id}');
@@ -81,6 +91,57 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
       return BackToFallback(
         fallback: '/home',
         child: Scaffold(
+          appBar: AppBar(
+            leading: Navigator.of(context).canPop()
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => context.go('/home'),
+                  ),
+          ),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.lock_outline,
+                    size: 48,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Sign in to join this trip',
+                    style: theme.textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'You need to be logged in to join a shared trip.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => context.go(
+                      '/login?returnTo=${Uri.encodeComponent('/trip/join/${widget.shareCode}')}',
+                    ),
+                    child: const Text('Sign In'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return BackToFallback(
+      fallback: '/home',
+      child: Scaffold(
         appBar: AppBar(
           leading: Navigator.of(context).canPop()
               ? null
@@ -89,78 +150,29 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
                   onPressed: () => context.go('/home'),
                 ),
         ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.lock_outline,
-                  size: 48,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Sign in to join this trip',
-                  style: theme.textTheme.titleLarge,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'You need to be logged in to join a shared trip.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: () => context.go(
-                    '/login?returnTo=${Uri.encodeComponent('/trip/join/${widget.shareCode}')}',
-                  ),
-                  child: const Text('Sign In'),
-                ),
-              ],
-            ),
+        body: tripAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => const _ErrorBody(
+            message:
+                'Could not load this invite. Please check the link and try again.',
           ),
-        ),
-      ),
-      );
-    }
-
-    return BackToFallback(
-      fallback: '/home',
-      child: Scaffold(
-      appBar: AppBar(
-        leading: Navigator.of(context).canPop()
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () => context.go('/home'),
-              ),
-      ),
-      body: tripAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => const _ErrorBody(
-          message: 'Could not load this invite. Please check the link and try again.',
-        ),
-        data: (trip) {
-          if (trip == null) {
-            return const _ErrorBody(
-              message: 'This invite link is invalid or the trip no longer exists.',
+          data: (trip) {
+            if (trip == null) {
+              return const _ErrorBody(
+                message:
+                    'This invite link is invalid or the trip no longer exists.',
+              );
+            }
+            return _TripPreview(
+              trip: trip,
+              alreadyMember: _alreadyMember,
+              joining: _joining,
+              error: _error,
+              onJoin: () => _joinTrip(trip),
+              onGoToTrip: () => context.go('/trip/${trip.id}'),
             );
-          }
-          return _TripPreview(
-            trip: trip,
-            alreadyMember: _alreadyMember,
-            joining: _joining,
-            error: _error,
-            onJoin: () => _joinTrip(trip),
-            onGoToTrip: () => context.go('/trip/${trip.id}'),
-          );
-        },
-      ),
+          },
+        ),
       ),
     );
   }
@@ -196,7 +208,9 @@ class _TripPreview extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
+                color: theme.colorScheme.primaryContainer.withValues(
+                  alpha: 0.3,
+                ),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -236,9 +250,11 @@ class _TripPreview extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.location_on_outlined,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant),
+                        Icon(
+                          Icons.location_on_outlined,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
@@ -251,16 +267,20 @@ class _TripPreview extends StatelessWidget {
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Icon(Icons.arrow_downward,
-                          size: 16,
-                          color: theme.colorScheme.onSurfaceVariant),
+                      child: Icon(
+                        Icons.arrow_downward,
+                        size: 16,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.flag_outlined,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant),
+                        Icon(
+                          Icons.flag_outlined,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
@@ -390,11 +410,7 @@ class _ErrorBody extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.error_outline,
-              size: 48,
-              color: theme.colorScheme.error,
-            ),
+            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
             const SizedBox(height: 16),
             Text(
               message,

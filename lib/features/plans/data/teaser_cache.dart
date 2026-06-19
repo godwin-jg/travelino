@@ -10,7 +10,9 @@ import 'package:travelino/features/plans/data/plan_teaser.dart';
 /// Gemini call per city per day per device. The date is baked into the key, so
 /// yesterday's entries are simply never read (and swept opportunistically).
 class TeaserCache {
-  static const _prefix = 'teasers_v2_';
+  // v3: teasers are now destination-based (own coords), not pinned to the
+  // current city — bump invalidates any v2 entries cached today.
+  static const _prefix = 'teasers_v3_';
 
   String _today() {
     final now = DateTime.now();

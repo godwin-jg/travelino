@@ -61,6 +61,7 @@ class RouteDiscoveryNotifier
     required LatLng destination,
     List<LatLng>? waypoints,
     List<String> vibeTags = const [],
+    double radiusMeters = 25000.0,
   }) async {
     state = const AsyncLoading();
     _progress.reset();
@@ -70,6 +71,7 @@ class RouteDiscoveryNotifier
         destination: destination,
         existingWaypoints: waypoints,
         vibeTags: vibeTags,
+        searchRadiusMeters: radiusMeters,
         onPlaceDiscovered: _progress.addPlace,
         onProbeProgress: _progress.setProgress,
       );

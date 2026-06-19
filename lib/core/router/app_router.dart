@@ -34,6 +34,7 @@ import 'package:travelino/features/navigation/presentation/screens/drive_mode_sc
 import 'package:travelino/features/collaboration/presentation/screens/collaboration_screen.dart';
 import 'package:travelino/features/collaboration/presentation/screens/join_trip_screen.dart';
 import 'package:travelino/features/journal/presentation/screens/journal_screen.dart';
+import 'package:travelino/features/journal/presentation/screens/memories_screen.dart';
 import 'package:travelino/features/journal/presentation/screens/post_trip_reel_screen.dart';
 import 'package:travelino/features/trip/presentation/screens/trip_summary_screen.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -60,10 +61,7 @@ CustomTransitionPage<void> _slideFadePage({
 
       return FadeTransition(
         opacity: fade,
-        child: SlideTransition(
-          position: slide,
-          child: child,
-        ),
+        child: SlideTransition(position: slide, child: child),
       );
     },
   );
@@ -83,6 +81,56 @@ class _AuthNotifier extends ChangeNotifier {
     _sub.cancel();
     super.dispose();
   }
+}
+
+class _RouteErrorScreen extends StatelessWidget {
+  const _RouteErrorScreen({required this.title, required this.message});
+
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 48,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleLarge,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                style: Theme.of(context).textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => context.go('/home'),
+                child: const Text('Go home'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+double? _asDouble(Object? value) {
+  return value is num ? value.toDouble() : null;
 }
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -106,8 +154,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         return '/login?returnTo=${Uri.encodeComponent(state.uri.toString())}';
       }
 
-      if (isLoggedIn &&
-          (currentPath == '/login' || currentPath == '/signup')) {
+      if (isLoggedIn && (currentPath == '/login' || currentPath == '/signup')) {
         final returnTo = state.uri.queryParameters['returnTo'];
         if (returnTo != null && returnTo.isNotEmpty) {
           return Uri.decodeComponent(returnTo);
@@ -121,10 +168,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       // -----------------------------------------------------------------------
       // Auth (no bottom nav)
       // -----------------------------------------------------------------------
-      GoRoute(
-        path: '/login',
-        builder: (context, state) => const LoginScreen(),
-      ),
+      GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
         path: '/signup',
         builder: (context, state) => const SignupScreen(),
@@ -150,10 +194,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/home',
-                pageBuilder: (context, state) => _slideFadePage(
-                  state: state,
-                  child: const HomeScreen(),
-                ),
+                pageBuilder: (context, state) =>
+                    _slideFadePage(state: state, child: const HomeScreen()),
               ),
             ],
           ),
@@ -163,10 +205,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/trips',
-                pageBuilder: (context, state) => _slideFadePage(
-                  state: state,
-                  child: const TripsScreen(),
-                ),
+                pageBuilder: (context, state) =>
+                    _slideFadePage(state: state, child: const TripsScreen()),
               ),
             ],
           ),
@@ -176,10 +216,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/explore',
-                pageBuilder: (context, state) => _slideFadePage(
-                  state: state,
-                  child: const ExploreScreen(),
-                ),
+                pageBuilder: (context, state) =>
+                    _slideFadePage(state: state, child: const ExploreScreen()),
               ),
             ],
           ),
@@ -189,10 +227,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/profile',
-                pageBuilder: (context, state) => _slideFadePage(
-                  state: state,
-                  child: const ProfileScreen(),
-                ),
+                pageBuilder: (context, state) =>
+                    _slideFadePage(state: state, child: const ProfileScreen()),
               ),
               GoRoute(
                 path: '/vehicles',
@@ -220,6 +256,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Full-screen routes (no bottom nav)
       // -----------------------------------------------------------------------
       GoRoute(
+        path: '/memories',
+        pageBuilder: (context, state) =>
+            _slideFadePage(state: state, child: const MemoriesScreen()),
+      ),
+      GoRoute(
         path: '/trip/new',
         builder: (context, state) => const NewTripScreen(),
       ),
@@ -227,8 +268,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       // '/plans/:id' so the literal 'teaser' segment isn't captured as an id.
       GoRoute(
         path: '/plans/teaser',
-        builder: (context, state) =>
-            TeaserGenerateScreen(teaser: state.extra as PlanTeaser),
+        builder: (context, state) {
+          final teaser = state.extra;
+          if (teaser is! PlanTeaser) {
+            return const _RouteErrorScreen(
+              title: 'Plan unavailable',
+              message: 'Open this idea from the home or explore screen.',
+            );
+          }
+          return TeaserGenerateScreen(teaser: teaser);
+        },
       ),
       // Curated plan preview (pushed above the shell → back pops to home).
       GoRoute(
@@ -244,11 +293,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           final extra = state.extra as Map<String, dynamic>?;
           return NewTripScreen(
             startName: extra?['startName'] as String?,
-            startLat: extra?['startLat'] as double?,
-            startLng: extra?['startLng'] as double?,
+            startLat: _asDouble(extra?['startLat']),
+            startLng: _asDouble(extra?['startLng']),
             endName: extra?['endName'] as String?,
-            endLat: extra?['endLat'] as double?,
-            endLng: extra?['endLng'] as double?,
+            endLat: _asDouble(extra?['endLat']),
+            endLng: _asDouble(extra?['endLng']),
             waypoints: extra?['waypoints'] as List<dynamic>?,
           );
         },
@@ -264,9 +313,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/landmark-qa',
         builder: (context, state) {
           final extra = state.extra as Map<String, dynamic>? ?? {};
-          return LandmarkQAScreen(
-            stop: extra['stop'] as Stop,
-          );
+          final stop = extra['stop'];
+          if (stop is! Stop) {
+            return const _RouteErrorScreen(
+              title: 'Place unavailable',
+              message: 'Open landmark questions from a place or stop.',
+            );
+          }
+          return LandmarkQAScreen(stop: stop);
         },
       ),
       GoRoute(
@@ -301,7 +355,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'drive',
             builder: (context, state) {
               final id = state.pathParameters['id']!;
-              return DriveModeScreen(tripId: id);
+              final extra = state.extra as Map<String, dynamic>?;
+              return DriveModeScreen(
+                tripId: id,
+                loopOriginLat: extra?['loopOriginLat'] as double?,
+                loopOriginLng: extra?['loopOriginLng'] as double?,
+                loopOriginLabel: extra?['loopOriginLabel'] as String?,
+              );
             },
           ),
           GoRoute(
@@ -316,8 +376,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>?;
               final tripData = extra?['trip'];
+              if (tripData == null) {
+                return const _RouteErrorScreen(
+                  title: 'Memory reel unavailable',
+                  message: 'Open the reel from a completed trip summary.',
+                );
+              }
               return PostTripReelScreen(
-                trip: tripData is Trip ? tripData : Trip.fromJson(tripData as Map<String, dynamic>),
+                trip: tripData is Trip
+                    ? tripData
+                    : Trip.fromJson(tripData as Map<String, dynamic>),
               );
             },
           ),
@@ -332,8 +400,15 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'vibe',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
+              final places = extra['places'];
+              if (places is! List) {
+                return const _RouteErrorScreen(
+                  title: 'Vibe match unavailable',
+                  message: 'Open vibe match from route discovery.',
+                );
+              }
               return VibeMatchScreen(
-                places: extra['places'] as List<Map<String, dynamic>>,
+                places: places.cast<Map<String, dynamic>>(),
                 onAddPlace:
                     extra['onAddPlace'] as void Function(Map<String, dynamic>)?,
               );
@@ -343,9 +418,14 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'landmark-qa',
             builder: (context, state) {
               final extra = state.extra as Map<String, dynamic>? ?? {};
-              return LandmarkQAScreen(
-                stop: extra['stop'] as Stop,
-              );
+              final stop = extra['stop'];
+              if (stop is! Stop) {
+                return const _RouteErrorScreen(
+                  title: 'Place unavailable',
+                  message: 'Open landmark questions from a place or stop.',
+                );
+              }
+              return LandmarkQAScreen(stop: stop);
             },
           ),
           GoRoute(
@@ -364,62 +444,127 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/trip/:id/preferences',
         builder: (context, state) {
-          final id = state.pathParameters['id']!;
           final extra = state.extra as Map<String, dynamic>? ?? {};
           final tripData = extra['trip'];
           final stopsData = extra['stops'] as List<dynamic>?;
           final vehicleData = extra['vehicle'];
+          if (tripData == null) {
+            return const _RouteErrorScreen(
+              title: 'Trip setup unavailable',
+              message: 'Open preferences from a trip plan.',
+            );
+          }
 
           return TripPreferencesScreen(
-            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
-            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            trip: tripData is Trip
+                ? tripData
+                : Trip.fromJson(tripData as Map<String, dynamic>),
+            stops:
+                stopsData
+                    ?.map(
+                      (e) => e is Stop
+                          ? e
+                          : Stop.fromJson(e as Map<String, dynamic>),
+                    )
+                    .toList() ??
+                [],
             vehicle: vehicleData == null
-              ? null
-              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+                ? null
+                : (vehicleData is Vehicle
+                      ? vehicleData
+                      : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
           );
         },
       ),
       GoRoute(
         path: '/trip/:id/discover',
         builder: (context, state) {
-          final id = state.pathParameters['id']!;
           final extra = state.extra as Map<String, dynamic>? ?? {};
           final tripData = extra['trip'];
           final stopsData = extra['stops'] as List<dynamic>?;
           final vehicleData = extra['vehicle'];
+          if (tripData == null) {
+            return const _RouteErrorScreen(
+              title: 'Discovery unavailable',
+              message: 'Open discovery from a trip plan.',
+            );
+          }
 
           return RouteDiscoveryScreen(
-            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
-            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            trip: tripData is Trip
+                ? tripData
+                : Trip.fromJson(tripData as Map<String, dynamic>),
+            stops:
+                stopsData
+                    ?.map(
+                      (e) => e is Stop
+                          ? e
+                          : Stop.fromJson(e as Map<String, dynamic>),
+                    )
+                    .toList() ??
+                [],
             vehicle: vehicleData == null
-              ? null
-              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+                ? null
+                : (vehicleData is Vehicle
+                      ? vehicleData
+                      : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
           );
         },
       ),
       GoRoute(
         path: '/trip/:id/generate',
         builder: (context, state) {
-          final id = state.pathParameters['id']!;
           final extra = state.extra as Map<String, dynamic>? ?? {};
           final tripData = extra['trip'];
           final stopsData = extra['stops'] as List<dynamic>?;
           final vehicleData = extra['vehicle'];
           final discoveryResultData = extra['discoveryResult'];
           final selectedPlacesData = extra['selectedPlaces'] as List<dynamic>?;
+          if (tripData == null) {
+            return const _RouteErrorScreen(
+              title: 'Plan generation unavailable',
+              message: 'Open plan generation from route discovery.',
+            );
+          }
 
           return PlanGeneratorScreen(
-            trip: tripData is Trip ? tripData : Trip.fromJson((tripData ?? {'id': id}) as Map<String, dynamic>),
-            stops: stopsData?.map((e) => e is Stop ? e : Stop.fromJson(e as Map<String, dynamic>)).toList() ?? [],
+            trip: tripData is Trip
+                ? tripData
+                : Trip.fromJson(tripData as Map<String, dynamic>),
+            stops:
+                stopsData
+                    ?.map(
+                      (e) => e is Stop
+                          ? e
+                          : Stop.fromJson(e as Map<String, dynamic>),
+                    )
+                    .toList() ??
+                [],
             vehicle: vehicleData == null
-              ? null
-              : (vehicleData is Vehicle ? vehicleData : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
+                ? null
+                : (vehicleData is Vehicle
+                      ? vehicleData
+                      : Vehicle.fromJson(vehicleData as Map<String, dynamic>)),
             discoveryResult: discoveryResultData == null
-              ? null
-              : (discoveryResultData is RouteDiscoveryResult ? discoveryResultData : RouteDiscoveryResult.fromJson((discoveryResultData ?? {}) as Map<String, dynamic>)),
-            selectedPlaces: selectedPlacesData?.map((e) => e is DiscoveredPlace ? e : DiscoveredPlace.fromJson(e as Map<String, dynamic>)).toList(),
+                ? null
+                : (discoveryResultData is RouteDiscoveryResult
+                      ? discoveryResultData
+                      : RouteDiscoveryResult.fromJson(
+                          (discoveryResultData ?? {}) as Map<String, dynamic>,
+                        )),
+            selectedPlaces: selectedPlacesData
+                ?.map(
+                  (e) => e is DiscoveredPlace
+                      ? e
+                      : DiscoveredPlace.fromJson(e as Map<String, dynamic>),
+                )
+                .toList(),
             selectedRouteIndex: extra['selectedRouteIndex'] as int?,
-            vibeTags: (extra['vibeTags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? const [],
+            vibeTags:
+                (extra['vibeTags'] as List<dynamic>?)
+                    ?.map((e) => e as String)
+                    .toList() ??
+                const [],
           );
         },
       ),

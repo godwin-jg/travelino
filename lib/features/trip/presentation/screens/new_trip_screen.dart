@@ -118,19 +118,22 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       );
 
       final created = await ref.read(tripRepositoryProvider).createTrip(trip);
-      
+
       final stopsToAdd = <Stop>[];
       // Save any waypoints as selected stops
       if (widget.waypoints != null && widget.waypoints!.isNotEmpty) {
         final stopRepo = ref.read(stopRepositoryProvider);
         for (var i = 0; i < widget.waypoints!.length; i++) {
           final wp = widget.waypoints![i] as Map<String, dynamic>;
+          final lat = (wp['lat'] as num?)?.toDouble();
+          final lng = (wp['lng'] as num?)?.toDouble();
+          if (lat == null || lng == null) continue;
           final stop = Stop(
             id: '',
             tripId: created.id,
-            name: wp['name'] as String,
-            lat: wp['lat'] as double,
-            lng: wp['lng'] as double,
+            name: wp['name'] as String? ?? 'Waypoint',
+            lat: lat,
+            lng: lng,
             entryFee: 0.0,
             vibeTags: const [],
             isHiddenGem: false,
@@ -147,12 +150,15 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
       ref.invalidate(recentTripsProvider);
       if (mounted) {
-        final vehicle = ref.read(vehiclesProvider).valueOrNull?.where((v) => v.id == _selectedVehicleId).firstOrNull;
-        context.push('/trip/${created.id}/preferences', extra: {
-          'trip': created,
-          'stops': stopsToAdd,
-          'vehicle': vehicle,
-        });
+        final vehicle = ref
+            .read(vehiclesProvider)
+            .valueOrNull
+            ?.where((v) => v.id == _selectedVehicleId)
+            .firstOrNull;
+        context.push(
+          '/trip/${created.id}/preferences',
+          extra: {'trip': created, 'stops': stopsToAdd, 'vehicle': vehicle},
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -172,290 +178,345 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
     return PopScope(
       canPop: !_isCreating,
       child: Scaffold(
-      appBar: AppBar(
-        title: const Text('Trip Details'),
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-              children: [
-                // Route summary
-                _RouteSummary(
-                  startName: widget.startName,
-                  endName: widget.endName,
-                  waypoints: widget.waypoints,
-                ),
-                const SizedBox(height: 28),
-
-                // Trip title
-                TextField(
-                  onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                  controller: _titleController,
-                  decoration: InputDecoration(
-                    hintText: 'Give your trip a name',
-                    prefixIcon: Icon(Icons.edit_rounded,
-                        color: colorScheme.onSurfaceVariant, size: 20),
-                    filled: true,
+        appBar: AppBar(title: const Text('Trip Details')),
+        body: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                children: [
+                  // Route summary
+                  _RouteSummary(
+                    startName: widget.startName,
+                    endName: widget.endName,
+                    waypoints: widget.waypoints,
                   ),
-                  textCapitalization: TextCapitalization.words,
-                ),
-                const SizedBox(height: 24),
+                  const SizedBox(height: 28),
 
-                // Stay preference
-                Text('Trip Type', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _OptionCard(
-                        icon: Icons.directions_car_rounded,
-                        label: 'Without stay',
-                        sublabel: 'No overnight stay',
-                        isSelected: _stayPreference == 'without',
-                        onTap: () =>
-                            setState(() => _stayPreference = 'without'),
+                  // Trip title
+                  TextField(
+                    onTapOutside: (_) =>
+                        FocusManager.instance.primaryFocus?.unfocus(),
+                    controller: _titleController,
+                    decoration: InputDecoration(
+                      hintText: 'Give your trip a name',
+                      prefixIcon: Icon(
+                        Icons.edit_rounded,
+                        color: colorScheme.onSurfaceVariant,
+                        size: 20,
                       ),
+                      filled: true,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _OptionCard(
-                        icon: Icons.hotel_rounded,
-                        label: 'With stay',
-                        sublabel: 'Include hotels',
-                        isSelected: _stayPreference == 'with',
-                        onTap: () => setState(() => _stayPreference = 'with'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
+                    textCapitalization: TextCapitalization.words,
+                  ),
+                  const SizedBox(height: 24),
 
-                // Duration
-                Text('Duration', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
+                  // Stay preference
+                  Text('Trip Type', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 10),
+                  Row(
                     children: [
-                      ...[1, 2, 3, 4, 5, 6, 7].map((days) {
-                        final isSelected = _durationDays == days;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(
-                              '$days day${days > 1 ? 's' : ''}',
-                            ),
-                            selected: isSelected,
-                            onSelected: (_) =>
-                                setState(() => _durationDays = days),
-                          ),
-                        );
-                      }),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(
-                            ![1,2,3,4,5,6,7].contains(_durationDays)
-                                ? '$_durationDays days'
-                                : 'Custom',
-                          ),
-                          selected: ![1,2,3,4,5,6,7].contains(_durationDays),
-                          avatar: const Icon(Icons.edit_rounded, size: 14),
-                          onSelected: (_) async {
-                            final result = await showDialog<int>(
-                              context: context,
-                              builder: (ctx) {
-                                int val = _durationDays;
-                                return AlertDialog(
-                                  title: const Text('Custom Duration'),
-                                  content: StatefulBuilder(
-                                    builder: (ctx2, setstate) => Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        IconButton(
-                                          icon: const Icon(Icons.remove_rounded),
-                                          onPressed: val > 1 ? () => setstate(() => val--) : null,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text('$val', style: Theme.of(ctx2).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-                                        const SizedBox(width: 8),
-                                        IconButton(
-                                          icon: const Icon(Icons.add_rounded),
-                                          onPressed: val < 30 ? () => setstate(() => val++) : null,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  actions: [
-                                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                                    FilledButton(onPressed: () => Navigator.pop(ctx, val), child: const Text('Set')),
-                                  ],
-                                );
-                              },
-                            );
-                            if (result != null) setState(() => _durationDays = result);
-                          },
+                      Expanded(
+                        child: _OptionCard(
+                          icon: Icons.directions_car_rounded,
+                          label: 'Without stay',
+                          sublabel: 'No overnight stay',
+                          isSelected: _stayPreference == 'without',
+                          onTap: () =>
+                              setState(() => _stayPreference = 'without'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _OptionCard(
+                          icon: Icons.hotel_rounded,
+                          label: 'With stay',
+                          sublabel: 'Include hotels',
+                          isSelected: _stayPreference == 'with',
+                          onTap: () => setState(() => _stayPreference = 'with'),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 20),
+                  const SizedBox(height: 24),
 
-                // Optional section toggle
-                GestureDetector(
-                  onTap: () =>
-                      setState(() => _showOptional = !_showOptional),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 14),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest.withAlpha(50),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                  // Duration
+                  Text('Duration', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        Icon(
-                          _showOptional
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          color: colorScheme.onSurfaceVariant,
-                          size: 22,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Budget & Vehicle',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
+                        ...[1, 2, 3, 4, 5, 6, 7].map((days) {
+                          final isSelected = _durationDays == days;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text('$days day${days > 1 ? 's' : ''}'),
+                              selected: isSelected,
+                              onSelected: (_) =>
+                                  setState(() => _durationDays = days),
+                            ),
+                          );
+                        }),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(
+                              ![1, 2, 3, 4, 5, 6, 7].contains(_durationDays)
+                                  ? '$_durationDays days'
+                                  : 'Custom',
+                            ),
+                            selected: ![
+                              1,
+                              2,
+                              3,
+                              4,
+                              5,
+                              6,
+                              7,
+                            ].contains(_durationDays),
+                            avatar: const Icon(Icons.edit_rounded, size: 14),
+                            onSelected: (_) async {
+                              final result = await showDialog<int>(
+                                context: context,
+                                builder: (ctx) {
+                                  int val = _durationDays;
+                                  return AlertDialog(
+                                    title: const Text('Custom Duration'),
+                                    content: StatefulBuilder(
+                                      builder: (ctx2, setstate) => Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.remove_rounded,
+                                            ),
+                                            onPressed: val > 1
+                                                ? () => setstate(() => val--)
+                                                : null,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '$val',
+                                            style: Theme.of(ctx2)
+                                                .textTheme
+                                                .headlineSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          IconButton(
+                                            icon: const Icon(Icons.add_rounded),
+                                            onPressed: val < 30
+                                                ? () => setstate(() => val++)
+                                                : null,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, val),
+                                        child: const Text('Set'),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              );
+                              if (result != null)
+                                setState(() => _durationDays = result);
+                            },
                           ),
                         ),
-                        const Spacer(),
                       ],
                     ),
                   ),
-                ),
+                  const SizedBox(height: 20),
 
-                // Optional fields
-                AnimatedCrossFade(
-                  firstChild: const SizedBox.shrink(),
-                  secondChild: Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                          controller: _budgetController,
-                          decoration: InputDecoration(
-                            hintText: 'Budget (optional)',
-                            prefixIcon: Icon(Icons.account_balance_wallet_outlined,
-                                color: colorScheme.onSurfaceVariant, size: 20),
-                            filled: true,
-                          ),
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                          ],
+                  // Optional section toggle
+                  GestureDetector(
+                    onTap: () => setState(() => _showOptional = !_showOptional),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerHighest.withAlpha(
+                          50,
                         ),
-                        const SizedBox(height: 16),
-                        vehiclesAsync.when(
-                          data: (vehicles) {
-                            if (vehicles.isEmpty) {
-                              return GestureDetector(
-                                onTap: () => context.push('/vehicles'),
-                                child: Container(
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.surfaceContainerHighest
-                                        .withAlpha(50),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                        color: colorScheme.outlineVariant),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.directions_car_outlined,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _showOptional
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            color: colorScheme.onSurfaceVariant,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Budget & Vehicle',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Optional fields
+                  AnimatedCrossFade(
+                    firstChild: const SizedBox.shrink(),
+                    secondChild: Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextField(
+                            onTapOutside: (_) =>
+                                FocusManager.instance.primaryFocus?.unfocus(),
+                            controller: _budgetController,
+                            decoration: InputDecoration(
+                              hintText: 'Budget (optional)',
+                              prefixIcon: Icon(
+                                Icons.account_balance_wallet_outlined,
+                                color: colorScheme.onSurfaceVariant,
+                                size: 20,
+                              ),
+                              filled: true,
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.]'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          vehiclesAsync.when(
+                            data: (vehicles) {
+                              if (vehicles.isEmpty) {
+                                return GestureDetector(
+                                  onTap: () => context.push('/vehicles'),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: colorScheme.surfaceContainerHighest
+                                          .withAlpha(50),
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: colorScheme.outlineVariant,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.directions_car_outlined,
                                           color: colorScheme.onSurfaceVariant,
-                                          size: 20),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          'Add a vehicle for fuel estimates',
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                            color:
-                                                colorScheme.onSurfaceVariant,
+                                          size: 20,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            'Add a vehicle for fuel estimates',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                  color: colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
                                           ),
                                         ),
-                                      ),
-                                      Icon(Icons.add_rounded,
+                                        Icon(
+                                          Icons.add_rounded,
                                           color: colorScheme.secondary,
-                                          size: 20),
-                                    ],
+                                          size: 20,
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              );
-                            }
-                            return DropdownButtonFormField<String>(
-                              initialValue: _selectedVehicleId,
-                              decoration: InputDecoration(
-                                hintText: 'Select vehicle',
-                                prefixIcon: Icon(
+                                );
+                              }
+                              return DropdownButtonFormField<String>(
+                                initialValue: _selectedVehicleId,
+                                decoration: InputDecoration(
+                                  hintText: 'Select vehicle',
+                                  prefixIcon: Icon(
                                     Icons.directions_car_outlined,
                                     color: colorScheme.onSurfaceVariant,
-                                    size: 20),
-                                filled: true,
-                              ),
-                              items: vehicles
-                                  .map((v) => DropdownMenuItem(
+                                    size: 20,
+                                  ),
+                                  filled: true,
+                                ),
+                                items: vehicles
+                                    .map(
+                                      (v) => DropdownMenuItem(
                                         value: v.id,
-                                        child: Text('${v.name} · ${v.mileageKmPerLiter} km/L'),
-                                      ))
-                                  .toList(),
-                              onChanged: (val) =>
-                                  setState(() => _selectedVehicleId = val),
-                            );
-                          },
-                          loading: () => const LinearProgressIndicator(),
-                          error: (_, _) => const SizedBox.shrink(),
-                        ),
-                      ],
+                                        child: Text(
+                                          '${v.name} · ${v.mileageKmPerLiter} km/L',
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) =>
+                                    setState(() => _selectedVehicleId = val),
+                              );
+                            },
+                            loading: () => const LinearProgressIndicator(),
+                            error: (_, _) => const SizedBox.shrink(),
+                          ),
+                        ],
+                      ),
                     ),
+                    crossFadeState: _showOptional
+                        ? CrossFadeState.showSecond
+                        : CrossFadeState.showFirst,
+                    duration: const Duration(milliseconds: 250),
                   ),
-                  crossFadeState: _showOptional
-                      ? CrossFadeState.showSecond
-                      : CrossFadeState.showFirst,
-                  duration: const Duration(milliseconds: 250),
-                ),
-              ],
-            ),
-          ),
-
-          // Bottom CTA
-          BottomActionBar(
-            child: SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: FilledButton(
-                onPressed: _isCreating ? null : _createTrip,
-                child: _isCreating
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2.5, color: Colors.white),
-                      )
-                    : const Text('Start Planning',
-                        style: TextStyle(fontSize: 16)),
+                ],
               ),
             ),
-          ),
-        ],
-      ),
+
+            // Bottom CTA
+            BottomActionBar(
+              child: SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: FilledButton(
+                  onPressed: _isCreating ? null : _createTrip,
+                  child: _isCreating
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Start Planning',
+                          style: TextStyle(fontSize: 16),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -505,31 +566,36 @@ class _RouteSummary extends StatelessWidget {
                 ),
               ),
               // Connector + waypoint dot for each waypoint
-              ...displayWaypoints.map((_) => Column(
-                    children: [
-                      Container(
-                        width: 1.5,
-                        height: connectorHeight,
-                        color: colorScheme.secondary.withAlpha(60),
+              ...displayWaypoints.map(
+                (_) => Column(
+                  children: [
+                    Container(
+                      width: 1.5,
+                      height: connectorHeight,
+                      color: colorScheme.secondary.withAlpha(60),
+                    ),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: colorScheme.secondary.withAlpha(160),
+                        shape: BoxShape.circle,
                       ),
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: colorScheme.secondary.withAlpha(160),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                  )),
+                    ),
+                  ],
+                ),
+              ),
               // Connector to end
               Container(
                 width: 1.5,
                 height: connectorHeight,
                 color: colorScheme.secondary.withAlpha(60),
               ),
-              Icon(Icons.location_on_rounded,
-                  size: 16, color: colorScheme.tertiary),
+              Icon(
+                Icons.location_on_rounded,
+                size: 16,
+                color: colorScheme.tertiary,
+              ),
             ],
           ),
           const SizedBox(width: 14),
