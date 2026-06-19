@@ -356,7 +356,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                   : selectedStops;
 
               final waypointsInLeg = activeLeg?.waypoints.length ?? 0;
-              final allStopsVisited = selectedStops.every(
+              final visibleAllVisited = visibleStops.every(
                 (s) => _visitedStops.contains(s.id),
               );
               // Segment is "done" if every stop in it is manually ticked,
@@ -650,7 +650,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                               isPositive: segmentAllVisited,
                             ),
                             const SizedBox(height: 10),
-                          ] else if (!allStopsVisited &&
+                          ] else if (!visibleAllVisited &&
                               activeLegIndex == legs.length - 1) ...[
                             _HintChip(
                               icon: Icons.info_outline_rounded,
@@ -690,7 +690,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                         if (legs.length <= 1) ...[
                           const SizedBox(height: 8),
                           FilledButton.icon(
-                            onPressed: allStopsVisited ? completeTrip : null,
+                            onPressed: visibleAllVisited ? completeTrip : null,
                             icon: const Icon(
                               Icons.check_circle_rounded,
                               size: 18,
@@ -771,7 +771,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                                         ),
                                       )
                                     : FilledButton.icon(
-                                        onPressed: allStopsVisited
+                                        onPressed: visibleAllVisited
                                             ? completeTrip
                                             : null,
                                         icon: const Icon(

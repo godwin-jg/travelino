@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:travelino/core/services/home_image_cache_manager.dart';
@@ -169,12 +167,19 @@ class _TripCardState extends ConsumerState<TripCard> {
                               gradient: LinearGradient(
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.58),
-                                  colorScheme.primaryContainer.withValues(alpha: 0.72),
-                                ],
+                                colors: isDark
+                                    ? [
+                                        Colors.white.withValues(alpha: 0.12),
+                                        colorScheme.primaryContainer.withValues(alpha: 0.6),
+                                      ]
+                                    : [
+                                        Colors.white.withValues(alpha: 0.58),
+                                        colorScheme.primaryContainer.withValues(alpha: 0.72),
+                                      ],
                               ),
-                              borderColor: Colors.white.withValues(alpha: 0.72),
+                              borderColor: isDark
+                                  ? Colors.white.withValues(alpha: 0.2)
+                                  : Colors.white.withValues(alpha: 0.72),
                               foregroundColor: colorScheme.onPrimaryContainer.withValues(alpha: 0.94),
                               icon: Icons.auto_awesome_rounded,
                               label: 'Plan ready',
@@ -445,37 +450,38 @@ class _FrostedBadge extends StatelessWidget {
         ? onBadge.withValues(alpha: 0.92)
         : onBadge.withAlpha(230);
 
+    // Previously wrapped in a BackdropFilter blur. Over a photo with a dark
+    // gradient the blur was barely perceptible but cost a live GPU pass per
+    // badge (2–3 per card) — a real scroll-jank source. A solid translucent
+    // fill looks ~identical and is effectively free.
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: gradient == null ? color : null,
-            gradient: gradient,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: borderColor ?? Colors.white.withAlpha(60),
-              width: 0.8,
-            ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: gradient == null ? color : null,
+          gradient: gradient,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: borderColor ?? Colors.white.withAlpha(60),
+            width: 0.8,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 11, color: iconColor),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  color: onBadge,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 11,
-                  letterSpacing: 0.1,
-                ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 11, color: iconColor),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: onBadge,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+                letterSpacing: 0.1,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

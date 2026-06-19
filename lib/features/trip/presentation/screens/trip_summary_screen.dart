@@ -84,87 +84,82 @@ class TripSummaryScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // ── Celebration Header ───────────────────────────────────
-                    _CelebrationHeader(
-                      title: title,
-                      startName: trip.startLocationName,
-                      endName: trip.endLocationName,
-                      completedAt: endTime,
-                    ),
-
-                    const Spacer(flex: 2),
-
-                    // ── Dashboard Stats Bar ──────────────────────────────────
-                    _StatsBar(
-                      visitedCount: visitedCount,
-                      elapsed: elapsed,
-                      distanceKm: distanceKm,
-                      budget: budget,
-                      spent: spent,
-                      currency: trip.currency ?? profileCurrency,
-                      profileCurrency: profileCurrency,
-                      formatDuration: _formatDuration,
-                    ),
-
-                    const Spacer(flex: 2),
-
-                    // ── Trip Vibe Tags ───────────────────────────────────────
-                    if (trip.vibeTags.isNotEmpty) ...[
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Trip vibe',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            height: 32,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              physics: const BouncingScrollPhysics(),
-                              itemCount: trip.vibeTags.length,
-                              separatorBuilder: (context, index) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, index) {
-                                final tag = trip.vibeTags[index];
-                                return Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.primary.withAlpha(isDark ? 40 : 20),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: colorScheme.primary.withAlpha(isDark ? 80 : 40),
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      tag,
-                                      style: theme.textTheme.labelMedium?.copyWith(
-                                        color: colorScheme.primary,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                    const Spacer(),
+                    
+                    // Main Certificate Card
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerLow.withValues(alpha: isDark ? 0.6 : 0.9),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                          color: colorScheme.outlineVariant.withValues(alpha: isDark ? 0.2 : 0.6),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.05),
+                            blurRadius: 30,
+                            spreadRadius: 5,
+                            offset: const Offset(0, 10),
                           ),
                         ],
                       ),
-                      const Spacer(flex: 2),
-                    ],
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _CelebrationHeader(
+                            title: title,
+                            startName: trip.startLocationName,
+                            endName: trip.endLocationName,
+                            completedAt: endTime,
+                          ),
+                          const SizedBox(height: 32),
+                          _StatsBar(
+                            visitedCount: visitedCount,
+                            elapsed: elapsed,
+                            distanceKm: distanceKm,
+                            budget: budget,
+                            spent: spent,
+                            currency: trip.currency ?? profileCurrency,
+                            profileCurrency: profileCurrency,
+                            formatDuration: _formatDuration,
+                          ),
+                          if (trip.vibeTags.isNotEmpty) ...[
+                            const SizedBox(height: 24),
+                            Divider(color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+                            const SizedBox(height: 20),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: trip.vibeTags.map((tag) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: colorScheme.primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: colorScheme.primary.withValues(alpha: 0.2)),
+                                ),
+                                child: Text(
+                                  tag,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              )).toList(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    
+                    const Spacer(),
 
-                    // ── Pro Tips Carousel ────────────────────────────────────
+                    // ── Pro Tips Carousel (Compact, right above actions) ──
                     if (tips.isNotEmpty) ...[
                       _ProTipsCarousel(tips: tips),
-                      const Spacer(flex: 3),
+                      const SizedBox(height: 16),
                     ],
 
                     // ── Action Dock ──────────────────────────────────────────

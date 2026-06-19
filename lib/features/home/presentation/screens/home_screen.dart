@@ -13,7 +13,6 @@ import 'package:travelino/features/home/presentation/providers/home_providers.da
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/home/presentation/widgets/journal_memories_carousel.dart';
-import 'package:travelino/features/home/presentation/widgets/quick_access_row.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_carousel.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_teaser_carousel.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
@@ -283,12 +282,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               error: (_, __) => const SizedBox.shrink(),
             ),
           ),
-
-          // Quick access shortcuts
-          const SliverToBoxAdapter(
-            child: QuickAccessRow(),
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 32)),
 
           // Dynamic AI teasers — "Ideas for {City}" (inspiration leads)
           const SliverToBoxAdapter(

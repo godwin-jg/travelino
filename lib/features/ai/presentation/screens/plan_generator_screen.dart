@@ -223,8 +223,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
             },
             child: CustomScrollView(
         slivers: [
-          SliverAppBar.large(
-            title: const Text('Building Your Plan'),
+          SliverAppBar(
+            pinned: true,
+            title: const Text('Your Itinerary'),
             actions: [
               Container(
                 margin: const EdgeInsets.only(right: 12),
@@ -601,8 +602,68 @@ class _PlanResult extends StatelessWidget {
           ),
         ],
 
-        if (warnings.isNotEmpty) ...[
+        if (budgetBreakdown != null) ...[
           const SizedBox(height: 24),
+          _BudgetBreakdownCard(
+            breakdown: budgetBreakdown,
+            showFuel: hasVehicle,
+            currencyCode: currencyCode,
+            profileCurrencyCode: profileCurrencyCode,
+          ),
+        ],
+
+        if (proTips.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: colorScheme.primary.withAlpha(10),
+              border: Border.all(color: colorScheme.primary.withAlpha(30)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.lightbulb_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Expert Pro-Tips',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _CollapsibleBulletList(
+                  items: proTips,
+                  accentColor: colorScheme.primary,
+                  bullet: Text(
+                    '• ',
+                    style: TextStyle(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  textStyle: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        if (warnings.isNotEmpty) ...[
+          const SizedBox(height: 16),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(16),
@@ -665,66 +726,6 @@ class _PlanResult extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        ],
-
-        if (proTips.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              color: colorScheme.primary.withAlpha(10),
-              border: Border.all(color: colorScheme.primary.withAlpha(30)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.lightbulb_rounded,
-                      size: 20,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Expert Pro-Tips',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _CollapsibleBulletList(
-                  items: proTips,
-                  accentColor: colorScheme.primary,
-                  bullet: Text(
-                    '• ',
-                    style: TextStyle(
-                      color: colorScheme.primary,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  textStyle: theme.textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurface,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-
-        if (budgetBreakdown != null) ...[
-          const SizedBox(height: 24),
-          _BudgetBreakdownCard(
-            breakdown: budgetBreakdown,
-            showFuel: hasVehicle,
-            currencyCode: currencyCode,
-            profileCurrencyCode: profileCurrencyCode,
           ),
         ],
 

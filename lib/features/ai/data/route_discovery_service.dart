@@ -284,16 +284,16 @@ class RouteDiscoveryService {
     // Nearby Search API cap is 50,000 m. For larger radii, fan out with
     // satellite probes at half-radius in the four cardinal directions so we
     // cover the full requested area without exceeding the API limit.
-    const double _apiMax = 50000.0;
+    const double apiMax = 50000.0;
     final double clamped = radiusMeters.clamp(3000.0, 100000.0);
 
     final List<LatLng> probes;
     final double probeRadius;
-    if (clamped <= _apiMax) {
+    if (clamped <= apiMax) {
       probes = [destination];
       probeRadius = clamped;
     } else {
-      probeRadius = _apiMax;
+      probeRadius = apiMax;
       final double offsetM = clamped / 2;
       final double latOff = offsetM / 111320.0;
       final double latRad = destination.latitude * pi / 180.0;
@@ -709,8 +709,9 @@ class RouteDiscoveryService {
 
   String? _inferCategory(List<String> types) {
     if (types.any(_museumTypes.contains)) return 'museum';
-    if (types.contains('park') || types.contains('national_park'))
+    if (types.contains('park') || types.contains('national_park')) {
       return 'park';
+    }
     if (types.any(_templeTypes.contains)) return 'temple';
     if (types.any(_landmarkTypes.contains)) return 'landmark';
     if (types.any(_natureTypes.contains)) return 'nature';

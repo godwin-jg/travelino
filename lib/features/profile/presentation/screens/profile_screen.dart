@@ -65,7 +65,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
+      extendBodyBehindAppBar: true,
       body: profileAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(
@@ -73,6 +73,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.cloud_off_rounded,
+
                   size: 48, color: colorScheme.onSurfaceVariant),
               const SizedBox(height: 12),
               Text('Failed to load profile',
@@ -91,98 +92,130 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           final completedTrips =
               trips.where((t) => t.status == 'completed').length;
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-            children: [
-              // User info
-              const SizedBox(height: 16),
-              Center(
-                child: Stack(
-                  children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: colorScheme.primary.withAlpha(100),
-                          width: 2.5,
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: CircleAvatar(
-                          radius: 38,
-                          backgroundColor: colorScheme.primaryContainer,
-                          backgroundImage: profile?.avatarUrl != null
-                              ? NetworkImage(profile!.avatarUrl!)
-                              : null,
-                          child: _uploadingAvatar
-                              ? const CircularProgressIndicator(strokeWidth: 2)
-                              : profile?.avatarUrl == null
-                                  ? Text(
-                                      initial,
-                                      style: theme.textTheme.headlineMedium?.copyWith(
-                                        color: colorScheme.onPrimaryContainer,
-                                      ),
-                                    )
-                                  : null,
-                        ),
-                      ),
+          return CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top + 40,
+                    bottom: 40,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        colorScheme.primaryContainer.withAlpha(120),
+                        colorScheme.tertiaryContainer.withAlpha(60),
+                        colorScheme.surface,
+                      ],
                     ),
-                    Positioned(
-                      bottom: 0,
-                      right: 0,
-                      child: GestureDetector(
-                        onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
-                        child: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: colorScheme.primary,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: colorScheme.surface,
-                              width: 2,
+                  ),
+                  child: Column(
+                    children: [
+                      Stack(
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: colorScheme.primary.withAlpha(40),
+                                  blurRadius: 20,
+                                  spreadRadius: 5,
+                                ),
+                              ],
+                            ),
+                            child: CircleAvatar(
+                              radius: 48,
+                              backgroundColor: colorScheme.surfaceContainerHighest,
+                              backgroundImage: profile?.avatarUrl != null
+                                  ? NetworkImage(profile!.avatarUrl!)
+                                  : null,
+                              child: _uploadingAvatar
+                                  ? const CircularProgressIndicator(strokeWidth: 2)
+                                  : profile?.avatarUrl == null
+                                      ? Text(
+                                          initial,
+                                          style: theme.textTheme.headlineLarge?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        )
+                                      : null,
                             ),
                           ),
-                          child: Icon(
-                            Icons.camera_alt,
-                            size: 13,
-                            color: colorScheme.onPrimary,
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: GestureDetector(
+                              onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.primary,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: colorScheme.surface,
+                                    width: 2.5,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withAlpha(40),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Icon(
+                                  Icons.camera_alt,
+                                  size: 16,
+                                  color: colorScheme.onPrimary,
+                                ),
+                              ),
+                            ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            displayName,
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.5,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: Icon(Icons.edit_rounded, size: 18, color: colorScheme.onSurfaceVariant),
+                            tooltip: 'Edit name',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _showEditNameDialog(context, ref, displayName),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        email,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    displayName,
-                    style: theme.textTheme.titleLarge,
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    icon: Icon(Icons.edit_rounded, size: 16, color: colorScheme.onSurfaceVariant),
-                    tooltip: 'Edit name',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _showEditNameDialog(context, ref, displayName),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Center(
-                child: Text(
-                  email,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    const SizedBox(height: 12),
 
               // Stats row
               Row(
@@ -298,102 +331,99 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 32),
 
-              const SizedBox(height: 12),
-              // Sign out
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: colorScheme.error.withAlpha(60),
-                  ),
-                ),
-                child: ListTile(
-                  onTap: () async {
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: const Text('Sign Out'),
-                        content: const Text('Are you sure you want to sign out?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
+              // Sign out & Delete (Danger Zone)
+              _SectionHeader(title: 'Danger Zone', isDanger: true),
+              const SizedBox(height: 8),
+              Card(
+                elevation: 0,
+                color: colorScheme.errorContainer.withAlpha(60),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    ListTile(
+                      onTap: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Sign Out'),
+                            content: const Text('Are you sure you want to sign out?'),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                                ),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Sign Out'),
+                              ),
+                            ],
                           ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Theme.of(ctx).colorScheme.error,
-                            ),
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('Sign Out'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (confirmed == true) {
-                      ref.read(authNotifierProvider.notifier).signOut();
-                    }
-                  },
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                  leading: Icon(Icons.logout_rounded, color: colorScheme.error, size: 20),
-                  title: Text(
-                    'Sign Out',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.error,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: colorScheme.error.withAlpha(40),
-                  ),
-                ),
-                child: ListTile(
-                  onTap: () async {
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: const Text('Delete Account'),
-                        content: const Text(
-                          'This will permanently delete your account and all trips. '
-                          'This cannot be undone.',
+                        );
+                        if (confirmed == true) {
+                          ref.read(authNotifierProvider.notifier).signOut();
+                        }
+                      },
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                      leading: Icon(Icons.logout_rounded, color: colorScheme.error, size: 22),
+                      title: Text(
+                        'Sign Out',
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w600,
                         ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Theme.of(ctx).colorScheme.error,
-                            ),
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('Delete Account'),
-                          ),
-                        ],
                       ),
-                    );
-                    if (confirmed == true) {
-                      ref.read(authNotifierProvider.notifier).deleteAccount();
-                    }
-                  },
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                  leading: Icon(Icons.delete_forever_rounded, color: colorScheme.error, size: 20),
-                  title: Text(
-                    'Delete Account',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.error,
                     ),
-                  ),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    Divider(height: 1, color: colorScheme.error.withAlpha(20)),
+                    ListTile(
+                      onTap: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Delete Account'),
+                            content: const Text(
+                              'This will permanently delete your account and all trips. '
+                              'This cannot be undone.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                                ),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Delete Account'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) {
+                          ref.read(authNotifierProvider.notifier).deleteAccount();
+                        }
+                      },
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                      leading: Icon(Icons.delete_forever_rounded, color: colorScheme.error, size: 22),
+                      title: Text(
+                        'Delete Account',
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 48),
+                  ]),
+                ),
+              ),
             ],
           );
         },
@@ -486,29 +516,45 @@ class _StatCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHighest.withAlpha(50),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(80)),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withAlpha(5),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: colorScheme.primary),
-          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: colorScheme.primary.withAlpha(20),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 24, color: colorScheme.primary),
+          ),
+          const SizedBox(width: 16),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 value,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
                 ),
               ),
               Text(
                 label,
-                style: theme.textTheme.bodySmall?.copyWith(
+                style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -524,24 +570,48 @@ class _SectionHeader extends StatelessWidget {
     required this.title,
     this.action,
     this.onAction,
+    this.isDanger = false,
   });
 
   final String title;
   final String? action;
   final VoidCallback? onAction;
+  final bool isDanger;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleSmall),
-        if (action != null)
-          TextButton(
-            onPressed: onAction,
-            child: Text(action!),
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: isDanger ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-      ],
+          if (action != null)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                action!,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -564,10 +634,11 @@ class _EmptySection extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(32),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withAlpha(40),
-        borderRadius: BorderRadius.circular(16),
+        color: colorScheme.surfaceContainerHighest.withAlpha(50),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorScheme.outlineVariant.withAlpha(80)),
       ),
       child: Column(
         children: [
@@ -599,29 +670,37 @@ class _AppearanceSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        _ThemePill(
-          icon: Icons.brightness_auto_rounded,
-          label: 'System',
-          isSelected: themeMode == ThemeMode.system,
-          onTap: () => onChanged(ThemeMode.system),
-        ),
-        const SizedBox(width: 8),
-        _ThemePill(
-          icon: Icons.light_mode_rounded,
-          label: 'Light',
-          isSelected: themeMode == ThemeMode.light,
-          onTap: () => onChanged(ThemeMode.light),
-        ),
-        const SizedBox(width: 8),
-        _ThemePill(
-          icon: Icons.dark_mode_rounded,
-          label: 'Dark',
-          isSelected: themeMode == ThemeMode.dark,
-          onTap: () => onChanged(ThemeMode.dark),
-        ),
-      ],
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(50),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withAlpha(80)),
+      ),
+      child: Row(
+        children: [
+          _ThemePill(
+            icon: Icons.brightness_auto_rounded,
+            label: 'System',
+            isSelected: themeMode == ThemeMode.system,
+            onTap: () => onChanged(ThemeMode.system),
+          ),
+          const SizedBox(width: 4),
+          _ThemePill(
+            icon: Icons.light_mode_rounded,
+            label: 'Light',
+            isSelected: themeMode == ThemeMode.light,
+            onTap: () => onChanged(ThemeMode.light),
+          ),
+          const SizedBox(width: 4),
+          _ThemePill(
+            icon: Icons.dark_mode_rounded,
+            label: 'Dark',
+            isSelected: themeMode == ThemeMode.dark,
+            onTap: () => onChanged(ThemeMode.dark),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -681,32 +760,46 @@ class _CurrencySelector extends StatelessWidget {
 
     return InkWell(
       onTap: () => _showPicker(context),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(20),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         decoration: BoxDecoration(
           color: colorScheme.surfaceContainerHighest.withAlpha(50),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colorScheme.outlineVariant.withAlpha(80)),
+          boxShadow: [
+            BoxShadow(
+              color: colorScheme.shadow.withAlpha(5),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Row(
           children: [
-            Icon(Icons.account_balance_wallet_outlined,
-                size: 20, color: colorScheme.primary),
-            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: colorScheme.primary.withAlpha(20),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.account_balance_wallet_rounded,
+                  size: 22, color: colorScheme.primary),
+            ),
+            const SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Home Currency',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                   Text(
                     '$symbol  $currentCode · $name',
-                    style: theme.textTheme.bodySmall?.copyWith(
+                    style: theme.textTheme.bodyMedium?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
@@ -714,7 +807,7 @@ class _CurrencySelector extends StatelessWidget {
               ),
             ),
             Icon(Icons.chevron_right_rounded,
-                size: 20, color: colorScheme.onSurfaceVariant),
+                size: 24, color: colorScheme.onSurfaceVariant.withAlpha(150)),
           ],
         ),
       ),
@@ -837,19 +930,22 @@ class _ThemePill extends StatelessWidget {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
+        behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(vertical: 14),
           decoration: BoxDecoration(
-            color: isSelected
-                ? colorScheme.primary.withAlpha(20)
-                : colorScheme.surfaceContainerHighest.withAlpha(40),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelected
-                  ? colorScheme.primary.withAlpha(80)
-                  : colorScheme.outlineVariant,
-            ),
+            color: isSelected ? colorScheme.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: colorScheme.shadow.withAlpha(10),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    )
+                  ]
+                : [],
           ),
           child: Column(
             children: [
@@ -863,8 +959,8 @@ class _ThemePill extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 label,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                       color: isSelected
                           ? colorScheme.primary
                           : colorScheme.onSurfaceVariant,

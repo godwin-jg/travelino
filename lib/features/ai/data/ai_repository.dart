@@ -119,8 +119,10 @@ class AIRepository {
         final partial = _attemptPartialParse(buffer.toString());
         if (partial != null) {
           final timelineLen = (partial['timeline'] as List?)?.length ?? 0;
-          if (timelineLen > lastTimelineLen) {
-            lastTimelineLen = timelineLen;
+          if (timelineLen > lastTimelineLen || timelineLen == 0) {
+            if (timelineLen > lastTimelineLen) {
+              lastTimelineLen = timelineLen;
+            }
             latestPartial = partial;
             yield partial;
           }
@@ -216,7 +218,6 @@ class AIRepository {
   Map<String, dynamic>? _attemptPartialParse(String raw) {
     final cleaned = _extractJson(raw);
     final timeline = _extractTimelineEvents(cleaned);
-    if (timeline.isEmpty) return null;
 
     return _normalizePlan({
       'route_label': _extractStringField(cleaned, 'route_label') ?? 'Draft',
@@ -634,8 +635,8 @@ class AIRepository {
         final partial = _attemptPartialParse(buffer.toString());
         if (partial != null) {
           final len = (partial['timeline'] as List?)?.length ?? 0;
-          if (len > lastTimelineLen) {
-            lastTimelineLen = len;
+          if (len > lastTimelineLen || len == 0) {
+            if (len > lastTimelineLen) lastTimelineLen = len;
             latestPartial = partial;
             yield partial;
           }

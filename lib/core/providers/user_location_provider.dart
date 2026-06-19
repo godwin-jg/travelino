@@ -26,3 +26,9 @@ final userLocationProvider = Provider<LatLng?>((ref) {
     data: (position) => LatLng(position.latitude, position.longitude),
   );
 });
+
+/// Checks if location permission has been granted, distinct from whether GPS has locked yet.
+final locationPermissionProvider = FutureProvider<bool>((ref) async {
+  final service = ref.watch(locationServiceProvider);
+  return service.checkLocationPermission();
+});

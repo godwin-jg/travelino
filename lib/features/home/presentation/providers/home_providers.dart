@@ -18,6 +18,149 @@ final recentTripsProvider = FutureProvider<List<Trip>>((ref) async {
   return repo.getRecentTrips(limit: 20);
 });
 
+// ---------------------------------------------------------------------------
+// Paginated trips (for the full "Your Trips" list)
+// ---------------------------------------------------------------------------
+
+enum PaginatedTripsStatus { loading, ready, error }
+
+/// State for the infinite-scroll trips list. Pages of 20 are appended as the
+/// user scrolls, so the list stays fast no matter how many trips exist.
+class PaginatedTripsState {
+  const PaginatedTripsState({
+    this.trips = const [],
+    this.status = PaginatedTripsStatus.loading,
+    this.isLoadingMore = false,
+    this.hasMore = true,
+  });
+
+  final List<Trip> trips;
+  final PaginatedTripsStatus status;
+  final bool isLoadingMore;
+  final bool hasMore;
+
+  PaginatedTripsState copyWith({
+    List<Trip>? trips,
+    PaginatedTripsStatus? status,
+    bool? isLoadingMore,
+    bool? hasMore,
+  }) {
+    return PaginatedTripsState(
+      trips: trips ?? this.trips,
+      status: status ?? this.status,
+      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+      hasMore: hasMore ?? this.hasMore,
+    );
+  }
+}
+
+class PaginatedTripsNotifier extends StateNotifier<PaginatedTripsState> {
+  PaginatedTripsNotifier(this._repo) : super(const PaginatedTripsState()) {
+    loadInitial();
+  }
+
+  final TripRepository _repo;
+  static const int _pageSize = 20;
+
+  // Holds the most recent optimistic removal so a swipe-to-delete can be undone
+  // without a server round-trip.
+  ({Trip trip, int index})? _lastRemoved;
+
+  Future<void> loadInitial() async {
+    state = const PaginatedTripsState(status: PaginatedTripsStatus.loading);
+    try {
+      final page = await _repo.getTripsPage(offset: 0, limit: _pageSize);
+      state = PaginatedTripsState(
+        trips: page,
+        status: PaginatedTripsStatus.ready,
+        hasMore: page.length == _pageSize,
+      );
+    } catch (_) {
+      state = const PaginatedTripsState(
+        status: PaginatedTripsStatus.error,
+        hasMore: false,
+      );
+    }
+  }
+
+  Future<void> loadMore() async {
+    if (state.isLoadingMore ||
+        !state.hasMore ||
+        state.status != PaginatedTripsStatus.ready) {
+      return;
+    }
+    state = state.copyWith(isLoadingMore: true);
+    try {
+      final page = await _repo.getTripsPage(
+        offset: state.trips.length,
+        limit: _pageSize,
+      );
+      state = state.copyWith(
+        trips: [...state.trips, ...page],
+        isLoadingMore: false,
+        hasMore: page.length == _pageSize,
+      );
+    } catch (_) {
+      state = state.copyWith(isLoadingMore: false);
+    }
+  }
+
+  /// Reloads the first page. [silent] keeps the current list visible (no
+  /// loading flash) — used when an external mutation triggers a refresh.
+  Future<void> refresh({bool silent = false}) async {
+    if (!silent) {
+      state = const PaginatedTripsState(status: PaginatedTripsStatus.loading);
+    }
+    try {
+      final page = await _repo.getTripsPage(offset: 0, limit: _pageSize);
+      state = PaginatedTripsState(
+        trips: page,
+        status: PaginatedTripsStatus.ready,
+        hasMore: page.length == _pageSize,
+      );
+    } catch (_) {
+      if (!silent) {
+        state = const PaginatedTripsState(
+          status: PaginatedTripsStatus.error,
+          hasMore: false,
+        );
+      }
+    }
+  }
+
+  /// Removes a trip from the list immediately (so the dismissed widget leaves
+  /// the tree) while the actual server delete is debounced behind an undo.
+  void removeTripOptimistic(String tripId) {
+    final idx = state.trips.indexWhere((t) => t.id == tripId);
+    if (idx < 0) return;
+    _lastRemoved = (trip: state.trips[idx], index: idx);
+    state = state.copyWith(trips: [...state.trips]..removeAt(idx));
+  }
+
+  void undoRemove() {
+    final removed = _lastRemoved;
+    if (removed == null) return;
+    final list = [...state.trips];
+    list.insert(removed.index.clamp(0, list.length), removed.trip);
+    state = state.copyWith(trips: list);
+    _lastRemoved = null;
+  }
+
+  void commitRemove() => _lastRemoved = null;
+}
+
+final paginatedTripsProvider =
+    StateNotifierProvider<PaginatedTripsNotifier, PaginatedTripsState>((ref) {
+  final notifier = PaginatedTripsNotifier(ref.watch(tripRepositoryProvider));
+  // Reuse the app-wide invalidation network: every create / delete / adopt
+  // already invalidates recentTripsProvider, so silently refresh the paged
+  // list whenever it changes. Silent = no loading flash, keeps scroll sane.
+  ref.listen(recentTripsProvider, (_, next) {
+    if (next is AsyncData) notifier.refresh(silent: true);
+  });
+  return notifier;
+});
+
 /// Photo slideshow data for the home screen discovered-places carousel.
 typedef PlacePhoto = ({
   String url,

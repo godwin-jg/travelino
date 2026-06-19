@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
@@ -15,6 +16,7 @@ import 'package:travelino/features/ai/presentation/widgets/plan_stat_row.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/ai/presentation/widgets/stop_photo_gallery.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
@@ -104,8 +106,153 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     }
   }
 
-  /// Per-stop action hub opened from the card's corner control. Currently:
-  /// view photos + remove. A natural home for future per-stop utilities.
+  Future<void> _addNoteForStop(String title, String? placeId) async {
+    final controller = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Add Note for $title',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+              controller: controller,
+              autofocus: true,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'What\'s happening here?',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(ctx, controller.text.trim());
+                }
+              },
+              child: const Text('Save Note'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+
+    if (result != null && result.isNotEmpty) {
+      try {
+        await ref.read(journalNotifierProvider.notifier).addNote(
+              tripId: widget.tripId,
+              content: result,
+              stopIdFuture: Future.value(placeId),
+            );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Note added to journal'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not save note: $e'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _takePhotoForStop(String? placeId) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Take Photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (source == null) return;
+
+    final picker = ImagePicker();
+    final image = await picker.pickImage(
+      source: source,
+      maxWidth: 1920,
+      maxHeight: 1920,
+      imageQuality: 85,
+    );
+
+    if (image == null) return;
+
+    try {
+      final bytes = await image.readAsBytes();
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'photo_$timestamp.jpg';
+
+      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+            tripId: widget.tripId,
+            bytes: bytes,
+            fileName: fileName,
+            stopId: placeId,
+          );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Photo added to journal'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to upload photo: $e'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  /// Per-stop action hub opened from the card's corner control.
   void _showStopActions(
     Trip trip,
     Map<String, dynamic> event,
@@ -122,10 +269,26 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: const Icon(Icons.edit_note_rounded),
+              title: const Text('Log Note'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _addNoteForStop(title, placeId ?? event['id']);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.add_a_photo_outlined),
+              title: const Text('Add Photo'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _takePhotoForStop(placeId ?? event['id']);
+              },
+            ),
             if (canViewPhotos)
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('View photos'),
+                title: const Text('View place photos'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   _openPhotoGallery(title, photos, placeId);

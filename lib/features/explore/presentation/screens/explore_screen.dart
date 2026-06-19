@@ -9,6 +9,7 @@ import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
+import 'package:travelino/features/explore/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
@@ -103,8 +104,10 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final colorScheme = theme.colorScheme;
     final selectedVibe = ref.watch(selectedExploreVibeProvider);
     final nearbyAsync = ref.watch(exploreNearbyProvider);
-    final hasLocation = ref.watch(userLocationProvider) != null;
+    final hasGpsLocation = ref.watch(userLocationProvider) != null;
     final searchLocation = ref.watch(exploreSearchLocationProvider);
+    final hasLocation = searchLocation != null || hasGpsLocation;
+    final permissionAsync = ref.watch(locationPermissionProvider);
 
     // Resolve the autopilot center: a searched city if set, otherwise the
     // resolved current city. Only when we have a *name* (not just raw GPS) do
@@ -270,21 +273,65 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
 
           // Content: location gate → loading → places or empty
           if (!hasLocation)
-            SliverToBoxAdapter(
-              child: _LocationPrompt(
-                onEnable: () async {
-                  final service = ref.read(locationServiceProvider);
-                  final granted = await service.requestLocationPermission();
-                  if (!granted) {
-                    final permission = await Geolocator.checkPermission();
-                    if (permission == LocationPermission.deniedForever) {
-                      await Geolocator.openAppSettings();
+            permissionAsync.when(
+              data: (granted) {
+                if (granted) {
+                  // Permission is granted, but GPS coordinates are still resolving
+                  return const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 60),
+                      child: Center(
+                        child: CircularProgressIndicator(),
+                      ),
+                    ),
+                  );
+                } else {
+                  // Permission is not granted, prompt the user
+                  return SliverToBoxAdapter(
+                    child: _LocationPrompt(
+                      onEnable: () async {
+                        final service = ref.read(locationServiceProvider);
+                        final granted = await service.requestLocationPermission();
+                        if (!granted) {
+                          final permission = await Geolocator.checkPermission();
+                          if (permission == LocationPermission.deniedForever) {
+                            await Geolocator.openAppSettings();
+                          }
+                        } else {
+                          ref.invalidate(locationPermissionProvider);
+                          ref.invalidate(userPositionStreamProvider);
+                          ref.read(userPositionStreamProvider);
+                        }
+                      },
+                    ),
+                  );
+                }
+              },
+              loading: () => const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 60),
+                  child: Center(
+                    child: CircularProgressIndicator(),
+                  ),
+                ),
+              ),
+              error: (_, __) => SliverToBoxAdapter(
+                child: _LocationPrompt(
+                  onEnable: () async {
+                    final service = ref.read(locationServiceProvider);
+                    final granted = await service.requestLocationPermission();
+                    if (!granted) {
+                      final permission = await Geolocator.checkPermission();
+                      if (permission == LocationPermission.deniedForever) {
+                        await Geolocator.openAppSettings();
+                      }
+                    } else {
+                      ref.invalidate(locationPermissionProvider);
+                      ref.invalidate(userPositionStreamProvider);
+                      ref.read(userPositionStreamProvider);
                     }
-                  } else {
-                    ref.invalidate(userPositionStreamProvider);
-                    ref.read(userPositionStreamProvider);
-                  }
-                },
+                  },
+                ),
               ),
             )
           else
@@ -821,32 +868,10 @@ class _PlaceCard extends ConsumerWidget {
     final category = _inferDisplayCategory(types.cast<String>());
 
     return GestureDetector(
-      onTap: () {
-        final geometry = place['geometry'] as Map<String, dynamic>?;
-        final location = geometry?['location'] as Map<String, dynamic>?;
-        final lat = (location?['lat'] as num?)?.toDouble();
-        final lng = (location?['lng'] as num?)?.toDouble();
-
-        // Plan a trip FROM where the user is browsing TO the tapped place.
-        // Use the same origin the nearby results are centered on (a searched
-        // city if set, otherwise current GPS) so /trip/create has a valid
-        // start — without it, NewTripScreen errors with "Start and end
-        // locations are required".
-        final searchLoc = ref.read(exploreSearchLocationProvider);
-        final gps = ref.read(userLocationProvider);
-        final startLat = searchLoc?.lat ?? gps?.latitude;
-        final startLng = searchLoc?.lng ?? gps?.longitude;
-        final startName = searchLoc?.label ?? 'Current Location';
-
-        context.push('/trip/create', extra: {
-          'startName': startName,
-          if (startLat != null) 'startLat': startLat,
-          if (startLng != null) 'startLng': startLng,
-          'endName': name,
-          if (lat != null) 'endLat': lat,
-          if (lng != null) 'endLng': lng,
-        });
-      },
+      // Open a detail sheet so the user can decide what to do (navigate, plan
+      // a day around it, or add it to a trip) instead of being dropped
+      // straight into a single-place road trip.
+      onTap: () => showPlaceDetailSheet(context, place),
       child: Container(
         decoration: BoxDecoration(
           color: colorScheme.surface,

@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
+import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/presentation/widgets/meal_reminder_banner.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -43,6 +45,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   Stop? _selectedStop;
   bool _showNearbySheet = false;
   LatLng? _userLocation;
+  // True once we've confirmed location is unavailable (services off or
+  // permission permanently denied) so the origin picker can offer an
+  // actionable "enable location" prompt instead of "waiting for GPS fix…".
+  bool _locationBlocked = false;
   DirectionsResult? _directionsResult;
   List<Stop>? _optimizedRouteStops;
   bool _loadingDirections = false;
@@ -876,14 +882,34 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     // If we don't have a fix yet, do a one-shot request as a fallback
     // so the button still feels responsive on first tap.
     if (_userLocation == null) {
+      final service = ref.read(locationServiceProvider);
       try {
-        final service = ref.read(locationServiceProvider);
         final position = await service.getCurrentLocation();
         if (!mounted) return;
         setState(() {
           _userLocation = LatLng(position.latitude, position.longitude);
+          _locationBlocked = false;
         });
       } catch (_) {
+        // Couldn't get a fix. Work out whether it's a transient miss or a
+        // hard block (services off / permanently denied) and, if blocked,
+        // tell the user how to fix it.
+        final blocked = await service.isLocationBlocked();
+        if (!mounted) return;
+        setState(() => _locationBlocked = blocked);
+        if (blocked) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Location is off. Enable it to start from your position.',
+              ),
+              action: SnackBarAction(
+                label: 'Settings',
+                onPressed: () => service.openAppSettings(),
+              ),
+            ),
+          );
+        }
         return;
       }
     }
@@ -1106,6 +1132,41 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         LatLng(trip.endLat, trip.endLng);
   }
 
+  /// Sets a fixed loop origin (city center or a saved place) and immediately
+  /// re-routes from it so the picker selection takes visible effect.
+  void _selectLoopOrigin(
+    Trip trip,
+    List<Stop> selectedStops,
+    LatLng origin,
+    String label,
+  ) {
+    setState(() {
+      _loopOriginLatLng = origin;
+      _loopOriginLabel = label;
+      _directionsResult = null;
+    });
+    unawaited(_fetchDirections(trip, selectedStops));
+  }
+
+  /// Selects "My Location" as the loop origin. Fetches a GPS fix first (which
+  /// surfaces the permission/enable prompt if blocked) so the route is built
+  /// from the real position rather than the city-center fallback.
+  Future<void> _selectMyLocationOrigin(
+    Trip trip,
+    List<Stop> selectedStops,
+  ) async {
+    setState(() {
+      _loopOriginLatLng = null;
+      _loopOriginLabel = 'My Location';
+      _directionsResult = null;
+    });
+    if (_userLocation == null) {
+      await _goToUserLocation();
+    }
+    if (!mounted) return;
+    await _fetchDirections(trip, selectedStops);
+  }
+
   String _effectiveLoopOriginLabel(Trip trip) {
     if (_loopOriginLatLng != null) return _loopOriginLabel;
     return _userLocation != null ? 'My Location' : trip.endLocationName;
@@ -1294,15 +1355,15 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       title: 'My Location',
                       subtitle: _userLocation != null
                           ? 'GPS available'
+                          : _locationBlocked
+                          ? 'Location off — tap to enable'
                           : 'Waiting for GPS fix…',
                       isSelected: _loopOriginLatLng == null,
                       onTap: () {
-                        setState(() {
-                          _loopOriginLatLng = null;
-                          _loopOriginLabel = 'My Location';
-                          _directionsResult = null;
-                        });
                         Navigator.pop(ctx);
+                        unawaited(
+                          _selectMyLocationOrigin(trip, selectedStops),
+                        );
                       },
                     ),
                     // Option 2: City Center
@@ -1313,12 +1374,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       subtitle: 'City center',
                       isSelected: _loopOriginLatLng == cityCenter,
                       onTap: () {
-                        setState(() {
-                          _loopOriginLatLng = cityCenter;
-                          _loopOriginLabel = trip.endLocationName;
-                          _directionsResult = null;
-                        });
                         Navigator.pop(ctx);
+                        _selectLoopOrigin(
+                          trip,
+                          selectedStops,
+                          cityCenter,
+                          trip.endLocationName,
+                        );
                       },
                     ),
                     // Option 3+: Saved stops
@@ -1350,12 +1412,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                               : 'Place',
                           isSelected: _loopOriginLatLng == stopLatLng,
                           onTap: () {
-                            setState(() {
-                              _loopOriginLatLng = stopLatLng;
-                              _loopOriginLabel = stop.name;
-                              _directionsResult = null;
-                            });
                             Navigator.pop(ctx);
+                            _selectLoopOrigin(
+                              trip,
+                              selectedStops,
+                              stopLatLng,
+                              stop.name,
+                            );
                           },
                         );
                       }),
@@ -1563,6 +1626,183 @@ class _TripProgressChip extends ConsumerWidget {
   final String tripId;
   final List<Stop> stops;
 
+  Future<void> _addNoteForStop(BuildContext context, WidgetRef ref, String title, String? placeId) async {
+    final controller = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Add Note for $title',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+              controller: controller,
+              autofocus: true,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'What\'s happening here?',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(ctx, controller.text.trim());
+                }
+              },
+              child: const Text('Save Note'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+
+    if (result != null && result.isNotEmpty) {
+      try {
+        await ref.read(journalNotifierProvider.notifier).addNote(
+              tripId: tripId,
+              content: result,
+              stopIdFuture: Future.value(placeId),
+            );
+        if (context.mounted) {
+          context.showSuccessToast('Note added to journal');
+        }
+      } catch (e) {
+        if (context.mounted) {
+          context.showErrorToast('Could not save note: $e');
+        }
+      }
+    }
+  }
+
+  Future<void> _takePhotoForStop(BuildContext context, WidgetRef ref, String? placeId) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Take Photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (source == null) return;
+
+    final picker = ImagePicker();
+    final image = await picker.pickImage(
+      source: source,
+      maxWidth: 1920,
+      maxHeight: 1920,
+      imageQuality: 85,
+    );
+
+    if (image == null) return;
+
+    try {
+      final bytes = await image.readAsBytes();
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'photo_$timestamp.jpg';
+
+      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+            tripId: tripId,
+            bytes: bytes,
+            fileName: fileName,
+            stopId: placeId,
+          );
+
+      if (context.mounted) {
+        context.showSuccessToast('Photo added to journal');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        context.showErrorToast('Failed to upload photo: $e');
+      }
+    }
+  }
+
+  void _showQuickActions(BuildContext context, WidgetRef ref, Stop? stop) {
+    if (stop == null) return;
+    
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.place_rounded, size: 16, color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      stop.name,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.edit_note_rounded),
+              title: const Text('Log Note'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _addNoteForStop(context, ref, stop.name, stop.placeId ?? stop.id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.add_a_photo_outlined),
+              title: const Text('Add Photo'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _takePhotoForStop(context, ref, stop.placeId ?? stop.id);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tripAsync = ref.watch(tripDetailProvider(tripId));
@@ -1598,98 +1838,104 @@ class _TripProgressChip extends ConsumerWidget {
       elevation: 4,
       borderRadius: BorderRadius.circular(16),
       color: colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.route_rounded, size: 16, color: colorScheme.primary),
-                const SizedBox(width: 6),
-                Text(
-                  '${progress.visitedStops} of ${progress.totalStops}',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '→ $nextStopText',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (distText != null) ...[
-                  const SizedBox(width: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _showQuickActions(context, ref, progress.nextStop),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.route_rounded, size: 16, color: colorScheme.primary),
+                  const SizedBox(width: 6),
                   Text(
-                    distText,
+                    '${progress.visitedStops} of ${progress.totalStops}',
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: colorScheme.primary,
                       fontWeight: FontWeight.w800,
+                      color: colorScheme.onSurface,
                     ),
                   ),
-                ],
-                const SizedBox(width: 8),
-                // Complete Trip — shown once all stops are visited.
-                if (progress.progressFraction >= 1.0 && trip.status == 'active')
-                  GestureDetector(
-                    onTap: () {
-                      ref
-                          .read(tripPlanningProvider(tripId).notifier)
-                          .updateTripStatus('completed');
-                      context.go('/trip/$tripId/summary');
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '→ $nextStopText',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
                       ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.darkGreen,
-                        borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  if (distText != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      distText,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w800,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.check_rounded,
-                            size: 12,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            'Complete',
-                            style: theme.textTheme.labelSmall?.copyWith(
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  Icon(Icons.expand_more_rounded, size: 16, color: colorScheme.onSurfaceVariant.withAlpha(150)),
+                  const SizedBox(width: 2),
+                  // Complete Trip — shown once all stops are visited.
+                  if (progress.progressFraction >= 1.0 && trip.status == 'active')
+                    GestureDetector(
+                      onTap: () {
+                        ref
+                            .read(tripPlanningProvider(tripId).notifier)
+                            .updateTripStatus('completed');
+                        context.go('/trip/$tripId/summary');
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.darkGreen,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.check_rounded,
+                              size: 12,
                               color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 10,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Text(
+                              'Complete',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: progress.progressFraction,
-                minHeight: 4,
-                backgroundColor: colorScheme.surfaceContainerHighest,
-                valueColor: AlwaysStoppedAnimation<Color>(AppTheme.limeGreen),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: progress.progressFraction,
+                  minHeight: 4,
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  valueColor: AlwaysStoppedAnimation<Color>(AppTheme.limeGreen),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

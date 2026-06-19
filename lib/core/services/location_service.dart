@@ -23,10 +23,36 @@ class LocationService {
   Stream<Position> getLocationStream({
     int distanceFilter = 10,
   }) async* {
-    // Guard against starting the stream without permission — Geolocator throws
-    // a PermissionDeniedException on iOS if the stream is opened before the
-    // user has responded to the system dialog.
-    if (!await checkLocationPermission()) return;
+    // The stream must be self-sufficient: callers (map, navigation, meal
+    // reminders) just listen and expect a fix to arrive. If permission hasn't
+    // been granted yet we request it here rather than silently emitting
+    // nothing — otherwise the UI sits on "Waiting for GPS fix…" forever
+    // whenever the user reaches the map before any other screen prompted.
+    if (!await checkLocationPermission()) {
+      if (!await requestLocationPermission()) return;
+    }
+
+    // Immediately yield last known position so listeners get *something*
+    // instantly without waiting for a 10-meter movement or a fresh fix.
+    try {
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null) {
+        yield lastKnown;
+      }
+    } catch (_) {}
+
+    // Try for a fresh high-accuracy fix, but never let a slow/timed-out fix
+    // abort the whole stream — fall through to the continuous stream below.
+    try {
+      final current = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      yield current;
+    } catch (_) {}
+
     yield* Geolocator.getPositionStream(
       locationSettings: LocationSettings(
         accuracy: LocationAccuracy.high,
@@ -63,6 +89,20 @@ class LocationService {
     return permission == LocationPermission.whileInUse ||
         permission == LocationPermission.always;
   }
+
+  /// True when location can't be obtained no matter how long we wait — either
+  /// the device's location services are off, or the user permanently denied
+  /// the permission. The UI uses this to show an actionable "enable location"
+  /// prompt instead of an endless "waiting for GPS fix…".
+  Future<bool> isLocationBlocked() async {
+    if (!await Geolocator.isLocationServiceEnabled()) return true;
+    final permission = await Geolocator.checkPermission();
+    return permission == LocationPermission.deniedForever;
+  }
+
+  /// Opens the OS app-settings page so the user can grant location access
+  /// after a permanent denial. Returns false if it couldn't be opened.
+  Future<bool> openAppSettings() => Geolocator.openAppSettings();
 
   Future<bool> requestLocationPermission() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();

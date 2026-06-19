@@ -19,27 +19,44 @@ final tripCoverImageUrlProvider =
     FutureProvider.family<String?, String>((ref, tripId) async {
   final stops = await ref.watch(tripStopsProvider(tripId).future);
 
-  // First pass: use existing photo URLs
+  // First pass: use existing photo URLs (free, no network).
   for (final stop in stops) {
     if (stop.photoUrls.isNotEmpty) return stop.photoUrls.first;
   }
 
-  // Second pass: fetch from Places API for stops that have a placeId
+  // Second pass: fetch from Places API for stops that have a placeId. Run a
+  // bounded number of lookups *in parallel* (instead of one-at-a-time, which
+  // made the trips screen wait on a chain of round-trips on first load), then
+  // pick the first stop — in original order — that yields a photo.
   final placesService = ref.read(placesServiceProvider);
-  for (final stop in stops) {
-    if (stop.placeId == null) continue;
+  const maxLookups = 6;
+  final candidates =
+      stops.where((s) => s.placeId != null).take(maxLookups).toList();
+  if (candidates.isEmpty) return null;
+
+  final urls = await Future.wait(candidates.map((stop) async {
     try {
       final details = await placesService.getPlaceDetails(placeId: stop.placeId!);
       final photos = details['photos'] as List?;
       if (photos != null && photos.isNotEmpty) {
-        final ref = (photos.first as Map<String, dynamic>)['photo_reference'] as String?;
-        if (ref != null) {
-          return placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 800);
+        final photoRef =
+            (photos.first as Map<String, dynamic>)['photo_reference'] as String?;
+        if (photoRef != null) {
+          return placesService.getPlacePhotoUrl(
+            photoReference: photoRef,
+            maxWidth: 800,
+          );
         }
       }
     } catch (_) {
-      continue;
+      // Ignore this candidate and let the others race.
     }
+    return null;
+  }));
+
+  // Future.wait preserves order, so the first non-null keeps stop priority.
+  for (final url in urls) {
+    if (url != null) return url;
   }
   return null;
 });

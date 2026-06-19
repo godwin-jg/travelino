@@ -191,44 +191,175 @@ class _SlidePage extends StatelessWidget {
           colors: slide.gradient,
         ),
       ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(32, topPad + 80, 32, 180),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 100,
-              height: 100,
-              decoration: BoxDecoration(
-                color: Colors.white.withAlpha(30),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withAlpha(60), width: 2),
-              ),
-              child: Icon(slide.icon, size: 48, color: Colors.white),
+      child: Stack(
+        children: [
+          // Subtle topographical & grid map pattern background overlay
+          Positioned.fill(
+            child: CustomPaint(
+              painter: const MapPatternPainter(),
             ),
-            const SizedBox(height: 40),
-            Text(
-              slide.title,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
-                height: 1.15,
-              ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(32, topPad + 80, 32, 180),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Outer decorative compass/radar ring
+                    Container(
+                      width: 156,
+                      height: 156,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          width: 1.2,
+                        ),
+                      ),
+                    ),
+                    // Middle subtle ring
+                    Container(
+                      width: 128,
+                      height: 128,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                    // Core frosted glass circle with icon
+                    Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.22),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.70),
+                          width: 2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08),
+                            blurRadius: 16,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                      child: Icon(slide.icon, size: 44, color: Colors.white),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 40),
+                Text(
+                  slide.title,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  slide.body,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: Colors.white.withValues(alpha: 0.86),
+                    height: 1.55,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            Text(
-              slide.body,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: Colors.white.withAlpha(220),
-                height: 1.55,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
+
+class MapPatternPainter extends CustomPainter {
+  const MapPatternPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    // Draw subtle coordinate grid lines
+    paint.color = Colors.white.withValues(alpha: 0.035);
+    const double gridSize = 48.0;
+    for (double x = 0; x < size.width; x += gridSize) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = 0; y < size.height; y += gridSize) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+
+    // Draw flowing topographic elevations / road contours
+    final curvePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    // Topographic curve 1 (upper screen)
+    curvePaint.color = Colors.white.withValues(alpha: 0.06);
+    final path1 = Path()
+      ..moveTo(0, size.height * 0.25)
+      ..quadraticBezierTo(
+        size.width * 0.4,
+        size.height * 0.15,
+        size.width,
+        size.height * 0.35,
+      );
+    canvas.drawPath(path1, curvePaint);
+
+    // Parallel curve 2
+    curvePaint.color = Colors.white.withValues(alpha: 0.045);
+    final path2 = Path()
+      ..moveTo(0, size.height * 0.29)
+      ..quadraticBezierTo(
+        size.width * 0.4,
+        size.height * 0.19,
+        size.width,
+        size.height * 0.39,
+      );
+    canvas.drawPath(path2, curvePaint);
+
+    // Topographic curve 3 (lower screen)
+    curvePaint.color = Colors.white.withValues(alpha: 0.07);
+    final path3 = Path()
+      ..moveTo(0, size.height * 0.65)
+      ..cubicTo(
+        size.width * 0.3,
+        size.height * 0.75,
+        size.width * 0.7,
+        size.height * 0.55,
+        size.width,
+        size.height * 0.72,
+      );
+    canvas.drawPath(path3, curvePaint);
+
+    // Parallel curve 4
+    curvePaint.color = Colors.white.withValues(alpha: 0.05);
+    final path4 = Path()
+      ..moveTo(0, size.height * 0.69)
+      ..cubicTo(
+        size.width * 0.3,
+        size.height * 0.79,
+        size.width * 0.7,
+        size.height * 0.59,
+        size.width,
+        size.height * 0.76,
+      );
+    canvas.drawPath(path4, curvePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

@@ -25,6 +25,22 @@ class TripRepository {
     return data.map((json) => Trip.fromJson(json)).toList();
   }
 
+  /// Fetches one page of trips (newest first) for the paginated trips list.
+  /// [offset] is the number of rows to skip; [limit] is the page size.
+  Future<List<Trip>> getTripsPage({
+    required int offset,
+    int limit = 20,
+  }) async {
+    final data = await _client
+        .from('trips')
+        .select()
+        .eq('user_id', _userId)
+        .order('updated_at', ascending: false)
+        .range(offset, offset + limit - 1);
+
+    return data.map((json) => Trip.fromJson(json)).toList();
+  }
+
   Future<Trip> createTrip(Trip trip) async {
     final payload = trip.toJson()
       ..remove('id')

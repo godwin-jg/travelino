@@ -31,9 +31,11 @@ class PlanTeaserCarousel extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                 child: Text(
                   cityName.isNotEmpty ? 'Ideas from $cityName' : 'Trip ideas',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontFamily: 'Georgia',
+                    fontStyle: FontStyle.italic,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
                   ),
                 ),
               ),
@@ -45,7 +47,7 @@ class PlanTeaserCarousel extends ConsumerWidget {
                         size: 13, color: theme.colorScheme.primary),
                     const SizedBox(width: 5),
                     Text(
-                      'AI generated, tap to build',
+                      'Instantly crafted, tap to build',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),

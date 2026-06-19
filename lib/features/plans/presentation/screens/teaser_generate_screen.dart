@@ -233,6 +233,7 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
     return BackToFallback(
       fallback: '/home',
       child: Scaffold(
+        backgroundColor: _stage == _Stage.error ? null : AppTheme.darkGreen,
         body: _stage == _Stage.error
             ? _ErrorView(
                 cityName: widget.teaser.cityName,
@@ -248,23 +249,44 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
   }
 }
 
-class _ProgressView extends StatelessWidget {
+class _ProgressView extends StatefulWidget {
   const _ProgressView({required this.teaser, required this.stage});
 
   final PlanTeaser teaser;
   final _Stage stage;
 
   @override
+  State<_ProgressView> createState() => _ProgressViewState();
+}
+
+class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this, 
+      duration: const Duration(seconds: 4),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final steps = <String>[
       'Setting things up',
-      'Finding the best spots in ${teaser.cityName}',
+      'Finding the best spots in ${widget.teaser.cityName}',
       'Building your day-by-day plan',
       'Adding your stops to the map',
     ];
 
-    final current = switch (stage) {
+    final current = switch (widget.stage) {
       _Stage.setup => 0,
       _Stage.discover => 1,
       _Stage.generate => 2,
@@ -273,42 +295,107 @@ class _ProgressView extends StatelessWidget {
       _Stage.error => 0,
     };
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(teaser.emoji, style: const TextStyle(fontSize: 48)),
-            const SizedBox(height: 16),
-            Text(
-              'Crafting your\n${teaser.cityName} trip…',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w900,
-                height: 1.1,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              teaser.title,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 36),
-            for (var i = 0; i < steps.length; i++) ...[
-              _StepRow(
-                label: steps[i],
-                done: i < current,
-                active: i == current,
-              ),
-              if (i < steps.length - 1) const SizedBox(height: 18),
-            ],
-          ],
+    return Stack(
+      children: [
+        // Top right glowing orb
+        Positioned(
+          top: -100,
+          right: -50,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              return Container(
+                width: 300 + (_controller.value * 50),
+                height: 300 + (_controller.value * 50),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppTheme.limeGreen.withAlpha(30),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.limeGreen.withAlpha(20),
+                      blurRadius: 100,
+                      spreadRadius: 50,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
-      ),
+        // Bottom left glowing orb
+        Positioned(
+          bottom: -100,
+          left: -50,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              return Container(
+                width: 250 + ((1 - _controller.value) * 50),
+                height: 250 + ((1 - _controller.value) * 50),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppTheme.terracotta.withAlpha(30),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.terracotta.withAlpha(20),
+                      blurRadius: 100,
+                      spreadRadius: 50,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        // Content
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(15),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: Colors.white.withAlpha(25)),
+                  ),
+                  child: Text(widget.teaser.emoji, style: const TextStyle(fontSize: 42)),
+                ),
+                const SizedBox(height: 32),
+                Text(
+                  'Crafting your\n${widget.teaser.cityName} trip…',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    height: 1.1,
+                    letterSpacing: -0.5,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.teaser.title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Colors.white.withAlpha(180),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 48),
+                for (var i = 0; i < steps.length; i++) ...[
+                  _StepRow(
+                    label: steps[i],
+                    done: i < current,
+                    active: i == current,
+                  ),
+                  if (i < steps.length - 1) const SizedBox(height: 24),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -327,39 +414,50 @@ class _StepRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = done || active
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4);
+    final isFuture = !done && !active;
+
+    final color = done
+        ? AppTheme.limeGreen
+        : active
+            ? Colors.white
+            : Colors.white30;
 
     Widget leading;
     if (done) {
-      leading = Icon(Icons.check_circle_rounded, color: color, size: 24);
+      leading = Icon(Icons.check_circle_rounded, color: color, size: 28);
     } else if (active) {
       leading = SizedBox(
-        width: 22,
-        height: 22,
-        child: CircularProgressIndicator(strokeWidth: 2.4, color: color),
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(
+          strokeWidth: 2.5, 
+          color: color,
+        ),
       );
     } else {
-      leading = Icon(Icons.circle_outlined, color: color, size: 24);
+      leading = Icon(Icons.circle_outlined, color: color, size: 28);
     }
 
-    return Row(
-      children: [
-        SizedBox(width: 24, child: Center(child: leading)),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Text(
-            label,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: done || active
-                  ? theme.colorScheme.onSurface
-                  : theme.colorScheme.onSurfaceVariant,
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 400),
+      opacity: isFuture ? 0.4 : 1.0,
+      child: Row(
+        children: [
+          SizedBox(width: 32, child: Center(child: leading)),
+          const SizedBox(width: 16),
+          Expanded(
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 300),
+              style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
+                    color: active || done ? Colors.white : Colors.white54,
+                    fontSize: active ? 17 : 16,
+                  ) ?? const TextStyle(),
+              child: Text(label),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
