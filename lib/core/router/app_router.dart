@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:travelino/core/router/main_shell.dart';
@@ -140,6 +141,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/home',
     refreshListenable: authNotifier,
+    observers: [PosthogObserver()],
     redirect: (context, state) {
       final session = Supabase.instance.client.auth.currentSession;
       final isLoggedIn = session != null;
@@ -368,7 +370,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'journal',
             builder: (context, state) {
               final id = state.pathParameters['id']!;
-              return JournalScreen(tripId: id);
+              return JournalScreen(
+                tripId: id,
+                focusStopId: state.uri.queryParameters['stop'],
+              );
             },
           ),
           GoRoute(

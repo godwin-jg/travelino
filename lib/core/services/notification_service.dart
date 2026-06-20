@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -38,6 +40,9 @@ class NotificationIds {
   /// upserts the same alarms instead of duplicating them.
   static int mealId({required int dayOffset, required int slotIndex}) =>
       mealsBase + dayOffset * 10 + slotIndex;
+
+  /// Re-engagement "plan your next trip" nudges (2000-2099 range).
+  static const reengageBase = 2000;
 }
 
 class NotificationService {
@@ -47,6 +52,27 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+
+  /// Emits a notification's [payload] whenever the user taps one while the app
+  /// is running. The app listens and deep-links to the relevant screen.
+  final StreamController<String> _tapController =
+      StreamController<String>.broadcast();
+  Stream<String> get onNotificationTap => _tapController.stream;
+
+  /// Payload of the notification that cold-started the app (tapped while the
+  /// app was terminated), or null. Consumed once at startup so it can't
+  /// re-fire on later rebuilds.
+  bool _launchConsumed = false;
+  Future<String?> consumeLaunchPayload() async {
+    if (_launchConsumed) return null;
+    _launchConsumed = true;
+    await initialize();
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp ?? false) {
+      return details!.notificationResponse?.payload;
+    }
+    return null;
+  }
 
   /// One-shot initialization — safe to call multiple times. Must complete
   /// before any scheduling call. Called from main() so everything else can
@@ -79,8 +105,40 @@ class NotificationService {
       iOS: darwinInit,
     );
 
-    await _plugin.initialize(settings: initSettings);
+    await _plugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload;
+        if (payload != null && payload.isNotEmpty) {
+          _tapController.add(payload);
+        }
+      },
+    );
     _initialized = true;
+  }
+
+  /// Maps a notification [payload] to an in-app route. Payloads follow
+  /// `type:arg[:arg…]`. Unknown types fall back to home.
+  static String routeForPayload(String payload) {
+    final parts = payload.split(':');
+    final type = parts.isNotEmpty ? parts.first : '';
+    switch (type) {
+      // meal:slot:tripId
+      case 'meal':
+        final tripId = parts.length >= 3 ? parts[2] : null;
+        return tripId != null ? '/trip/$tripId' : '/home';
+      // trip-tomorrow:tripId  /  trip-start:tripId
+      case 'trip-tomorrow':
+      case 'trip-start':
+        final tripId = parts.length >= 2 ? parts[1] : null;
+        return tripId != null ? '/trip/$tripId' : '/home';
+      // time-to-leave:tripId → straight to the live map
+      case 'time-to-leave':
+        final tripId = parts.length >= 2 ? parts[1] : null;
+        return tripId != null ? '/trip/$tripId/map' : '/home';
+      default:
+        return '/home';
+    }
   }
 
   /// Asks the OS for permission to post notifications. Must be called at a
@@ -172,6 +230,56 @@ class NotificationService {
     }
   }
 
+  /// Re-engagement nudges that invite the user back to plan a trip. These are
+  /// rescheduled on every app open/resume so they push further into the future
+  /// each time — meaning they only ever fire after several days of inactivity,
+  /// the classic "we miss you" pattern. Inexact scheduling keeps them battery-
+  /// friendly and avoids needing the exact-alarm permission.
+  Future<void> scheduleReengagementNudges() async {
+    await initialize();
+
+    const nudges = [
+      (
+        offsetDays: 4,
+        title: '✈️ Where to next?',
+        body: 'Your next adventure is one tap away — plan a trip with Travelino.',
+      ),
+      (
+        offsetDays: 12,
+        title: '🧭 Still dreaming of a getaway?',
+        body: 'Let\'s turn it into a plan. Tap to start exploring.',
+      ),
+    ];
+
+    // Cancel the prior set first so re-scheduling moves them out, never stacks.
+    for (var i = 0; i < nudges.length; i++) {
+      await _plugin.cancel(id: NotificationIds.reengageBase + i);
+    }
+
+    final now = tz.TZDateTime.now(tz.local);
+    for (var i = 0; i < nudges.length; i++) {
+      final n = nudges[i];
+      final day = now.add(Duration(days: n.offsetDays));
+      // Land at a friendly 6pm local rather than whenever the app was opened.
+      final when =
+          tz.TZDateTime(tz.local, day.year, day.month, day.day, 18, 0);
+      if (!when.isAfter(now)) continue;
+      try {
+        await _plugin.zonedSchedule(
+          id: NotificationIds.reengageBase + i,
+          title: n.title,
+          body: n.body,
+          scheduledDate: when,
+          notificationDetails: _reengageDetails(),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: 'home',
+        );
+      } catch (e) {
+        debugPrint('[NotificationService] Failed to schedule re-engage $i: $e');
+      }
+    }
+  }
+
   /// Show an ad-hoc notification immediately. Used to back the in-app
   /// banner system — when a meal window opens while the app is foregrounded,
   /// we rely on the in-app banner; when backgrounded, the scheduled alarm
@@ -202,6 +310,24 @@ class NotificationService {
         importance: Importance.high,
         priority: Priority.high,
         category: AndroidNotificationCategory.reminder,
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+      ),
+    );
+  }
+
+  NotificationDetails _reengageDetails() {
+    return const NotificationDetails(
+      android: AndroidNotificationDetails(
+        'reengagement',
+        'Trip inspiration',
+        channelDescription:
+            'Occasional nudges to plan your next trip when you\'ve been away.',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
       ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,

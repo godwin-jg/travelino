@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
+import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
@@ -131,6 +132,13 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     debugPrint(
       '[Perf][PlanGenerate] done trip=${widget.trip.id} elapsedMs=${stopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
     );
+    if (plan != null) {
+      Analytics.planGenerated(
+        tripId: widget.trip.id,
+        stopCount: timelineLen,
+        durationMs: stopwatch.elapsedMilliseconds,
+      );
+    }
 
     if (mounted) {
       setState(() {});

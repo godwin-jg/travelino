@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/geocoding_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
@@ -118,6 +119,11 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       );
 
       final created = await ref.read(tripRepositoryProvider).createTrip(trip);
+      Analytics.tripCreated(
+        tripId: created.id,
+        destination: created.endLocationName,
+        durationDays: created.durationDays,
+      );
 
       final stopsToAdd = <Stop>[];
       // Save any waypoints as selected stops

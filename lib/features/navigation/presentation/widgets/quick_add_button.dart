@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/navigation/presentation/providers/navigation_providers.dart';
 
@@ -201,6 +202,14 @@ class QuickAddButton extends ConsumerWidget {
                         HapticFeedback.heavyImpact();
                         final notifier = ref.read(navigationNotifierProvider.notifier);
                         final stop = await notifier.addQuickStopFromPlace(place);
+                        if (stop != null) {
+                          Analytics.placeAdded(
+                            tripId: stop.tripId,
+                            source: 'quick_add',
+                            placeName: stop.name,
+                            category: stop.category,
+                          );
+                        }
                         if (context.mounted && stop != null) {
                           _showSnackBar(context, '${stop.name} added to trip!');
                         }

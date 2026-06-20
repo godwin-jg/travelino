@@ -55,6 +55,15 @@ class TeaserCache {
     }
   }
 
+  Future<void> clear(String city) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key(city));
+    } catch (e) {
+      debugPrint('[TeaserCache] clear failed: $e');
+    }
+  }
+
   /// Drops any teaser entries not from today to keep prefs tidy.
   Future<void> _sweepStale(SharedPreferences prefs) async {
     final suffix = '_${_today()}';

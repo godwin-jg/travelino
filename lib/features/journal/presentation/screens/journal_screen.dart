@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
@@ -10,9 +11,13 @@ import 'package:travelino/features/journal/presentation/widgets/photo_capture_bu
 import 'package:travelino/features/map/data/stop_repository.dart';
 
 class JournalScreen extends ConsumerStatefulWidget {
-  const JournalScreen({super.key, required this.tripId});
+  const JournalScreen({super.key, required this.tripId, this.focusStopId});
 
   final String tripId;
+
+  /// When set, the journal opens filtered to a single stop's entries — used by
+  /// the "View my notes & photos" action on a plan stop.
+  final String? focusStopId;
 
   @override
   ConsumerState<JournalScreen> createState() => _JournalScreenState();
@@ -257,11 +262,18 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final entriesAsync = ref.watch(journalEntriesProvider(widget.tripId));
     final journalState = ref.watch(journalNotifierProvider);
     final theme = Theme.of(context);
+    final isFiltered = widget.focusStopId != null;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Trip Journal'),
+        title: Text(isFiltered ? 'Notes & Photos' : 'Trip Journal'),
         actions: [
+          if (isFiltered)
+            TextButton(
+              onPressed: () =>
+                  context.go('/trip/${widget.tripId}/journal'),
+              child: const Text('Show all'),
+            ),
           PhotoCaptureButton(tripId: widget.tripId),
           const SizedBox(width: 8),
         ],
@@ -287,7 +299,12 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             ],
           ),
         ),
-        data: (entries) {
+        data: (allEntries) {
+          final entries = isFiltered
+              ? allEntries
+                  .where((e) => e.stopId == widget.focusStopId)
+                  .toList()
+              : allEntries;
           if (entries.isEmpty) {
             return Center(
               child: Column(
@@ -300,15 +317,17 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Your journey awaits',
+                    isFiltered ? 'Nothing logged here yet' : 'Your journey awaits',
                     style: theme.textTheme.titleMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Journal entries will appear here as you travel.\n'
-                    'Add a note or take a photo to get started!',
+                    isFiltered
+                        ? 'Notes and photos you log for this place will appear here.'
+                        : 'Journal entries will appear here as you travel.\n'
+                            'Add a note or take a photo to get started!',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,

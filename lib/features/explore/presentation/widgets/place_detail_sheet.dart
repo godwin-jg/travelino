@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
+import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
@@ -253,7 +254,7 @@ class PlaceDetailSheet extends ConsumerWidget {
               ),
             ),
           ),
-          // Primary action — Directions
+          // Primary actions — Details and Directions
           Padding(
             padding: EdgeInsets.fromLTRB(
               20,
@@ -261,22 +262,49 @@ class PlaceDetailSheet extends ConsumerWidget {
               20,
               MediaQuery.of(context).padding.bottom + 16,
             ),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () => _openDirections(context, name),
-                icon: const Icon(Icons.directions_rounded, size: 20),
-                label: const Text('Directions'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  textStyle: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => _openDetails(
+                      context,
+                      name: name,
+                      category: category,
+                      rating: rating,
+                      ratingsTotal: ratingsTotal,
+                      photoUrl: photoUrl,
+                    ),
+                    icon: const Icon(Icons.menu_book_rounded, size: 20),
+                    label: const Text('Details'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      textStyle: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => _openDirections(context, name),
+                    icon: const Icon(Icons.directions_rounded, size: 20),
+                    label: const Text('Directions'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      textStyle: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -310,6 +338,40 @@ class PlaceDetailSheet extends ConsumerWidget {
       return;
     }
     if (navigator.canPop()) navigator.pop();
+  }
+
+  void _openDetails(
+    BuildContext context, {
+    required String name,
+    required String? category,
+    required double? rating,
+    required int? ratingsTotal,
+    required String? photoUrl,
+  }) {
+    final loc = _location;
+    final now = DateTime.now();
+    final stop = Stop(
+      id: place['place_id'] as String? ?? '',
+      tripId: '',
+      placeId: place['place_id'] as String?,
+      name: name,
+      lat: loc.lat ?? 0.0,
+      lng: loc.lng ?? 0.0,
+      category: category?.toLowerCase(),
+      entryFee: 0,
+      vibeTags: const [],
+      isHiddenGem: false,
+      isSelected: false,
+      orderIndex: 0,
+      reviewCount: ratingsTotal,
+      averageRating: rating,
+      photoUrls: photoUrl != null ? [photoUrl] : const [],
+      createdAt: now,
+      updatedAt: now,
+    );
+    final router = GoRouter.of(context);
+    Navigator.of(context).pop();
+    router.push('/landmark-qa', extra: {'stop': stop});
   }
 
   void _planDayHere(BuildContext context, String name) {
@@ -460,6 +522,12 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
           createdAt: now,
           updatedAt: now,
         ),
+      );
+      Analytics.placeAdded(
+        tripId: trip.id,
+        source: 'explore',
+        placeName: widget.name,
+        category: widget.category?.toLowerCase(),
       );
       ref.invalidate(tripStopsProvider(trip.id));
       if (!mounted) return;

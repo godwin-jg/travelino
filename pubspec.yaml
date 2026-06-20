@@ -55,6 +55,7 @@ dependencies:
   timezone: ^0.11.0
   flutter_cache_manager: ^3.4.1
   app_links: ^7.0.0
+  posthog_flutter: ^5.28.0
 
 dev_dependencies:
   flutter_test:

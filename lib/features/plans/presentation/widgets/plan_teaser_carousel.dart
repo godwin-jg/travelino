@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:travelino/features/plans/data/teaser_cache.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_teaser_card.dart';
 
@@ -60,10 +61,22 @@ class PlanTeaserCarousel extends ConsumerWidget {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: teasers.length,
+                  itemCount: teasers.length + 1,
                   separatorBuilder: (_, __) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) =>
-                      PlanTeaserCard(teaser: teasers[index]),
+                  itemBuilder: (context, index) {
+                    if (index == teasers.length) {
+                      return _ShuffleCard(
+                        onShuffle: () async {
+                          final cache = ref.read(teaserCacheProvider);
+                          if (city != null) {
+                            await cache.clear(city.name);
+                          }
+                          ref.invalidate(dynamicTeasersProvider);
+                        },
+                      );
+                    }
+                    return PlanTeaserCard(teaser: teasers[index]);
+                  },
                 ),
               ),
             ],
@@ -113,6 +126,49 @@ class _Loading extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ShuffleCard extends StatelessWidget {
+  const _ShuffleCard({required this.onShuffle});
+
+  final VoidCallback onShuffle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onShuffle,
+      child: Container(
+        width: 140,
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest.withAlpha(50),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: colorScheme.outlineVariant.withAlpha(100)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colorScheme.primary.withAlpha(20),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.refresh_rounded, color: colorScheme.primary),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'More Ideas',
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: colorScheme.primary,
+                  ),
+            ),
+          ],
+        ),
       ),
     );
   }

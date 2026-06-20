@@ -1018,7 +1018,7 @@ class GeminiService {
         : city;
     final prompt = StringBuffer()
       ..writeln(
-        'You are a travel inspiration engine. Suggest 3 distinct, appealing '
+        'You are a travel inspiration engine. Suggest 5 distinct, appealing '
         'single-destination trip ideas for someone currently in $where. Each '
         'idea is a trip TO a specific, real, reachable destination (a town, '
         'city, or well-known area) — not a generic theme. Prefer destinations '
@@ -1045,7 +1045,7 @@ class GeminiService {
       ..writeln('- "duration_days": an integer 1-4')
       ..writeln()
       ..writeln(
-        'Respond ONLY with a valid JSON array of 3 objects, no markdown.',
+        'Respond ONLY with a valid JSON array of 5 objects, no markdown.',
       );
 
     GeminiException? lastError;

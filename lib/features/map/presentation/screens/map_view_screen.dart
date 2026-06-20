@@ -8,7 +8,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/notification_service.dart';
+import 'package:travelino/core/ui/notification_priming.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
@@ -865,7 +867,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       try {
-        await NotificationService.instance.requestPermissions();
+        await ensureNotificationPermission(context);
+        if (!mounted) return;
         await NotificationService.instance.scheduleMealReminders(
           tripId: trip.id,
           startDate: trip.startedAt!,
@@ -1247,6 +1250,12 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     );
 
     await repo.addStop(stop);
+    Analytics.placeAdded(
+      tripId: widget.tripId,
+      source: 'discovery',
+      placeName: stop.name,
+      category: stop.category,
+    );
     ref.invalidate(tripStopsProvider(widget.tripId));
 
     if (mounted) {

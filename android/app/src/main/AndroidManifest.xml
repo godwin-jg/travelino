@@ -24,6 +24,12 @@
             android:name="com.google.android.geo.API_KEY"
             android:value="${GOOGLE_MAPS_API_KEY}"/>
 
+        <!-- PostHog is initialized manually from Dart (main.dart) so we can
+             enable session replay and read the key from .env. -->
+        <meta-data
+            android:name="com.posthog.posthog.AUTO_INIT"
+            android:value="false"/>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

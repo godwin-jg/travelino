@@ -165,9 +165,14 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Note added to journal'),
+            SnackBar(
+              content: const Text('Note added to journal'),
               behavior: SnackBarBehavior.floating,
+              action: SnackBarAction(
+                label: 'View',
+                onPressed: () =>
+                    context.push('/trip/${widget.tripId}/journal'),
+              ),
             ),
           );
         }
@@ -233,9 +238,14 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Photo added to journal'),
+          SnackBar(
+            content: const Text('Photo added to journal'),
             behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: () =>
+                  context.push('/trip/${widget.tripId}/journal'),
+            ),
           ),
         );
       }
@@ -262,6 +272,13 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
   ) {
     final title = (event['title'] as String? ?? 'Stop').trim();
     final canViewPhotos = photos.isNotEmpty || placeId != null;
+    final stopKey = (placeId ?? event['id']) as String?;
+    final myEntryCount = stopKey == null
+        ? 0
+        : (ref.read(journalEntriesProvider(widget.tripId)).valueOrNull ??
+                const [])
+            .where((e) => e.stopId == stopKey)
+            .length;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -292,6 +309,17 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   _openPhotoGallery(title, photos, placeId);
+                },
+              ),
+            if (myEntryCount > 0)
+              ListTile(
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: Text('View my notes & photos ($myEntryCount)'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  context.push(
+                    '/trip/${widget.tripId}/journal?stop=${Uri.encodeComponent(stopKey!)}',
+                  );
                 },
               ),
             if (removable)
