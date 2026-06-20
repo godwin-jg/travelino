@@ -265,7 +265,7 @@ class PlaceDetailSheet extends ConsumerWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: FilledButton.tonalIcon(
+                  child: OutlinedButton.icon(
                     onPressed: () => _openDetails(
                       context,
                       name: name,
@@ -276,10 +276,13 @@ class PlaceDetailSheet extends ConsumerWidget {
                     ),
                     icon: const Icon(Icons.menu_book_rounded, size: 20),
                     label: const Text('Details'),
-                    style: FilledButton.styleFrom(
+                    style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
+                      ),
+                      side: BorderSide(
+                        color: theme.colorScheme.outlineVariant,
                       ),
                       textStyle: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,

@@ -61,6 +61,57 @@ final tripCoverImageUrlProvider =
   return null;
 });
 
+/// All usable photo URLs across a trip's stops — backs the home active-trip
+/// card's auto-rotating slideshow. Existing stop photos first (free), then a
+/// bounded number of parallel Places lookups to top up the set.
+final tripPhotoUrlsProvider =
+    FutureProvider.family<List<String>, String>((ref, tripId) async {
+  final stops = await ref.watch(tripStopsProvider(tripId).future);
+
+  final urls = <String>[];
+  final needLookup = <Stop>[];
+  for (final stop in stops) {
+    if (stop.photoUrls.isNotEmpty) {
+      urls.add(stop.photoUrls.first);
+    } else if (stop.placeId != null) {
+      needLookup.add(stop);
+    }
+  }
+
+  // Top up via Places only if we don't already have a few photos.
+  const target = 6;
+  if (urls.length < target && needLookup.isNotEmpty) {
+    final placesService = ref.read(placesServiceProvider);
+    final candidates = needLookup.take(target - urls.length).toList();
+    final fetched = await Future.wait(candidates.map((stop) async {
+      try {
+        final details =
+            await placesService.getPlaceDetails(placeId: stop.placeId!);
+        final photos = details['photos'] as List?;
+        if (photos != null && photos.isNotEmpty) {
+          final photoRef =
+              (photos.first as Map<String, dynamic>)['photo_reference']
+                  as String?;
+          if (photoRef != null) {
+            return placesService.getPlacePhotoUrl(
+              photoReference: photoRef,
+              maxWidth: 800,
+            );
+          }
+        }
+      } catch (_) {
+        // Skip this candidate.
+      }
+      return null;
+    }));
+    for (final url in fetched) {
+      if (url != null) urls.add(url);
+    }
+  }
+
+  return urls;
+});
+
 /// Stop count for a trip (selected / total).
 typedef StopCounts = ({int selected, int total});
 

@@ -338,7 +338,7 @@ class ActiveTripHeroCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final coverAsync = ref.watch(tripCoverImageUrlProvider(trip.id));
+    final photosAsync = ref.watch(tripPhotoUrlsProvider(trip.id));
     final effectiveStatus = trip.effectiveStatus;
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
@@ -412,20 +412,11 @@ class ActiveTripHeroCard extends ConsumerWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    coverAsync.when(
-                      data: (url) {
-                        if (url == null || url.isEmpty) {
-                          return _fallbackGradient(colorScheme);
-                        }
-                        return CachedNetworkImage(
-                          imageUrl: url,
-                          cacheManager: HomeImageCacheManager.instance,
-                          useOldImageOnUrlChange: true,
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => _fallbackGradient(colorScheme),
-                          errorWidget: (_, __, ___) => _fallbackGradient(colorScheme),
-                        );
-                      },
+                    photosAsync.when(
+                      data: (urls) => _TripPhotoSlideshow(
+                        urls: urls,
+                        fallback: _fallbackGradient(colorScheme),
+                      ),
                       loading: () => _fallbackGradient(colorScheme),
                       error: (_, __) => _fallbackGradient(colorScheme),
                     ),
@@ -635,6 +626,73 @@ class ActiveTripHeroCard extends ConsumerWidget {
           end: Alignment.bottomRight,
           colors: [AppTheme.darkGreen, colorScheme.tertiaryContainer],
         ),
+      ),
+    );
+  }
+}
+
+/// Auto-rotating, crossfading slideshow of a trip's stop photos for the active
+/// trip hero. Falls back to [fallback] when there are no photos, and stays
+/// static (no timer) when there's only one.
+class _TripPhotoSlideshow extends StatefulWidget {
+  const _TripPhotoSlideshow({required this.urls, required this.fallback});
+
+  final List<String> urls;
+  final Widget fallback;
+
+  @override
+  State<_TripPhotoSlideshow> createState() => _TripPhotoSlideshowState();
+}
+
+class _TripPhotoSlideshowState extends State<_TripPhotoSlideshow> {
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeStart();
+  }
+
+  @override
+  void didUpdateWidget(_TripPhotoSlideshow old) {
+    super.didUpdateWidget(old);
+    if (old.urls.length != widget.urls.length) {
+      _index = 0;
+      _maybeStart();
+    }
+  }
+
+  void _maybeStart() {
+    _timer?.cancel();
+    if (widget.urls.length > 1) {
+      _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (!mounted) return;
+        setState(() => _index = (_index + 1) % widget.urls.length);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.urls.isEmpty) return widget.fallback;
+    final url = widget.urls[_index];
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 700),
+      child: CachedNetworkImage(
+        key: ValueKey(url),
+        imageUrl: url,
+        cacheManager: HomeImageCacheManager.instance,
+        useOldImageOnUrlChange: true,
+        fit: BoxFit.cover,
+        placeholder: (_, __) => widget.fallback,
+        errorWidget: (_, __, ___) => widget.fallback,
       ),
     );
   }
