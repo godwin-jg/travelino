@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/services/places_service.dart';
@@ -283,25 +285,25 @@ final memoriesByTripProvider = FutureProvider<List<TripMemories>>((ref) async {
   return result;
 });
 
-/// Evocative, wanderlust-y destinations used for the default home hero. One is
-/// picked per day so the home feels fresh and inspiring without depending on
-/// the user's own trips.
+/// Evocative, surreal, and "weird but true" visual queries.
+/// Since Unsplash relies heavily on visual tags, these are optimized to pull
+/// mind-blowing, alien-looking nature photography.
 const _inspirationalHeroQueries = <String>[
-  'santorini greece',
-  'kyoto japan temple',
-  'swiss alps mountains',
-  'bali rice terrace',
-  'venice italy canal',
-  'iceland waterfall',
-  'amalfi coast italy',
-  'banff national park lake',
-  'machu picchu peru',
-  'norway fjords',
-  'maldives overwater',
-  'tuscany italy hills',
-  'patagonia mountains',
-  'cappadocia hot air balloons',
-  'kyoto bamboo forest',
+  'bioluminescent beach night',
+  'pink salt lake aerial',
+  'crystal ice cave',
+  'surreal desert landscape',
+  'volcano eruption night',
+  'glowing mushroom forest',
+  'aurora borealis reflection',
+  'alien looking landscape',
+  'massive waterfall rainbow',
+  'deep sea glowing',
+  'colorful hot spring',
+  'milky way desert',
+  'surreal canyon formations',
+  'frozen bubble lake',
+  'giant redwood forest fog',
 ];
 
 /// Dynamically resolves a high-quality homepage hero image. Inspiring travel
@@ -318,10 +320,13 @@ final homeHeroImageUrlProvider =
     if (url != null) return url;
   }
 
-  // 2. Default — an inspiring travel scene, rotating daily.
+  // 2. Default — an inspiring travel scene, picked completely at random.
+  // Unsplash's /random endpoint guarantees a different photo every single time,
+  // even if the same query is used. By randomizing the query too, we get 
+  // infinite, N-limitless variations.
+  final random = math.Random();
   final query = _inspirationalHeroQueries[
-      DateTime.now().difference(DateTime(2024)).inDays %
-          _inspirationalHeroQueries.length];
+      random.nextInt(_inspirationalHeroQueries.length)];
   debugPrint('[homeHeroImageUrlProvider] Fetching inspirational scenery: $query');
   final inspoUrl = await unsplash.getRandomPhotoUrl(query: query);
   if (inspoUrl != null) return inspoUrl;

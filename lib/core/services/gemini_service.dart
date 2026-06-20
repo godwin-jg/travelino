@@ -294,7 +294,11 @@ class GeminiService {
     String currencyCode = 'USD',
     String currencySymbol = '\$',
   }) {
-    final isDayTrip = stayPreference == 'without' || durationDays == 1;
+    // "without stay" means no hotel bookings — it does NOT cap the trip to one
+    // day. Day count is driven solely by durationDays; stayPreference only
+    // controls whether hotel events are added.
+    final isMultiDay = (durationDays ?? 1) > 1;
+    final addHotels = stayPreference != 'without';
     final hasVehicle =
         vehicle != null && vehicle['mileage_km_per_liter'] != null;
     final placeCount = selectedPlaces.length;
@@ -355,20 +359,32 @@ class GeminiService {
       );
     }
 
-    if (isDayTrip) {
+    if (!isMultiDay) {
       prompt.writeln('9. DAY TRIP: No hotel/stay events.');
+    } else if (addHotels) {
+      prompt.writeln(
+        '9. MULTI-DAY: $durationDays days. Distribute the places across all '
+        '$durationDays days (roughly balanced) — every event MUST carry the '
+        'correct "day" number from 1 to $durationDays. Add a hotel event at '
+        'the end of each day except the last.',
+      );
     } else {
       prompt.writeln(
-        '9. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
+        '9. MULTI-DAY (no stays): $durationDays days. Distribute the places '
+        'across all $durationDays days (roughly balanced) — every event MUST '
+        'carry the correct "day" number from 1 to $durationDays. Do NOT add '
+        'hotel/stay events; instead end each day (except the last) with a brief '
+        '"rest_break" marker noting the traveller arranges their own overnight.',
       );
     }
 
-    if (!isDayTrip && (durationDays ?? 1) > 1) {
+    if (isMultiDay) {
       prompt.writeln(
         'MULTI-DAY PLACES: Some places (amusement parks, large temple complexes, national parks, hill stations) '
         'need a full day or more. If a selected place is known to require 4+ hours, set duration_minutes accordingly '
         'and DO NOT rush it into a packed day. If the trip is long enough, split the visit across two days '
-        '(e.g. morning + next morning) with a hotel stay nearby. Add a subtitle note like "Full day recommended" '
+        '(e.g. morning + next morning)${addHotels ? ' with a hotel stay nearby' : ' (no hotel — the traveller arranges their own overnight)'}. '
+        'Add a subtitle note like "Full day recommended" '
         'or "Continue from yesterday" for such places.',
       );
     }
@@ -415,7 +431,10 @@ class GeminiService {
     String currencyCode = 'USD',
     String currencySymbol = '\$',
   }) {
-    final isDayTrip = stayPreference == 'without' || durationDays == 1;
+    // See note in the road-trip builder: stayPreference controls hotels only,
+    // never the number of days.
+    final isMultiDay = (durationDays ?? 1) > 1;
+    final addHotels = stayPreference != 'without';
     final placeCount = selectedPlaces.length;
 
     final departureTimeText = travelDate == null
@@ -468,20 +487,32 @@ class GeminiService {
       '7. FUEL: This is a city trip, so inter-city fuel calculation is not needed. Set fuel_cost_estimate to null or 0.',
     );
 
-    if (isDayTrip) {
+    if (!isMultiDay) {
       prompt.writeln('8. DAY TRIP: No hotel/stay events.');
+    } else if (addHotels) {
+      prompt.writeln(
+        '8. MULTI-DAY: $durationDays days. Distribute the places across all '
+        '$durationDays days (roughly balanced) — every event MUST carry the '
+        'correct "day" number from 1 to $durationDays. Add a hotel event at '
+        'the end of each day except the last.',
+      );
     } else {
       prompt.writeln(
-        '8. MULTI-DAY: $durationDays days. Add hotel events at end of each day.',
+        '8. MULTI-DAY (no stays): $durationDays days. Distribute the places '
+        'across all $durationDays days (roughly balanced) — every event MUST '
+        'carry the correct "day" number from 1 to $durationDays. Do NOT add '
+        'hotel/stay events; instead end each day (except the last) with a brief '
+        '"rest_break" marker noting the traveller arranges their own overnight.',
       );
     }
 
-    if (!isDayTrip && (durationDays ?? 1) > 1) {
+    if (isMultiDay) {
       prompt.writeln(
         'MULTI-DAY PLACES: Some places (amusement parks, large temple complexes, national parks, hill stations) '
         'need a full day or more. If a selected place is known to require 4+ hours, set duration_minutes accordingly '
         'and DO NOT rush it into a packed day. If the trip is long enough, split the visit across two days '
-        '(e.g. morning + next morning) with a hotel stay nearby. Add a subtitle note like "Full day recommended" '
+        '(e.g. morning + next morning)${addHotels ? ' with a hotel stay nearby' : ' (no hotel — the traveller arranges their own overnight)'}. '
+        'Add a subtitle note like "Full day recommended" '
         'or "Continue from yesterday" for such places.',
       );
     }

@@ -43,17 +43,24 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       .trim();
 
   /// Returns stored photos + placeId for a place-type timeline event.
-  ({List<String> photos, String? placeId}) _stopDataForEvent(
+  ({List<String> photos, String? placeId, String? stopId}) _stopDataForEvent(
       Map<String, dynamic> event, List<Stop> stops) {
     final title = (event['title'] as String? ?? '').trim();
-    if (title.isEmpty) return (photos: const [], placeId: null);
+    if (title.isEmpty) return (photos: const [], placeId: null, stopId: null);
     final key = _normalize(title);
     for (final stop in stops) {
       if (_normalize(stop.name) == key) {
-        return (photos: stop.photoUrls, placeId: stop.placeId);
+        // stopId is the saved stop's UUID — the only valid value for the
+        // journal_entries.stop_id FK. placeId (a Google place_id) is kept for
+        // the photo gallery, never for journal writes.
+        return (
+          photos: stop.photoUrls,
+          placeId: stop.placeId,
+          stopId: stop.id,
+        );
       }
     }
-    return (photos: const [], placeId: null);
+    return (photos: const [], placeId: null, stopId: null);
   }
 
   /// Opens the photo gallery for a stop. If the stop has a placeId, fetches
@@ -106,7 +113,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     }
   }
 
-  Future<void> _addNoteForStop(String title, String? placeId) async {
+  Future<void> _addNoteForStop(String title, String? stopId) async {
     final controller = TextEditingController();
     final result = await showModalBottomSheet<String>(
       context: context,
@@ -161,7 +168,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         await ref.read(journalNotifierProvider.notifier).addNote(
               tripId: widget.tripId,
               content: result,
-              stopIdFuture: Future.value(placeId),
+              stopIdFuture: Future.value(stopId),
             );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -190,7 +197,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     }
   }
 
-  Future<void> _takePhotoForStop(String? placeId) async {
+  Future<void> _takePhotoForStop(String? stopId) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -233,7 +240,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             tripId: widget.tripId,
             bytes: bytes,
             fileName: fileName,
-            stopId: placeId,
+            stopId: stopId,
           );
 
       if (mounted) {
@@ -268,16 +275,18 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     Map<String, dynamic> event,
     List<String> photos,
     String? placeId,
+    String? stopId,
     bool removable,
   ) {
     final title = (event['title'] as String? ?? 'Stop').trim();
     final canViewPhotos = photos.isNotEmpty || placeId != null;
-    final stopKey = (placeId ?? event['id']) as String?;
-    final myEntryCount = stopKey == null
+    // Journal entries key off the saved stop's UUID. A timeline event with no
+    // matching saved stop (stopId == null) logs a trip-level note instead.
+    final myEntryCount = stopId == null
         ? 0
         : (ref.read(journalEntriesProvider(widget.tripId)).valueOrNull ??
                 const [])
-            .where((e) => e.stopId == stopKey)
+            .where((e) => e.stopId == stopId)
             .length;
     showModalBottomSheet<void>(
       context: context,
@@ -291,7 +300,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               title: const Text('Log Note'),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                _addNoteForStop(title, placeId ?? event['id']);
+                _addNoteForStop(title, stopId);
               },
             ),
             ListTile(
@@ -299,7 +308,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               title: const Text('Add Photo'),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                _takePhotoForStop(placeId ?? event['id']);
+                _takePhotoForStop(stopId);
               },
             ),
             if (canViewPhotos)
@@ -318,7 +327,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   context.push(
-                    '/trip/${widget.tripId}/journal?stop=${Uri.encodeComponent(stopKey!)}',
+                    '/trip/${widget.tripId}/journal?stop=${Uri.encodeComponent(stopId!)}',
                   );
                 },
               ),
@@ -599,8 +608,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                 final hasPhotos =
                     data.photos.isNotEmpty || data.placeId != null;
                 if (!hasPhotos && !removable) return null;
-                return () => _showStopActions(
-                    trip, event, data.photos, data.placeId, removable);
+                return () => _showStopActions(trip, event, data.photos,
+                    data.placeId, data.stopId, removable);
               },
               moreIconFor: (event) {
                 final data = _stopDataForEvent(event, allStops);

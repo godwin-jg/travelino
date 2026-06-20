@@ -9,6 +9,7 @@ import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
+import 'package:travelino/features/map/data/hidden_gem_service.dart';
 import 'package:travelino/features/explore/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
@@ -853,159 +854,208 @@ class _PlaceCard extends ConsumerWidget {
     final ratingsTotal = place['user_ratings_total'] as int?;
     final photos = place['photos'] as List<dynamic>?;
     final types = place['types'] as List<dynamic>? ?? const [];
+    final openNow =
+        (place['opening_hours'] as Map<String, dynamic>?)?['open_now'] as bool?;
+    final isPopular = (ratingsTotal ?? 0) > 500;
+    final isHiddenGem = ref.watch(hiddenGemServiceProvider).isHiddenGem(place);
 
     String? photoUrl;
     if (photos != null && photos.isNotEmpty) {
-      final ref = (photos.first as Map<String, dynamic>)['photo_reference'];
-      if (ref is String && ref.isNotEmpty) {
+      final photoRef = (photos.first as Map<String, dynamic>)['photo_reference'];
+      if (photoRef is String && photoRef.isNotEmpty) {
         photoUrl = placesService.getPlacePhotoUrl(
-          photoReference: ref,
-          maxWidth: 400,
+          photoReference: photoRef,
+          maxWidth: 600,
         );
       }
     }
 
     final category = _inferDisplayCategory(types.cast<String>());
+    final distanceText = _distanceText(ref);
 
-    return GestureDetector(
-      // Open a detail sheet so the user can decide what to do (navigate, plan
-      // a day around it, or add it to a trip) instead of being dropped
-      // straight into a single-place road trip.
-      onTap: () => showPlaceDetailSheet(context, place),
-      child: Container(
-        decoration: BoxDecoration(
-          color: colorScheme.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: colorScheme.outlineVariant.withAlpha(60)),
-          boxShadow: [
-            BoxShadow(
-              color: colorScheme.shadow.withAlpha(8),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return _PressableScale(
+      child: Material(
+      color: colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        // Open a detail sheet so the user can decide what to do (navigate, plan
+        // a day around it, or add it to a trip).
+        onTap: () => showPlaceDetailSheet(context, place),
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            // Photo
-            Expanded(
-              flex: 3,
-              child: ClipRRect(
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(16)),
-                child: photoUrl != null
-                    ? CachedNetworkImage(
-                        imageUrl: photoUrl,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        placeholder: (context, url) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: Center(
-                            child: Icon(
-                              Icons.image_rounded,
-                              color: colorScheme.onSurfaceVariant.withAlpha(60),
-                            ),
-                          ),
-                        ),
-                        errorWidget: (context, url, error) => Container(
-                          color: colorScheme.surfaceContainerHighest,
-                          child: Center(
-                            child: Icon(
-                              Icons.landscape_rounded,
-                              color: colorScheme.onSurfaceVariant.withAlpha(80),
-                              size: 28,
-                            ),
-                          ),
-                        ),
-                      )
-                    : Container(
-                        color: colorScheme.surfaceContainerHighest,
-                        child: Center(
-                          child: Icon(
-                            Icons.landscape_rounded,
-                            color: colorScheme.onSurfaceVariant.withAlpha(80),
-                            size: 28,
-                          ),
-                        ),
-                      ),
+            // Full-bleed photo
+            if (photoUrl != null)
+              CachedNetworkImage(
+                imageUrl: photoUrl,
+                fit: BoxFit.cover,
+                placeholder: (context, url) =>
+                    ColoredBox(color: colorScheme.surfaceContainerHighest),
+                errorWidget: (context, url, error) => const _PlaceCardFallback(),
+              )
+            else
+              const _PlaceCardFallback(),
+
+            // Scrim so overlaid text stays legible on any photo.
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.black26, Colors.black87],
+                  stops: [0.4, 0.66, 1.0],
+                ),
               ),
             ),
-            // Info
-            Expanded(
-              flex: 2,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
+
+            // Top row — category (left) + open/popular signal (right).
+            Positioned(
+              top: 10,
+              left: 10,
+              right: 10,
+              child: Row(
+                children: [
+                  if (category != null)
+                    Flexible(
+                      child: _CardPill(
+                        label: category,
+                        bg: Colors.black.withValues(alpha: 0.5),
                       ),
                     ),
-                    const Spacer(),
-                    Row(
-                      children: [
-                        if (rating != null) ...[
-                          Icon(
-                            Icons.star_rounded,
-                            size: 14,
-                            color: AppTheme.terracotta,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            rating.toStringAsFixed(1),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: colorScheme.onSurface,
-                            ),
-                          ),
-                          if (ratingsTotal != null) ...[
-                            const SizedBox(width: 2),
-                            Text(
-                              '(${_compactCount(ratingsTotal)})',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ],
-                        ],
-                        const Spacer(),
-                        if (category != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colorScheme.primaryContainer.withAlpha(80),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              category,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w600,
-                                color: colorScheme.primary,
-                              ),
-                            ),
-                          ),
+                  const Spacer(),
+                  if (isHiddenGem)
+                    _CardPill(
+                      label: 'Hidden gem',
+                      bg: colorScheme.tertiary,
+                      icon: Icons.diamond_rounded,
+                    )
+                  else if (openNow != null)
+                    _CardPill(
+                      label: openNow ? 'Open' : 'Closed',
+                      bg: openNow
+                          ? const Color(0xFF2E7D32)
+                          : const Color(0xFFC62828),
+                      icon: openNow
+                          ? Icons.check_circle_rounded
+                          : Icons.do_not_disturb_on_rounded,
+                    )
+                  else if (isPopular)
+                    _CardPill(
+                      label: 'Popular',
+                      bg: AppTheme.terracotta,
+                      icon: Icons.local_fire_department_rounded,
+                    ),
+                ],
+              ),
+            ),
+
+            // Bottom — name + rating + distance.
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                      shadows: const [
+                        Shadow(color: Colors.black54, blurRadius: 8),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      if (rating != null) ...[
+                        const Icon(Icons.star_rounded,
+                            size: 14, color: Color(0xFFFFC107)),
+                        const SizedBox(width: 3),
+                        Text(
+                          rating.toStringAsFixed(1),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (ratingsTotal != null) ...[
+                          const SizedBox(width: 2),
+                          Text(
+                            '(${_compactCount(ratingsTotal)})',
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 10),
+                          ),
+                        ],
+                      ],
+                      if (distanceText != null) ...[
+                        if (rating != null)
+                          const Text('  ·  ',
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 11)),
+                        const Icon(Icons.near_me_rounded,
+                            size: 12, color: Colors.white70),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            distanceText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ),
             ),
           ],
         ),
       ),
+      ),
     );
+  }
+
+  /// Distance from the searched city center (or the user's GPS when browsing
+  /// nearby) to this place — null when we can't resolve either endpoint.
+  String? _distanceText(WidgetRef ref) {
+    final loc = (place['geometry'] as Map<String, dynamic>?)?['location']
+        as Map<String, dynamic>?;
+    final lat = (loc?['lat'] as num?)?.toDouble();
+    final lng = (loc?['lng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return null;
+
+    double? refLat;
+    double? refLng;
+    final search = ref.watch(exploreSearchLocationProvider);
+    if (search != null) {
+      refLat = search.lat;
+      refLng = search.lng;
+    } else {
+      final gps = ref.watch(userLocationProvider);
+      refLat = gps?.latitude;
+      refLng = gps?.longitude;
+    }
+    if (refLat == null || refLng == null) return null;
+
+    final meters = Geolocator.distanceBetween(refLat, refLng, lat, lng);
+    if (meters < 1000) return '${meters.round()} m';
+    final km = meters / 1000;
+    if (km < 10) return '${km.toStringAsFixed(1)} km';
+    return '${km.round()} km';
   }
 
   static String _compactCount(int n) {
@@ -1036,6 +1086,104 @@ class _PlaceCard extends ConsumerWidget {
     }
     if (types.contains('tourist_attraction')) return 'Attraction';
     return null;
+  }
+}
+
+/// Small rounded pill overlaid on a place card
+/// (category / hidden-gem / open-now / popular).
+class _CardPill extends StatelessWidget {
+  const _CardPill({required this.label, required this.bg, this.icon});
+
+  final String label;
+  final Color bg;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg.withValues(alpha: bg.a >= 1 ? 0.92 : bg.a),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11, color: Colors.white),
+            const SizedBox(width: 3),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Wraps a card so it scales down slightly while pressed, for tactile feedback.
+/// Uses a [Listener] (not a gesture detector) so it never steals taps from the
+/// child's InkWell — ripple and onTap still work.
+class _PressableScale extends StatefulWidget {
+  const _PressableScale({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_PressableScale> createState() => _PressableScaleState();
+}
+
+class _PressableScaleState extends State<_PressableScale> {
+  bool _down = false;
+
+  void _set(bool value) {
+    if (_down != value) setState(() => _down = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: AnimatedScale(
+        scale: _down ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Neutral placeholder shown when a place has no usable photo.
+class _PlaceCardFallback extends StatelessWidget {
+  const _PlaceCardFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      color: colorScheme.surfaceContainerHighest,
+      child: Center(
+        child: Icon(
+          Icons.landscape_rounded,
+          size: 30,
+          color: colorScheme.onSurfaceVariant.withAlpha(90),
+        ),
+      ),
+    );
   }
 }
 

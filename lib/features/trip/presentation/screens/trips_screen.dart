@@ -326,7 +326,13 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
               },
               child: TripCard(
                 trip: trip,
-                onTap: () => context.push('/trip/${trip.id}'),
+                // Route to match the card's CTA: completed trips open the
+                // journal ("Open journal"); everything else opens the plan.
+                onTap: () => context.push(
+                  trip.effectiveStatus == 'completed'
+                      ? '/trip/${trip.id}/journal'
+                      : '/trip/${trip.id}',
+                ),
               ),
             ),
           );

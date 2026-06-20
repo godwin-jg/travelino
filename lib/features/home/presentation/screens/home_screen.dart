@@ -898,8 +898,8 @@ class _SearchCardState extends State<_SearchCard> {
               segments: const [
                 ButtonSegment(
                   value: true,
-                  label: Text('Explore'),
-                  icon: Icon(Icons.explore_rounded),
+                  label: Text('City Break'),
+                  icon: Icon(Icons.location_city_rounded),
                 ),
                 ButtonSegment(
                   value: false,
