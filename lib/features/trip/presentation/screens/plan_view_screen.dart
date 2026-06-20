@@ -503,9 +503,11 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             profileCurrencyCode: profileCurrency,
             pros: pros,
             cons: cons,
-            warnings: warnings,
-            proTips: proTips,
           );
+          // Safety warnings + pro-tips now live at the bottom, after the
+          // itinerary and just above the action buttons.
+          final cautions =
+              _PlanCautionsSection(warnings: warnings, proTips: proTips);
           final actions = _BottomActions(
             isApplying: _isApplying,
             isPlanSaved: isPlanSaved,
@@ -559,6 +561,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               timeline: timeline.cast<Map<String, dynamic>>(),
               recommendedDays: itinerary['recommended_days'] as int? ?? 1,
               topContent: overview,
+              bottomContent: cautions,
               footer: actions,
               currencyCode: tripCurrency,
               profileCurrencyCode: profileCurrency,
@@ -588,7 +591,10 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               if (index == legacyStops.length + 1) {
                 return Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: actions,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [cautions, const SizedBox(height: 12), actions],
+                  ),
                 );
               }
               final stop = legacyStops[index - 1] as Map<String, dynamic>;
@@ -620,8 +626,6 @@ class _PlanOverviewHeader extends StatelessWidget {
     this.profileCurrencyCode = 'USD',
     required this.pros,
     required this.cons,
-    required this.warnings,
-    required this.proTips,
   });
 
   final num? totalDist;
@@ -634,8 +638,6 @@ class _PlanOverviewHeader extends StatelessWidget {
   final String profileCurrencyCode;
   final List<String> pros;
   final List<String> cons;
-  final List<String> warnings;
-  final List<String> proTips;
 
   @override
   Widget build(BuildContext context) {
@@ -709,6 +711,80 @@ class _PlanOverviewHeader extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: _ProsConsCard(pros: pros, cons: cons),
           ),
+      ],
+    );
+  }
+}
+
+/// Safety warnings + pro-tips, rendered *below* the day-by-day timeline (just
+/// above the action buttons) rather than at the top — so the plan leads with
+/// the itinerary and "why this works", and ends on the cautions before the CTA.
+class _PlanCautionsSection extends StatelessWidget {
+  const _PlanCautionsSection({required this.warnings, required this.proTips});
+
+  final List<String> warnings;
+  final List<String> proTips;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    if (warnings.isEmpty && proTips.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (proTips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: colorScheme.primary.withAlpha(10),
+                border: Border.all(color: colorScheme.primary.withAlpha(30)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.lightbulb_rounded,
+                        size: 20,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Expert Pro-Tips',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _CollapsibleBulletList(
+                    items: proTips,
+                    accentColor: colorScheme.primary,
+                    bullet: Text(
+                      '• ',
+                      style: TextStyle(
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    textStyle: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (warnings.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -718,7 +794,8 @@ class _PlanOverviewHeader extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
                 color: colorScheme.errorContainer.withAlpha(40),
-                border: Border.all(color: colorScheme.error.withAlpha(60), width: 1.5),
+                border: Border.all(
+                    color: colorScheme.error.withAlpha(60), width: 1.5),
                 boxShadow: [
                   BoxShadow(
                     color: colorScheme.error.withAlpha(15),
@@ -770,56 +847,6 @@ class _PlanOverviewHeader extends StatelessWidget {
                     textStyle: theme.textTheme.bodyMedium?.copyWith(
                       color: colorScheme.onErrorContainer,
                       height: 1.3,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        if (proTips.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                color: colorScheme.primary.withAlpha(10),
-                border: Border.all(color: colorScheme.primary.withAlpha(30)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.lightbulb_rounded,
-                        size: 20,
-                        color: colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Expert Pro-Tips',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: colorScheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _CollapsibleBulletList(
-                    items: proTips,
-                    accentColor: colorScheme.primary,
-                    bullet: Text(
-                      '• ',
-                      style: TextStyle(
-                        color: colorScheme.primary,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    textStyle: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
                     ),
                   ),
                 ],
@@ -1364,6 +1391,7 @@ class _DayGroupedTimeline extends StatefulWidget {
     required this.footer,
     required this.onMoreFor,
     required this.moreIconFor,
+    this.bottomContent,
     this.currencyCode = 'USD',
     this.profileCurrencyCode = 'USD',
   });
@@ -1372,6 +1400,8 @@ class _DayGroupedTimeline extends StatefulWidget {
   final int recommendedDays;
   final Widget topContent;
   final Widget footer;
+  // Rendered after the day cards, just above the footer (safety + pro-tips).
+  final Widget? bottomContent;
   final VoidCallback? Function(Map<String, dynamic> event) onMoreFor;
   final IconData Function(Map<String, dynamic> event) moreIconFor;
   final String currencyCode;
@@ -1527,6 +1557,10 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
           childCount: events.length,
         ),
       ));
+    }
+
+    if (widget.bottomContent != null) {
+      slivers.add(SliverToBoxAdapter(child: widget.bottomContent!));
     }
 
     slivers.add(

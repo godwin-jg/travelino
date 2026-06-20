@@ -59,6 +59,7 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
           widget.addedPlaceIds.contains(placeId));
 
   void _handleAdd(Map<String, dynamic> place) {
+    HapticFeedback.mediumImpact();
     final id = place['place_id'] as String?;
     if (id != null) setState(() => _sessionAdded.add(id));
     widget.onAddPlace(place);

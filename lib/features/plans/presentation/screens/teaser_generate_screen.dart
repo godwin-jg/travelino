@@ -230,10 +230,15 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return BackToFallback(
       fallback: '/home',
       child: Scaffold(
-        backgroundColor: _stage == _Stage.error ? null : AppTheme.darkGreen,
+        backgroundColor: _stage == _Stage.error 
+            ? null 
+            : (isDark ? AppTheme.darkGreen : theme.colorScheme.surface),
         body: _stage == _Stage.error
             ? _ErrorView(
                 cityName: widget.teaser.cityName,
@@ -279,11 +284,16 @@ class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderS
 
   @override
   Widget build(BuildContext context) {
-    final steps = <String>[
-      'Setting things up',
-      'Finding the best spots in ${widget.teaser.cityName}',
-      'Building your day-by-day plan',
-      'Adding your stops to the map',
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final onSurfaceVariant = theme.colorScheme.onSurfaceVariant;
+
+    final steps = <(String, IconData)>[
+      ('Setting things up', Icons.auto_awesome_rounded),
+      ('Finding the best spots in ${widget.teaser.cityName}', Icons.location_on_rounded),
+      ('Building your day-by-day plan', Icons.edit_calendar_rounded),
+      ('Adding your stops to the map', Icons.map_rounded),
     ];
 
     final current = switch (widget.stage) {
@@ -309,10 +319,10 @@ class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderS
                 height: 300 + (_controller.value * 50),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppTheme.limeGreen.withAlpha(30),
+                  color: AppTheme.limeGreen.withAlpha(isDark ? 30 : 15),
                   boxShadow: [
                     BoxShadow(
-                      color: AppTheme.limeGreen.withAlpha(20),
+                      color: AppTheme.limeGreen.withAlpha(isDark ? 20 : 10),
                       blurRadius: 100,
                       spreadRadius: 50,
                     ),
@@ -334,10 +344,10 @@ class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderS
                 height: 250 + ((1 - _controller.value) * 50),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppTheme.terracotta.withAlpha(30),
+                  color: AppTheme.terracotta.withAlpha(isDark ? 30 : 15),
                   boxShadow: [
                     BoxShadow(
-                      color: AppTheme.terracotta.withAlpha(20),
+                      color: AppTheme.terracotta.withAlpha(isDark ? 20 : 10),
                       blurRadius: 100,
                       spreadRadius: 50,
                     ),
@@ -358,34 +368,35 @@ class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderS
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(15),
+                    color: isDark ? Colors.white.withAlpha(15) : Colors.black.withAlpha(10),
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: Colors.white.withAlpha(25)),
+                    border: Border.all(color: isDark ? Colors.white.withAlpha(25) : Colors.black.withAlpha(20)),
                   ),
                   child: Text(widget.teaser.emoji, style: const TextStyle(fontSize: 42)),
                 ),
                 const SizedBox(height: 32),
                 Text(
                   'Crafting your\n${widget.teaser.cityName} trip…',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  style: theme.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w900,
                     height: 1.1,
                     letterSpacing: -0.5,
-                    color: Colors.white,
+                    color: onSurface,
                   ),
                 ),
                 const SizedBox(height: 12),
                 Text(
                   widget.teaser.title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.white.withAlpha(180),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: onSurfaceVariant,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(height: 48),
                 for (var i = 0; i < steps.length; i++) ...[
                   _StepRow(
-                    label: steps[i],
+                    label: steps[i].$1,
+                    icon: steps[i].$2,
                     done: i < current,
                     active: i == current,
                   ),
@@ -403,39 +414,56 @@ class _ProgressViewState extends State<_ProgressView> with SingleTickerProviderS
 class _StepRow extends StatelessWidget {
   const _StepRow({
     required this.label,
+    required this.icon,
     required this.done,
     required this.active,
   });
 
   final String label;
+  final IconData icon;
   final bool done;
   final bool active;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final isFuture = !done && !active;
 
     final color = done
         ? AppTheme.limeGreen
         : active
-            ? Colors.white
-            : Colors.white30;
+            ? colorScheme.primary
+            : colorScheme.onSurfaceVariant.withAlpha(100);
 
     Widget leading;
     if (done) {
-      leading = Icon(Icons.check_circle_rounded, color: color, size: 28);
-    } else if (active) {
-      leading = SizedBox(
-        width: 24,
-        height: 24,
-        child: CircularProgressIndicator(
-          strokeWidth: 2.5, 
-          color: color,
+      leading = Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: AppTheme.limeGreen.withAlpha(25),
+          shape: BoxShape.circle,
         ),
+        child: Icon(icon, color: AppTheme.limeGreen, size: 18),
+      );
+    } else if (active) {
+      leading = Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: 32,
+            height: 32,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5, 
+              color: colorScheme.primary,
+            ),
+          ),
+          Icon(icon, color: colorScheme.primary, size: 16),
+        ],
       );
     } else {
-      leading = Icon(Icons.circle_outlined, color: color, size: 28);
+      leading = Icon(icon, color: color, size: 24);
     }
 
     return AnimatedOpacity(
@@ -443,14 +471,14 @@ class _StepRow extends StatelessWidget {
       opacity: isFuture ? 0.4 : 1.0,
       child: Row(
         children: [
-          SizedBox(width: 32, child: Center(child: leading)),
+          SizedBox(width: 36, child: Center(child: leading)),
           const SizedBox(width: 16),
           Expanded(
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 300),
               style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
-                    color: active || done ? Colors.white : Colors.white54,
+                    color: active || done ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
                     fontSize: active ? 17 : 16,
                   ) ?? const TextStyle(),
               child: Text(label),

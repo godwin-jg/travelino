@@ -283,28 +283,50 @@ final memoriesByTripProvider = FutureProvider<List<TripMemories>>((ref) async {
   return result;
 });
 
-/// Dynamically resolves a high-quality homepage hero image matching either the searched
-/// destination, current city, active trip destination, or a beautiful general travel scenery.
+/// Evocative, wanderlust-y destinations used for the default home hero. One is
+/// picked per day so the home feels fresh and inspiring without depending on
+/// the user's own trips.
+const _inspirationalHeroQueries = <String>[
+  'santorini greece',
+  'kyoto japan temple',
+  'swiss alps mountains',
+  'bali rice terrace',
+  'venice italy canal',
+  'iceland waterfall',
+  'amalfi coast italy',
+  'banff national park lake',
+  'machu picchu peru',
+  'norway fjords',
+  'maldives overwater',
+  'tuscany italy hills',
+  'patagonia mountains',
+  'cappadocia hot air balloons',
+  'kyoto bamboo forest',
+];
+
+/// Dynamically resolves a high-quality homepage hero image. Inspiring travel
+/// scenery is the default; the user's searched destination still takes
+/// priority, and their active/planned trip is used only as a fallback.
 final homeHeroImageUrlProvider =
     FutureProvider.family<String?, String?>((ref, destinationQuery) async {
   final unsplash = ref.watch(unsplashServiceProvider);
 
-  // 1. If user is planning/searching a destination, show that city
+  // 1. Explicit intent — if the user is planning/searching a destination, show that.
   if (destinationQuery != null && destinationQuery.trim().isNotEmpty) {
     debugPrint('[homeHeroImageUrlProvider] Fetching image for selected destination: $destinationQuery');
     final url = await unsplash.getRandomPhotoUrl(query: destinationQuery);
     if (url != null) return url;
   }
 
-  // 2. Next, check user's current resolved city
-  final city = ref.watch(currentCityProvider).valueOrNull;
-  if (city != null && city.name.isNotEmpty) {
-    debugPrint('[homeHeroImageUrlProvider] Fetching image for current city: ${city.name}');
-    final url = await unsplash.getRandomPhotoUrl(query: city.name);
-    if (url != null) return url;
-  }
+  // 2. Default — an inspiring travel scene, rotating daily.
+  final query = _inspirationalHeroQueries[
+      DateTime.now().difference(DateTime(2024)).inDays %
+          _inspirationalHeroQueries.length];
+  debugPrint('[homeHeroImageUrlProvider] Fetching inspirational scenery: $query');
+  final inspoUrl = await unsplash.getRandomPhotoUrl(query: query);
+  if (inspoUrl != null) return inspoUrl;
 
-  // 3. Next, check if there is an active/planned trip
+  // 3. Fallback — the user's active/planned trip destination.
   final recentTripsAsync = ref.watch(recentTripsProvider);
   final activeTrip = recentTripsAsync.whenOrNull(
     data: (trips) {
@@ -318,13 +340,13 @@ final homeHeroImageUrlProvider =
     },
   );
   if (activeTrip != null) {
-    debugPrint('[homeHeroImageUrlProvider] Fetching image for active trip destination: ${activeTrip.endLocationName}');
+    debugPrint('[homeHeroImageUrlProvider] Fallback to active trip destination: ${activeTrip.endLocationName}');
     final url =
         await unsplash.getRandomPhotoUrl(query: activeTrip.endLocationName);
     if (url != null) return url;
   }
 
-  // 4. Fallback to general travel scenery query
+  // 4. Last resort — generic travel scenery.
   debugPrint('[homeHeroImageUrlProvider] Fallback: Fetching general travel scenery image');
   return unsplash.getRandomPhotoUrl(query: 'nature travel scenery');
 });

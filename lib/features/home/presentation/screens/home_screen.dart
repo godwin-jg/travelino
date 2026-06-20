@@ -142,14 +142,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final activeTrip =
         recentTrips.whenOrNull(data: (trips) => _pickActiveTrip(trips));
-    final heroPhotos = ref.watch(allTripPhotosProvider).valueOrNull;
-    final dynamicHeroImageUrl =
+    final heroImageUrl =
         ref.watch(homeHeroImageUrlProvider(_endName)).valueOrNull;
-    final heroImageUrl = (_endName != null && _endName!.trim().isNotEmpty)
-        ? dynamicHeroImageUrl
-        : (heroPhotos != null && heroPhotos.isNotEmpty)
-            ? heroPhotos.first.url
-            : dynamicHeroImageUrl;
 
     return Scaffold(
       body: CustomScrollView(
@@ -646,6 +640,12 @@ class ActiveTripHeroCard extends ConsumerWidget {
   }
 }
 
+/// Soft drop shadow applied to text rendered over the hero photo, so glyphs
+/// stay legible even where the scrim gradient is thin or the image is bright.
+const List<Shadow> _heroTextShadows = [
+  Shadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 1)),
+];
+
 /// Inspiration-first hero: a full-bleed travel image (the user's own latest
 /// trip photo when available, otherwise a bundled "vibe" image that rotates by
 /// day), a time-of-day greeting, and a compact "Where to?" pill that expands
@@ -710,8 +710,8 @@ class _HomeHero extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.black54, Colors.transparent, Colors.black87],
-                stops: [0.0, 0.35, 1.0],
+                colors: [Colors.black87, Colors.transparent, Colors.black87],
+                stops: [0.0, 0.4, 1.0],
               ),
             ),
           ),
@@ -721,25 +721,6 @@ class _HomeHero extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Image.asset(
-                      'assets/logo/logo_transparent.png',
-                      width: 28,
-                      height: 28,
-                      semanticLabel: 'Travelino logo',
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Travelino',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                  ],
-                ),
                 const Spacer(),
                 Text(
                   greetingLine,
@@ -748,6 +729,7 @@ class _HomeHero extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.5,
                     height: 1.1,
+                    shadows: _heroTextShadows,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -757,6 +739,7 @@ class _HomeHero extends StatelessWidget {
                       : 'Where do you want to go?',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: Colors.white.withValues(alpha: 0.85),
+                    shadows: _heroTextShadows,
                   ),
                 ),
                 const SizedBox(height: 16),
