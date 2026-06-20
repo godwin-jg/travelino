@@ -63,6 +63,25 @@ class TripDetailRepository {
     await _client.from(_table).update(updates).eq('id', id);
   }
 
+  Future<void> updateCustomNarrative(String tripId, String? narrative) async {
+    final trip = await getTrip(tripId);
+    if (trip == null) return;
+
+    final existingItinerary = trip.aiItinerary ?? {};
+    final updatedItinerary = {...existingItinerary};
+    if (narrative == null) {
+      updatedItinerary.remove('custom_narrative');
+    } else {
+      updatedItinerary['custom_narrative'] = narrative;
+    }
+
+    await _client.from(_table).update({
+      'ai_itinerary': updatedItinerary,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', tripId);
+  }
+
+
 }
 
 final tripDetailRepositoryProvider = Provider<TripDetailRepository>((ref) {

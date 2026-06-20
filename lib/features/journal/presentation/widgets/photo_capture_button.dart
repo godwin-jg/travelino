@@ -62,13 +62,6 @@ class _PhotoCaptureButtonState extends ConsumerState<PhotoCaptureButton> {
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = 'photo_$timestamp.jpg';
 
-      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
-            tripId: widget.tripId,
-            bytes: bytes,
-            fileName: fileName,
-            stopId: widget.stopId,
-          );
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -77,6 +70,13 @@ class _PhotoCaptureButtonState extends ConsumerState<PhotoCaptureButton> {
           ),
         );
       }
+
+      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+            tripId: widget.tripId,
+            bytes: bytes,
+            fileName: fileName,
+            stopId: widget.stopId,
+          );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

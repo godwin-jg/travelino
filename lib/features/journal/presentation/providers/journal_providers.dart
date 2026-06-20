@@ -6,6 +6,7 @@ import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/journal/data/journal_repository.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
 
 /// Holds the journal entries for a trip in local state so that adds/edits/
@@ -60,9 +61,18 @@ final journalEntriesProvider = AsyncNotifierProvider.family<
 
 final tripSummaryProvider =
     FutureProvider.family<String, String>((ref, tripId) async {
+  // 1. Check if the trip already has a manually written narrative
+  final trip = await ref.watch(tripDetailProvider(tripId).future);
+  if (trip != null &&
+      trip.aiItinerary != null &&
+      trip.aiItinerary!['custom_narrative'] != null) {
+    return trip.aiItinerary!['custom_narrative'] as String;
+  }
+
+  // 2. Fall back to generating from journal entries
   final entries =
       await ref.watch(journalRepositoryProvider).getEntriesForTrip(tripId);
-  if (entries.isEmpty) return 'No journal entries to summarize.';
+  if (entries.isEmpty) return '';
 
   final gemini = ref.watch(geminiServiceProvider);
   final buffer = StringBuffer();
@@ -75,6 +85,7 @@ final tripSummaryProvider =
 
   return gemini.summarizeJournalEntry(rawData: buffer.toString());
 });
+
 
 class JournalNotifier extends StateNotifier<AsyncValue<void>> {
   JournalNotifier(this._ref) : super(const AsyncData(null));
@@ -319,6 +330,27 @@ class JournalNotifier extends StateNotifier<AsyncValue<void>> {
   }) async {
     final previous = entry;
     final updated = entry.copyWith(content: newContent);
+
+    _entries(tripId).updateLocal(updated);
+    state = const AsyncLoading();
+
+    try {
+      await _repo.updateEntry(updated);
+      state = const AsyncData(null);
+    } catch (e, st) {
+      _entries(tripId).updateLocal(previous);
+      state = AsyncError(e, st);
+      rethrow;
+    }
+  }
+
+  Future<void> updateEntrySummary({
+    required String tripId,
+    required JournalEntry entry,
+    required String summary,
+  }) async {
+    final previous = entry;
+    final updated = entry.copyWith(aiSummary: summary);
 
     _entries(tripId).updateLocal(updated);
     state = const AsyncLoading();

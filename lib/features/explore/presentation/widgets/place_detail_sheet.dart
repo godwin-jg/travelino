@@ -220,41 +220,13 @@ class PlaceDetailSheet extends ConsumerWidget {
                         ),
                       ],
                     ),
+                    ),
                   ],
-                  const SizedBox(height: 20),
-                  // Secondary actions
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _SecondaryAction(
-                          icon: Icons.auto_awesome_rounded,
-                          label: 'Plan a day here',
-                          onTap: () => _planDayHere(context, name),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _SecondaryAction(
-                          icon: Icons.add_location_alt_outlined,
-                          label: 'Add to a trip',
-                          onTap: () => _showAddToTrip(
-                            context,
-                            ref,
-                            name: name,
-                            category: category,
-                            rating: rating,
-                            ratingsTotal: ratingsTotal,
-                            photoUrl: photoUrl,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
           ),
-          // Primary actions — Details and Directions
+          // Primary actions — Details, Directions, and More
           Padding(
             padding: EdgeInsets.fromLTRB(
               20,
@@ -306,6 +278,48 @@ class PlaceDetailSheet extends ConsumerWidget {
                       ),
                     ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert),
+                  tooltip: 'More actions',
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  onSelected: (val) {
+                    if (val == 'plan') _planDayHere(context, name);
+                    if (val == 'add') {
+                      _showAddToTrip(
+                        context,
+                        ref,
+                        name: name,
+                        category: category,
+                        rating: rating,
+                        ratingsTotal: ratingsTotal,
+                        photoUrl: photoUrl,
+                      );
+                    }
+                  },
+                  itemBuilder: (ctx) => [
+                    const PopupMenuItem(
+                      value: 'add',
+                      child: Row(
+                        children: [
+                          Icon(Icons.add_location_alt_outlined, size: 20),
+                          SizedBox(width: 12),
+                          Text('Add to a trip'),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'plan',
+                      child: Row(
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, size: 20),
+                          SizedBox(width: 12),
+                          Text('Plan a day here'),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

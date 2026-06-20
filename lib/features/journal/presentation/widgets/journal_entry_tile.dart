@@ -7,15 +7,19 @@ class JournalEntryTile extends StatefulWidget {
   const JournalEntryTile({
     super.key,
     required this.entry,
+    this.stopName,
     required this.isLast,
     this.onGenerateSummary,
+    this.onEditSummary,
     this.onEdit,
     this.onDelete,
   });
 
   final JournalEntry entry;
+  final String? stopName;
   final bool isLast;
   final VoidCallback? onGenerateSummary;
+  final VoidCallback? onEditSummary;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -143,6 +147,7 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                               padding: EdgeInsets.zero,
                               onSelected: (value) {
                                 if (value == 'edit') widget.onEdit?.call();
+                                if (value == 'edit_summary') widget.onEditSummary?.call();
                                 if (value == 'delete') widget.onDelete?.call();
                               },
                               itemBuilder: (_) => [
@@ -153,7 +158,18 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                                       children: [
                                         Icon(Icons.edit_outlined, size: 16),
                                         SizedBox(width: 8),
-                                        Text('Edit'),
+                                        Text('Edit Content'),
+                                      ],
+                                    ),
+                                  ),
+                                if (widget.onEditSummary != null)
+                                  const PopupMenuItem(
+                                    value: 'edit_summary',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.notes, size: 16),
+                                        SizedBox(width: 8),
+                                        Text('Edit Summary'),
                                       ],
                                     ),
                                   ),
@@ -172,6 +188,51 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                             ),
                         ],
                       ),
+                      if (widget.stopName != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.place_rounded,
+                              size: 14,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                widget.stopName!,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else if (widget.entry.lat != null && widget.entry.lng != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.location_on_outlined,
+                              size: 14,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                '${widget.entry.lat!.toStringAsFixed(4)}, ${widget.entry.lng!.toStringAsFixed(4)}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       _buildContent(theme),
                       if (widget.entry.aiSummary != null) ...[
@@ -187,22 +248,43 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                         ),
                       ],
                       if (widget.entry.aiSummary == null &&
-                          widget.onGenerateSummary != null) ...[
+                          (widget.onGenerateSummary != null || widget.onEditSummary != null)) ...[
                         const SizedBox(height: 8),
-                        SizedBox(
-                          height: 28,
-                          child: TextButton.icon(
-                            onPressed: widget.onGenerateSummary,
-                            icon: const Icon(Icons.auto_awesome, size: 14),
-                            label: const Text(
-                              'Generate AI Summary',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                            style: TextButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                            ),
-                          ),
+                        Row(
+                          children: [
+                            if (widget.onGenerateSummary != null)
+                              SizedBox(
+                                height: 28,
+                                child: TextButton.icon(
+                                  onPressed: widget.onGenerateSummary,
+                                  icon: const Icon(Icons.auto_awesome, size: 14),
+                                  label: const Text(
+                                    'Generate AI Summary',
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  ),
+                                ),
+                              ),
+                            if (widget.onGenerateSummary != null && widget.onEditSummary != null)
+                              const SizedBox(width: 8),
+                            if (widget.onEditSummary != null)
+                              SizedBox(
+                                height: 28,
+                                child: OutlinedButton.icon(
+                                  onPressed: widget.onEditSummary,
+                                  icon: const Icon(Icons.edit, size: 14),
+                                  label: const Text(
+                                    'Write Summary',
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ],

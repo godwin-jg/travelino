@@ -9,6 +9,7 @@ import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/features/journal/presentation/widgets/journal_entry_tile.dart';
 import 'package:travelino/features/journal/presentation/widgets/photo_capture_button.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 
 class JournalScreen extends ConsumerStatefulWidget {
   const JournalScreen({super.key, required this.tripId, this.focusStopId});
@@ -101,6 +102,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     if (result != null && result.isNotEmpty) {
       final nearbyStopIdFuture = _findNearbyStopId();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Note added to journal'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
       try {
         await ref.read(journalNotifierProvider.notifier).addNote(
               tripId: widget.tripId,
@@ -192,6 +201,77 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     }
   }
 
+  Future<void> _editSummary(JournalEntry entry) async {
+    final controller = TextEditingController(text: entry.aiSummary ?? '');
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Edit Summary',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+              controller: controller,
+              autofocus: true,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'Summarize what happened...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(ctx, controller.text.trim());
+                }
+              },
+              child: const Text('Save Summary'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+
+    if (result != null && result.isNotEmpty) {
+      try {
+        await ref.read(journalNotifierProvider.notifier).updateEntrySummary(
+              tripId: widget.tripId,
+              entry: entry,
+              summary: result,
+            );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not update summary: $e'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _deleteEntry(JournalEntry entry) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -266,7 +346,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(isFiltered ? 'Notes & Photos' : 'Trip Journal'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.menu_book_rounded, size: 20, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(isFiltered ? 'Notes & Photos' : 'Trip Journal'),
+          ],
+        ),
         actions: [
           if (isFiltered)
             TextButton(
@@ -348,8 +435,17 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                   itemCount: entries.length,
                   itemBuilder: (ctx, index) {
                     final entry = entries[index];
+                    final stopsAsync = ref.watch(tripStopsProvider(widget.tripId));
+                    final stopName = entry.stopId == null
+                        ? null
+                        : stopsAsync.valueOrNull
+                            ?.where((s) => s.id == entry.stopId)
+                            .firstOrNull
+                            ?.name;
+
                     return JournalEntryTile(
                       entry: entry,
+                      stopName: stopName,
                       isLast: index == entries.length - 1,
                       onGenerateSummary: entry.aiSummary == null
                           ? () => ref
@@ -359,6 +455,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                                 entry: entry,
                               )
                           : null,
+                      onEditSummary: () => _editSummary(entry),
                       onEdit: entry.entryType == 'note'
                           ? () => _editNote(entry)
                           : null,

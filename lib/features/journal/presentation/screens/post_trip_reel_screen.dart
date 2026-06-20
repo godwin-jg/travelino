@@ -12,6 +12,8 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/journal/presentation/widgets/trip_story_card.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -32,11 +34,9 @@ class PostTripReelScreen extends ConsumerStatefulWidget {
 class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
   final _storyCardKey = GlobalKey();
 
-  Trip get _trip => widget.trip;
-
-  String get _duration {
-    final start = _trip.startedAt ?? _trip.createdAt;
-    final end = _trip.completedAt ?? DateTime.now();
+  String _durationFor(Trip trip) {
+    final start = trip.startedAt ?? trip.createdAt;
+    final end = trip.completedAt ?? DateTime.now();
     final diff = end.difference(start);
     if (diff.inDays > 0) {
       return '${diff.inDays} days, ${diff.inHours % 24} hours';
@@ -74,16 +74,16 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
 
   double _toRad(double deg) => deg * math.pi / 180;
 
-  Future<void> _shareStory(String narrative) async {
+  Future<void> _shareStory(Trip trip, String narrative) async {
     final dateFormat = DateFormat('MMM d, yyyy');
     final text = StringBuffer()
-      ..writeln('${_trip.title ?? "My Trip"} — Travel Story')
+      ..writeln('${trip.title ?? "My Trip"} — Travel Story')
       ..writeln()
-      ..writeln('${_trip.startLocationName} -> ${_trip.endLocationName}')
+      ..writeln('${trip.startLocationName} -> ${trip.endLocationName}')
       ..writeln(
-          '${dateFormat.format(_trip.startedAt ?? _trip.createdAt)} – ${dateFormat.format(_trip.completedAt ?? DateTime.now())}')
-      ..writeln('Duration: $_duration')
-      ..writeln('Spent: ${formatPrice(_trip.budgetSpent, currencyCode: _trip.currency ?? 'USD')}')
+          '${dateFormat.format(trip.startedAt ?? trip.createdAt)} – ${dateFormat.format(trip.completedAt ?? DateTime.now())}')
+      ..writeln('Duration: ${_durationFor(trip)}')
+      ..writeln('Spent: ${formatPrice(trip.budgetSpent, currencyCode: trip.currency ?? 'USD')}')
       ..writeln()
       ..writeln(narrative)
       ..writeln()
@@ -110,10 +110,99 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
     }
   }
 
+  Future<void> _editNarrative(String currentNarrative) async {
+    final controller = TextEditingController(text: currentNarrative);
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          24,
+          24,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Edit Trip Narrative',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+              controller: controller,
+              autofocus: true,
+              maxLines: 6,
+              decoration: InputDecoration(
+                hintText: 'Describe your journey in your own words...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx, controller.text.trim());
+              },
+              child: const Text('Save Narrative'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      await ref
+          .read(tripDetailRepositoryProvider)
+          .updateCustomNarrative(widget.trip.id, result);
+      ref.invalidate(tripDetailProvider(widget.trip.id));
+      ref.invalidate(tripSummaryProvider(widget.trip.id));
+    }
+  }
+
+  Future<void> _regenerateNarrative() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Regenerate with AI?'),
+        content: const Text(
+          'This will overwrite your manual edits and generate a new narrative from your notes and photos.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Regenerate'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && mounted) {
+      await ref
+          .read(tripDetailRepositoryProvider)
+          .updateCustomNarrative(widget.trip.id, null);
+      ref.invalidate(tripDetailProvider(widget.trip.id));
+      ref.invalidate(tripSummaryProvider(widget.trip.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final entriesAsync = ref.watch(journalEntriesProvider(_trip.id));
-    final narrativeAsync = ref.watch(tripSummaryProvider(_trip.id));
+    final tripAsync = ref.watch(tripDetailProvider(widget.trip.id));
+    final currentTrip = tripAsync.valueOrNull ?? widget.trip;
+
+    final entriesAsync = ref.watch(journalEntriesProvider(currentTrip.id));
+    final narrativeAsync = ref.watch(tripSummaryProvider(currentTrip.id));
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -172,7 +261,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                     return RepaintBoundary(
                       key: _storyCardKey,
                       child: TripStoryCard(
-                        trip: _trip,
+                        trip: currentTrip,
                         entries: entries,
                         stopsVisited: stopsVisited,
                         totalDistanceKm: distance,
@@ -182,7 +271,43 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                   },
                 ),
                 const SizedBox(height: 24),
-                const _SectionHeader(title: 'Trip Narrative'),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const _SectionHeader(title: 'Trip Narrative'),
+                    narrativeAsync.maybeWhen(
+                      data: (narrative) {
+                        if (narrative.isEmpty) return const SizedBox.shrink();
+                        final hasCustom = currentTrip.aiItinerary?['custom_narrative'] != null;
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined, size: 20),
+                              onPressed: () => _editNarrative(narrative),
+                              tooltip: 'Edit Narrative',
+                              style: IconButton.styleFrom(
+                                foregroundColor: theme.colorScheme.primary,
+                                padding: const EdgeInsets.all(8),
+                              ),
+                            ),
+                            if (hasCustom)
+                              IconButton(
+                                icon: const Icon(Icons.auto_awesome_outlined, size: 20),
+                                onPressed: _regenerateNarrative,
+                                tooltip: 'Reset & Regenerate with AI',
+                                style: IconButton.styleFrom(
+                                  foregroundColor: theme.colorScheme.secondary,
+                                  padding: const EdgeInsets.all(8),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                      orElse: () => const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 8),
                 narrativeAsync.when(
                   loading: () => Card(
@@ -203,7 +328,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                     ),
                   ),
                   error: (err, _) => GestureDetector(
-                    onTap: () => ref.invalidate(tripSummaryProvider(_trip.id)),
+                    onTap: () => ref.invalidate(tripSummaryProvider(currentTrip.id)),
                     child: Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -214,18 +339,80 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                       ),
                     ),
                   ),
-                  data: (narrative) => Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        narrative,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          height: 1.7,
-                          fontFamily: 'Georgia',
+                  data: (narrative) {
+                    if (narrative.isEmpty) {
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.menu_book_rounded,
+                                size: 48,
+                                color: theme.colorScheme.primary.withValues(alpha: 0.6),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Your travel story is waiting to be written',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Write down your memories manually or add notes and photos to generate an AI summary.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 20),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () => _editNarrative(''),
+                                    icon: const Icon(Icons.edit_outlined, size: 16),
+                                    label: const Text('Write Story'),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  FilledButton.icon(
+                                    onPressed: () {
+                                      final entries = entriesAsync.valueOrNull ?? [];
+                                      if (entries.isEmpty) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Please add some notes or photos in your journal to generate a story.'),
+                                          ),
+                                        );
+                                      } else {
+                                        ref.invalidate(tripSummaryProvider(currentTrip.id));
+                                      }
+                                    },
+                                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                                    label: const Text('Generate with AI'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          narrative,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            height: 1.7,
+                            fontFamily: 'Georgia',
+                          ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 24),
                 const _SectionHeader(title: 'Photo Memories'),
@@ -291,7 +478,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                       child: FilledButton.icon(
                         onPressed: () {
                           final narrative = narrativeAsync.valueOrNull ?? '';
-                          _shareStory(narrative);
+                          _shareStory(currentTrip, narrative);
                         },
                         icon: const Icon(Icons.share),
                         label: const Text('Share Story'),
@@ -303,6 +490,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                   ],
                 ),
                 const SizedBox(height: 32),
+
               ]),
             ),
           ),

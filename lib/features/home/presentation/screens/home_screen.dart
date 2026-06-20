@@ -666,7 +666,8 @@ class _TripPhotoSlideshowState extends State<_TripPhotoSlideshow> {
   void _maybeStart() {
     _timer?.cancel();
     if (widget.urls.length > 1) {
-      _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      // Increased from 8s to 12s so users have time to appreciate each image
+      _timer = Timer.periodic(const Duration(seconds: 12), (_) {
         if (!mounted) return;
         setState(() => _index = (_index + 1) % widget.urls.length);
       });
@@ -684,13 +685,14 @@ class _TripPhotoSlideshowState extends State<_TripPhotoSlideshow> {
     if (widget.urls.isEmpty) return widget.fallback;
     final url = widget.urls[_index];
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 700),
+      duration: const Duration(milliseconds: 800),
       child: CachedNetworkImage(
         key: ValueKey(url),
         imageUrl: url,
         cacheManager: HomeImageCacheManager.instance,
-        useOldImageOnUrlChange: true,
         fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
         placeholder: (_, __) => widget.fallback,
         errorWidget: (_, __, ___) => widget.fallback,
       ),

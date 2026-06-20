@@ -17,115 +17,171 @@ class PlanTeaserCarousel extends ConsumerWidget {
     final teasersAsync = ref.watch(dynamicTeasersProvider);
     final city = ref.watch(currentCityProvider).valueOrNull;
 
-    return teasersAsync.when(
-      loading: () => const _Loading(),
-      error: (_, __) => const SizedBox.shrink(),
-      data: (teasers) {
-        if (teasers.isEmpty) return const SizedBox.shrink();
-        final cityName = city?.name ?? '';
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                child: Text(
-                  cityName.isNotEmpty ? 'Ideas from $cityName' : 'Trip ideas',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontFamily: 'Georgia',
-                    fontStyle: FontStyle.italic,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Row(
-                  children: [
-                    Icon(Icons.auto_awesome_rounded,
-                        size: 13, color: theme.colorScheme.primary),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Instantly crafted, tap to build',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 220, // Increased height for the portrait "story" look
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: teasers.length + 1,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) {
-                    if (index == teasers.length) {
-                      return _ShuffleCard(
-                        onShuffle: () async {
-                          final cache = ref.read(teaserCacheProvider);
-                          if (city != null) {
-                            await cache.clear(city.name);
-                          }
-                          ref.invalidate(dynamicTeasersProvider);
-                        },
-                      );
-                    }
-                    return PlanTeaserCard(teaser: teasers[index]);
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
+    if (teasersAsync.isLoading) return const _Loading();
+    if (teasersAsync.hasError) return const SizedBox.shrink();
+    
+    final teasers = teasersAsync.valueOrNull;
+    if (teasers == null || teasers.isEmpty) return const SizedBox.shrink();
 
-class _Loading extends StatelessWidget {
-  const _Loading();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final cityName = city?.name ?? '';
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Container(
-              width: 160,
-              height: 18,
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(6),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              cityName.isNotEmpty ? 'Ideas from $cityName' : 'Trip ideas',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontFamily: 'Georgia',
+                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -0.5,
               ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    size: 13, color: theme.colorScheme.primary),
+                const SizedBox(width: 5),
+                Text(
+                  'Instantly crafted, tap to build',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
           SizedBox(
-            height: 220, // Match the new portrait height
+            height: 220, // Increased height for the portrait "story" look
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: 4, // Show more loading blocks since they are narrower
+              itemCount: teasers.length + 1,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (_, __) => Container(
-                width: 140, // Match the new width
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
+              itemBuilder: (context, index) {
+                if (index == teasers.length) {
+                  return _ShuffleCard(
+                    onShuffle: () async {
+                      final cache = ref.read(teaserCacheProvider);
+                      if (city != null) {
+                        await cache.clear(city.name);
+                      }
+                      ref.invalidate(dynamicTeasersProvider);
+                    },
+                  );
+                }
+                return PlanTeaserCard(teaser: teasers[index]);
+              },
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _Loading extends StatefulWidget {
+  const _Loading();
+
+  @override
+  State<_Loading> createState() => _LoadingState();
+}
+
+class _LoadingState extends State<_Loading> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.4, end: 1.0).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut)),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Container(
+                width: 160,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 220,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                itemCount: 4,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, __) => Container(
+                  width: 140,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest.withAlpha(150),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        width: 80,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

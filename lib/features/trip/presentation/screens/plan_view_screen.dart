@@ -164,36 +164,34 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     controller.dispose();
 
     if (result != null && result.isNotEmpty) {
-      try {
-        await ref.read(journalNotifierProvider.notifier).addNote(
-              tripId: widget.tripId,
-              content: result,
-              stopIdFuture: Future.value(stopId),
-            );
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Note added to journal'),
-              behavior: SnackBarBehavior.floating,
-              action: SnackBarAction(
-                label: 'View',
-                onPressed: () =>
-                    context.push('/trip/${widget.tripId}/journal'),
-              ),
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Note added to journal'),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: () =>
+                  context.push('/trip/${widget.tripId}/journal'),
             ),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Could not save note: $e'),
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-          );
-        }
+          ),
+        );
       }
+      ref.read(journalNotifierProvider.notifier).addNote(
+            tripId: widget.tripId,
+            content: result,
+            stopIdFuture: Future.value(stopId),
+          ).catchError((e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Could not save note: $e'),
+                  behavior: SnackBarBehavior.floating,
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+            }
+          });
     }
   }
 
@@ -236,13 +234,6 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = 'photo_$timestamp.jpg';
 
-      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
-            tripId: widget.tripId,
-            bytes: bytes,
-            fileName: fileName,
-            stopId: stopId,
-          );
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -256,11 +247,28 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
           ),
         );
       }
+
+      ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+            tripId: widget.tripId,
+            bytes: bytes,
+            fileName: fileName,
+            stopId: stopId,
+          ).catchError((e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Failed to upload photo: $e'),
+                  behavior: SnackBarBehavior.floating,
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+            }
+          });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to upload photo: $e'),
+            content: Text('Failed to read photo: $e'),
             behavior: SnackBarBehavior.floating,
             backgroundColor: Theme.of(context).colorScheme.error,
           ),
@@ -458,6 +466,11 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         ),
         title: const Text('Your Route Plan'),
         actions: [
+          IconButton(
+            onPressed: () => context.push('/trip/${widget.tripId}/journal'),
+            icon: const Icon(Icons.menu_book_outlined),
+            tooltip: 'Journal',
+          ),
           IconButton(
             onPressed: () => context.push('/trip/${widget.tripId}/edit'),
             icon: const Icon(Icons.tune_rounded),

@@ -987,7 +987,7 @@ class GeminiService {
       ..writeln(rawData)
       ..writeln()
       ..writeln(
-        'Write a 2-4 paragraph summary. No headers or bullet points — just flowing prose.',
+        'Write a short, engaging 1-2 paragraph summary. Be concise. No headers or bullet points — just flowing prose.',
       );
 
     try {
