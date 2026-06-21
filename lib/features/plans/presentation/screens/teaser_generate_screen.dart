@@ -63,8 +63,11 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
       }
       final now = DateTime.now();
       final cityPoint = LatLng(teaser.cityLat, teaser.cityLng);
+      // Reuse the trip created on a previous attempt so retrying after a
+      // mid-pipeline failure doesn't orphan an empty "planned" trip on every
+      // tap. applyItinerary dedupes stops by name, so re-running is safe.
       final draft = Trip(
-        id: const Uuid().v4(),
+        id: _createdTripId ?? const Uuid().v4(),
         userId: userId,
         title: teaser.title,
         startLocationName: teaser.cityName,
@@ -82,8 +85,14 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
         createdAt: now,
         updatedAt: now,
       );
-      final trip = await ref.read(tripRepositoryProvider).createTrip(draft);
-      _createdTripId = trip.id;
+      final Trip trip;
+      if (_createdTripId == null) {
+        trip = await ref.read(tripRepositoryProvider).createTrip(draft);
+        _createdTripId = trip.id;
+      } else {
+        // Already created on an earlier attempt — reuse it as-is.
+        trip = draft;
+      }
 
       // 2. Discover places around the city (radial — origin == destination).
       if (!mounted) return;

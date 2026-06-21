@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_card.dart';
@@ -29,13 +30,23 @@ class PlanTemplateCarousel extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                child: Text(
-                  'Trending near you',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
+                padding: const EdgeInsets.fromLTRB(20, 0, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Trending near you',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => context.push('/plans/discover'),
+                      child: const Text('See all'),
+                    ),
+                  ],
                 ),
               ),
               // Featured Top Plan

@@ -68,12 +68,17 @@ class PaginatedTripsNotifier extends StateNotifier<PaginatedTripsState> {
   // without a server round-trip.
   ({Trip trip, int index})? _lastRemoved;
 
+  // IDs of trips that have been swiped-to-delete but not yet confirmed on the
+  // server. Any refresh/loadMore that re-fetches from the DB filters these out
+  // so the deleted trip doesn't flash back into view.
+  final Set<String> _pendingDeleteIds = {};
+
   Future<void> loadInitial() async {
     state = const PaginatedTripsState(status: PaginatedTripsStatus.loading);
     try {
       final page = await _repo.getTripsPage(offset: 0, limit: _pageSize);
       state = PaginatedTripsState(
-        trips: page,
+        trips: _filterPending(page),
         status: PaginatedTripsStatus.ready,
         hasMore: page.length == _pageSize,
       );
@@ -98,7 +103,7 @@ class PaginatedTripsNotifier extends StateNotifier<PaginatedTripsState> {
         limit: _pageSize,
       );
       state = state.copyWith(
-        trips: [...state.trips, ...page],
+        trips: [...state.trips, ..._filterPending(page)],
         isLoadingMore: false,
         hasMore: page.length == _pageSize,
       );
@@ -116,7 +121,7 @@ class PaginatedTripsNotifier extends StateNotifier<PaginatedTripsState> {
     try {
       final page = await _repo.getTripsPage(offset: 0, limit: _pageSize);
       state = PaginatedTripsState(
-        trips: page,
+        trips: _filterPending(page),
         status: PaginatedTripsStatus.ready,
         hasMore: page.length == _pageSize,
       );
@@ -136,19 +141,30 @@ class PaginatedTripsNotifier extends StateNotifier<PaginatedTripsState> {
     final idx = state.trips.indexWhere((t) => t.id == tripId);
     if (idx < 0) return;
     _lastRemoved = (trip: state.trips[idx], index: idx);
+    _pendingDeleteIds.add(tripId);
     state = state.copyWith(trips: [...state.trips]..removeAt(idx));
   }
 
   void undoRemove() {
     final removed = _lastRemoved;
     if (removed == null) return;
+    _pendingDeleteIds.remove(removed.trip.id);
     final list = [...state.trips];
     list.insert(removed.index.clamp(0, list.length), removed.trip);
     state = state.copyWith(trips: list);
     _lastRemoved = null;
   }
 
-  void commitRemove() => _lastRemoved = null;
+  void commitRemove(String tripId) {
+    _lastRemoved = null;
+    _pendingDeleteIds.remove(tripId);
+  }
+
+  /// Filters out any trips whose IDs are in the pending-delete set.
+  List<Trip> _filterPending(List<Trip> trips) {
+    if (_pendingDeleteIds.isEmpty) return trips;
+    return trips.where((t) => !_pendingDeleteIds.contains(t.id)).toList();
+  }
 }
 
 final paginatedTripsProvider =

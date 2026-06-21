@@ -1,78 +1,73 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 
-/// Persists generated teasers per city per day so we make at most one cheap
-/// Gemini call per city per day per device. The date is baked into the key, so
-/// yesterday's entries are simply never read (and swept opportunistically).
+/// Persists generated teasers per city per day globally in Supabase so we make
+/// at most one cheap Gemini call per city per day across all users.
 class TeaserCache {
-  // v3: teasers are now destination-based (own coords), not pinned to the
-  // current city — bump invalidates any v2 entries cached today.
-  static const _prefix = 'teasers_v3_';
-
-  String _today() {
-    final now = DateTime.now();
-    return '${now.year}-${now.month.toString().padLeft(2, '0')}-'
-        '${now.day.toString().padLeft(2, '0')}';
-  }
+  TeaserCache(this._client);
+  
+  final SupabaseClient _client;
 
   String _slug(String city) =>
       city.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
 
-  String _key(String city) => '$_prefix${_slug(city)}_${_today()}';
+  String _today() {
+    final now = DateTime.now().toUtc();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
 
   /// Returns cached teasers for [city] generated today, or null on miss.
   Future<List<PlanTeaser>?> read(String city) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_key(city));
-      if (raw == null) return null;
-      final list = jsonDecode(raw) as List<dynamic>;
+      final response = await _client
+          .from('city_teasers')
+          .select('teasers')
+          .eq('city_name', _slug(city))
+          .eq('generation_date', _today())
+          .maybeSingle();
+
+      if (response == null) return null;
+      
+      final list = response['teasers'] as List<dynamic>;
       return list
           .whereType<Map>()
           .map((e) => PlanTeaser.fromJson(e.map((k, v) => MapEntry(k.toString(), v))))
           .toList();
     } catch (e) {
-      debugPrint('[TeaserCache] read failed: $e');
+      debugPrint('[TeaserCache] read from Supabase failed: $e');
       return null;
     }
   }
 
   Future<void> write(String city, List<PlanTeaser> teasers) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _key(city),
-        jsonEncode(teasers.map((t) => t.toJson()).toList()),
-      );
-      await _sweepStale(prefs);
+      await _client.from('city_teasers').upsert({
+        'city_name': _slug(city),
+        'generation_date': _today(),
+        'teasers': teasers.map((t) => t.toJson()).toList(),
+      }, onConflict: 'city_name, generation_date');
     } catch (e) {
-      debugPrint('[TeaserCache] write failed: $e');
+      debugPrint('[TeaserCache] write to Supabase failed: $e');
     }
   }
 
   Future<void> clear(String city) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_key(city));
+      await _client
+          .from('city_teasers')
+          .delete()
+          .eq('city_name', _slug(city))
+          .eq('generation_date', _today());
     } catch (e) {
-      debugPrint('[TeaserCache] clear failed: $e');
-    }
-  }
-
-  /// Drops any teaser entries not from today to keep prefs tidy.
-  Future<void> _sweepStale(SharedPreferences prefs) async {
-    final suffix = '_${_today()}';
-    for (final key in prefs.getKeys()) {
-      if (key.startsWith(_prefix) && !key.endsWith(suffix)) {
-        await prefs.remove(key);
-      }
+      debugPrint('[TeaserCache] clear in Supabase failed: $e');
     }
   }
 }
 
-final teaserCacheProvider = Provider<TeaserCache>((ref) => TeaserCache());
+final teaserCacheProvider = Provider<TeaserCache>((ref) {
+  return TeaserCache(ref.watch(supabaseClientProvider));
+});

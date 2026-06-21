@@ -1043,21 +1043,33 @@ class GeminiService {
   Future<List<Map<String, dynamic>>> generateTeasers({
     required String city,
     String? country,
+    List<String> excludeDestinations = const [],
+    int count = 3,
   }) async {
+    final n = count.clamp(1, 10);
     final where = country != null && country.isNotEmpty
         ? '$city, $country'
         : city;
     final prompt = StringBuffer()
       ..writeln(
-        'You are a travel inspiration engine. Suggest 5 distinct, appealing '
+        'You are a travel inspiration engine. Suggest EXACTLY $n distinct, appealing '
         'single-destination trip ideas for someone currently in $where. Each '
         'idea is a trip TO a specific, real, reachable destination (a town, '
         'city, or well-known area) — not a generic theme. Prefer destinations '
-        'within a day\'s travel of $where.',
-      )
+        'within a day\'s travel of $where. Provide hidden gems and lesser-known locations to ensure variety. DO NOT return the same places every time.',
+      );
+      
+    if (excludeDestinations.isNotEmpty) {
+      prompt.writeln();
+      prompt.writeln(
+        'CRITICAL: You MUST NOT suggest any of the following destinations, as the user has already seen them: ${excludeDestinations.join(', ')}.',
+      );
+    }
+    
+    prompt
       ..writeln()
       ..writeln(
-        'Each idea must be genuinely different in theme (e.g. culture, '
+        'Each of the $n ideas MUST be genuinely different in theme (e.g. culture, '
         'food, nature, nightlife, family, hidden gems) AND a different place.',
       )
       ..writeln('For each, provide:')
@@ -1066,17 +1078,32 @@ class GeminiService {
         'geocodable name (e.g. "Hampi, Karnataka" or "Goa, India"). Must NOT '
         'be the same as $where unless it is genuinely the best idea.',
       )
-      ..writeln('- "title": a short, catchy headline (max ~6 words)')
+      ..writeln(
+        '- "title": a vivid, specific headline that captures the feeling of '
+        'THIS trip (max ~6 words). Make it evocative and concrete — avoid '
+        'generic filler like "Weekend Getaway", "Hidden Gem" or "City Escape" '
+        'on their own.',
+      )
       ..writeln('- "emoji": ONE relevant emoji')
+      ..writeln(
+        '- "highlights": an array of 2-3 SPECIFIC, iconic draws of the '
+        'destination — real landmarks, dishes, or experiences (e.g. '
+        '["Taj Mahal", "Mughal gardens", "street chaat"]). Each ≤ 4 words. '
+        'These are the marquee things the traveller will actually see or do, '
+        'NOT generic themes.',
+      )
       ..writeln('- "vibe_tags": 4-6 short lowercase tags')
       ..writeln(
         '- "vibe_category": exactly one of: culture, food, nature, nightlife, family, relaxation, shopping, adventure, romance, general',
       )
-      ..writeln('- "summary": one enticing sentence')
+      ..writeln(
+        '- "summary": one enticing sentence that names at least one concrete, '
+        'specific draw of the destination.',
+      )
       ..writeln('- "duration_days": an integer 1-4')
       ..writeln()
       ..writeln(
-        'Respond ONLY with a valid JSON array of 5 objects, no markdown.',
+        'Respond ONLY with a valid JSON array of exactly $n objects, no markdown.',
       );
 
     GeminiException? lastError;
@@ -1087,7 +1114,7 @@ class GeminiService {
               [Content.text(prompt.toString())],
               generationConfig: GenerationConfig(
                 responseMimeType: 'application/json',
-                maxOutputTokens: 700,
+                maxOutputTokens: n > 3 ? 3000 : 1500,
                 temperature: 0.9,
               ),
             )
@@ -1101,7 +1128,7 @@ class GeminiService {
         return decoded
             .whereType<Map>()
             .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
-            .take(3)
+            .take(n)
             .toList();
       } on TimeoutException {
         lastError = GeminiException('Teaser generation timed out.');

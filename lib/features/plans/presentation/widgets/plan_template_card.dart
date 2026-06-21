@@ -24,6 +24,8 @@ class PlanTemplateCard extends StatelessWidget {
       if (template.durationDays != null)
         '${template.durationDays} ${template.durationDays == 1 ? 'day' : 'days'}',
       if (distanceKm != null) '$distanceKm km away',
+      if (template.ratingAvg != null && template.ratingCount > 0)
+        '★ ${template.ratingAvg!.toStringAsFixed(1)}',
     ];
 
     return Material(
@@ -145,10 +147,15 @@ class CompactPlanTemplateTile extends StatelessWidget {
     super.key,
     required this.template,
     this.distanceKm,
+    this.showHub = false,
   });
 
   final PlanTemplate template;
   final int? distanceKm;
+
+  /// Show the plan's hub/city in the meta line — on by default for the
+  /// discovery catalog, off for the home carousel (which is already local).
+  final bool showHub;
 
   @override
   Widget build(BuildContext context) {
@@ -156,10 +163,15 @@ class CompactPlanTemplateTile extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     final metaParts = <String>[
+      if (showHub && template.hubName.isNotEmpty) template.hubName,
       if (template.durationDays != null)
         '${template.durationDays} ${template.durationDays == 1 ? 'day' : 'days'}',
       if (distanceKm != null) '$distanceKm away',
+      if (template.ratingAvg != null && template.ratingCount > 0)
+        '★ ${template.ratingAvg!.toStringAsFixed(1)}',
     ];
+    final hasAuthor =
+        template.authorName != null && template.authorName!.isNotEmpty;
 
     return InkWell(
       onTap: () => context.push('/plans/${template.id}', extra: template),
@@ -213,6 +225,46 @@ class CompactPlanTemplateTile extends StatelessWidget {
                         color: colorScheme.onSurfaceVariant,
                       ),
                     ),
+                  if (hasAuthor) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 9,
+                          backgroundColor: colorScheme.surfaceContainerHighest,
+                          backgroundImage: template.authorAvatarUrl != null
+                              ? CachedNetworkImageProvider(
+                                  template.authorAvatarUrl!)
+                              : null,
+                          child: template.authorAvatarUrl == null
+                              ? Icon(Icons.person_rounded,
+                                  size: 11, color: colorScheme.onSurfaceVariant)
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'by ${template.authorName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (template.adoptionCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '🧭 ${template.adoptionCount}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),

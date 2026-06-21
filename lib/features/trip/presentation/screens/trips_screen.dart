@@ -283,8 +283,8 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
               Future.delayed(const Duration(seconds: 4), () async {
                 if (_pendingDeleteId == tripId) {
                   _pendingDeleteId = null;
-                  notifier.commitRemove();
                   await ref.read(tripRepositoryProvider).deleteTrip(tripId);
+                  notifier.commitRemove(tripId);
                   // Keep home / pickers in sync with the deletion.
                   ref.invalidate(recentTripsProvider);
                 }

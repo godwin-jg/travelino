@@ -66,7 +66,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
     super.dispose();
   }
 
-  Future<void> _createTrip() async {
+  Future<void> _createTrip({bool manual = false}) async {
     if (widget.startName == null ||
         widget.endName == null ||
         widget.startLat == null ||
@@ -156,15 +156,20 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
       ref.invalidate(recentTripsProvider);
       if (mounted) {
-        final vehicle = ref
-            .read(vehiclesProvider)
-            .valueOrNull
-            ?.where((v) => v.id == _selectedVehicleId)
-            .firstOrNull;
-        context.push(
-          '/trip/${created.id}/preferences',
-          extra: {'trip': created, 'stops': stopsToAdd, 'vehicle': vehicle},
-        );
+        if (manual) {
+          // Skip AI discovery — go straight to the hand-built plan editor.
+          context.push('/trip/${created.id}/build');
+        } else {
+          final vehicle = ref
+              .read(vehiclesProvider)
+              .valueOrNull
+              ?.where((v) => v.id == _selectedVehicleId)
+              .firstOrNull;
+          context.push(
+            '/trip/${created.id}/preferences',
+            extra: {'trip': created, 'stops': stopsToAdd, 'vehicle': vehicle},
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -500,25 +505,42 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
 
             // Bottom CTA
             BottomActionBar(
-              child: SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: FilledButton(
-                  onPressed: _isCreating ? null : _createTrip,
-                  child: _isCreating
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'Start Planning',
-                          style: TextStyle(fontSize: 16),
-                        ),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: FilledButton.icon(
+                      onPressed: _isCreating ? null : () => _createTrip(),
+                      icon: _isCreating
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.auto_awesome_rounded),
+                      label: Text(
+                        _isCreating ? 'Creating…' : 'Plan with AI',
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _isCreating ? null : () => _createTrip(manual: true),
+                      icon: const Icon(Icons.edit_note_rounded),
+                      label: const Text('Build it myself',
+                          style: TextStyle(fontSize: 15)),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

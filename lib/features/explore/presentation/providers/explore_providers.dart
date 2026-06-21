@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/places_service.dart';
@@ -44,4 +46,22 @@ final exploreNearbyProvider =
     radius: 30000,
     types: types,
   );
+});
+
+/// Bumped each time the user taps "Shuffle". 0 = the API's default prominence
+/// order (famous places first); any other value reshuffles the *already
+/// fetched* list client-side, so it's instant and costs no extra API calls.
+final exploreShuffleSeedProvider = StateProvider<int>((ref) => 0);
+
+/// The nearby list as actually displayed: prominence order by default,
+/// deterministically reshuffled when the user has tapped Shuffle. Re-deriving
+/// off the seed (rather than refetching) keeps it free and instant.
+final exploreNearbyDisplayProvider =
+    Provider.autoDispose<AsyncValue<List<Map<String, dynamic>>>>((ref) {
+  final base = ref.watch(exploreNearbyProvider);
+  final seed = ref.watch(exploreShuffleSeedProvider);
+  return base.whenData((places) {
+    if (seed == 0 || places.length < 2) return places;
+    return [...places]..shuffle(Random(seed));
+  });
 });

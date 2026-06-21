@@ -10,6 +10,11 @@ import 'package:travelino/features/auth/presentation/screens/forgot_password_scr
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
+import 'package:travelino/features/plans/presentation/screens/author_profile_screen.dart';
+import 'package:travelino/features/plans/presentation/screens/following_feed_screen.dart';
+import 'package:travelino/features/plans/presentation/screens/plan_builder_screen.dart';
+import 'package:travelino/features/plans/presentation/screens/plan_discover_screen.dart';
+import 'package:travelino/features/plans/presentation/screens/plan_saved_screen.dart';
 import 'package:travelino/features/plans/presentation/screens/plan_template_detail_screen.dart';
 import 'package:travelino/features/plans/presentation/screens/teaser_generate_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/login_screen.dart';
@@ -281,6 +286,28 @@ final routerProvider = Provider<GoRouter>((ref) {
           return TeaserGenerateScreen(teaser: teaser);
         },
       ),
+      // Browse/search all published plans. Must precede '/plans/:id' so the
+      // literal 'discover' segment isn't captured as an id.
+      GoRoute(
+        path: '/plans/discover',
+        builder: (context, state) => const PlanDiscoverScreen(),
+      ),
+      // The user's "Want to go" saved list. Also precedes '/plans/:id'.
+      GoRoute(
+        path: '/plans/saved',
+        builder: (context, state) => const PlanSavedScreen(),
+      ),
+      // Public creator profile.
+      GoRoute(
+        path: '/u/:id',
+        builder: (context, state) =>
+            AuthorProfileScreen(userId: state.pathParameters['id']!),
+      ),
+      // Feed of plans from creators the user follows.
+      GoRoute(
+        path: '/plans/following',
+        builder: (context, state) => const FollowingFeedScreen(),
+      ),
       // Curated plan preview (pushed above the shell → back pops to home).
       GoRoute(
         path: '/plans/:id',
@@ -350,6 +377,17 @@ final routerProvider = Provider<GoRouter>((ref) {
               return _slideFadePage(
                 state: state,
                 child: TripDetailScreen(tripId: id),
+              );
+            },
+          ),
+          // Manual plan builder — craft/edit the day-by-day itinerary by hand.
+          GoRoute(
+            path: 'build',
+            pageBuilder: (context, state) {
+              final id = state.pathParameters['id']!;
+              return _slideFadePage(
+                state: state,
+                child: PlanBuilderScreen(tripId: id),
               );
             },
           ),

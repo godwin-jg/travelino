@@ -17,6 +17,7 @@ import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.da
 import 'package:travelino/features/ai/presentation/widgets/stop_photo_gallery.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/features/plans/presentation/widgets/publish_to_trending_sheet.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
@@ -482,6 +483,22 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               icon: const Icon(Icons.map_outlined),
               tooltip: 'Open map',
             ),
+          if (tripAsync.valueOrNull?.aiItinerary != null) ...[
+            IconButton(
+              onPressed: () => context.push('/trip/${widget.tripId}/build'),
+              icon: const Icon(Icons.edit_note_rounded),
+              tooltip: 'Edit plan',
+            ),
+            IconButton(
+              onPressed: () => showPublishToTrendingSheet(
+                context,
+                trip: tripAsync.value!,
+                stops: allStops,
+              ),
+              icon: const Icon(Icons.campaign_outlined),
+              tooltip: 'Share to Trending',
+            ),
+          ],
         ],
       ),
       body: tripAsync.when(
@@ -1294,6 +1311,12 @@ class _EmptyState extends ConsumerWidget {
               onPressed: () => _navigateToGenerator(context, ref),
               icon: const Icon(Icons.auto_awesome),
               label: const Text('Generate Plan'),
+            ),
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed: () => context.push('/trip/$tripId/build'),
+              icon: const Icon(Icons.edit_note_rounded, size: 20),
+              label: const Text('Build it myself'),
             ),
           ],
         ),

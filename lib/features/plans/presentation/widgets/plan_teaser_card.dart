@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 
+/// Shared dimensions for the home "Ideas from {City}" carousel so the card, the
+/// loading skeleton, the "More ideas" tile and the row height stay in sync.
+const double kPlanTeaserCardWidth = 158;
+const double kPlanTeaserCardHeight = 248;
+
 /// Portrait "story-style" card for the home "Ideas for {City}" row.
 /// Distinctly different aspect ratio to break carousel fatigue.
 class PlanTeaserCard extends StatelessWidget {
@@ -34,7 +39,7 @@ class PlanTeaserCard extends StatelessWidget {
     final fallbackAsset = _getFallbackAsset(teaser.vibeCategory);
 
     return SizedBox(
-      width: 140, // Portrait width
+      width: kPlanTeaserCardWidth,
       child: Material(
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
@@ -98,10 +103,33 @@ class PlanTeaserCard extends StatelessWidget {
                         child: Text(teaser.emoji, style: const TextStyle(fontSize: 22)),
                       ),
                       const Spacer(),
-                      // Title at the bottom
+                      // Destination — so the idea always names where it goes.
+                      if (teaser.cityName.isNotEmpty)
+                        Row(
+                          children: [
+                            const Icon(Icons.place_rounded,
+                                size: 12, color: Colors.white),
+                            const SizedBox(width: 2),
+                            Expanded(
+                              child: Text(
+                                teaser.cityName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(height: 3),
+                      // Title — the hook
                       Text(
                         teaser.title,
-                        maxLines: 3,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
@@ -111,7 +139,22 @@ class PlanTeaserCard extends StatelessWidget {
                           letterSpacing: -0.2,
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      // Highlights — the specific places/experiences to see.
+                      if (teaser.highlights.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          teaser.highlights.take(3).join('  ·  '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.78),
+                            fontSize: 10.5,
+                            height: 1.2,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
                       // Duration pill
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

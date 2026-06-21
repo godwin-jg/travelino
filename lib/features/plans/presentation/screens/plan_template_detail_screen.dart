@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/theme/app_theme.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/features/plans/data/plan_template_repository.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_day_header.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_route_map.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_stat_row.dart';
@@ -13,6 +15,8 @@ import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.da
 import 'package:travelino/features/plans/data/plan_adoption_service.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
+import 'package:travelino/features/plans/presentation/widgets/plan_reviews_section.dart';
+import 'package:travelino/features/plans/presentation/widgets/rating_stars.dart';
 
 /// Read-only preview of a curated plan. Renders from the template's cached
 /// `ai_itinerary` and offers a single "Use this plan" CTA that clones it into
@@ -174,6 +178,12 @@ class _PlanTemplateDetailScreenState
                 ),
               ),
             ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+              sliver: SliverToBoxAdapter(
+                child: _SocialBar(template: template),
+              ),
+            ),
             if (template.summary != null)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -237,6 +247,13 @@ class _PlanTemplateDetailScreenState
                   child: _ProTips(tips: proTips),
                 ),
               ),
+            // Reviews
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 28, 20, 0),
+              sliver: SliverToBoxAdapter(
+                child: PlanReviewsSection(template: template),
+              ),
+            ),
             SliverToBoxAdapter(
               child: SizedBox(height: MediaQuery.of(context).padding.bottom + 100),
             ),
@@ -292,6 +309,37 @@ class _PlanTemplateDetailScreenState
               ),
             ),
           ),
+          // Top-right actions: Save (everyone), and report/remove for
+          // community plans.
+          Positioned(
+            top: topPad + 8,
+            right: 8,
+            child: Row(
+              children: [
+                _SaveButton(templateId: template.id),
+                if (template.source == 'community') ...[
+                  const SizedBox(width: 8),
+                  Material(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    shape: const CircleBorder(),
+                    child: _isMine(template)
+                        ? IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                color: Colors.white),
+                            tooltip: 'Remove from Trending',
+                            onPressed: () => _confirmRemove(context, template),
+                          )
+                        : IconButton(
+                            icon: const Icon(Icons.flag_outlined,
+                                color: Colors.white),
+                            tooltip: 'Report this plan',
+                            onPressed: () => _confirmReport(context, template),
+                          ),
+                  ),
+                ],
+              ],
+            ),
+          ),
           Positioned(
             left: 20,
             right: 20,
@@ -299,6 +347,33 @@ class _PlanTemplateDetailScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (template.source == 'community') ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.people_alt_rounded,
+                            size: 12, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text(
+                          'Community plan',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   template.title,
                   style: theme.textTheme.headlineSmall?.copyWith(
@@ -324,12 +399,139 @@ class _PlanTemplateDetailScreenState
                     ),
                   ],
                 ),
+                if (template.authorName != null &&
+                    template.authorName!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: template.authorId == null
+                        ? null
+                        : () => context.push('/u/${template.authorId}'),
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 11,
+                          backgroundColor: Colors.white24,
+                          backgroundImage: template.authorAvatarUrl != null
+                              ? CachedNetworkImageProvider(
+                                  template.authorAvatarUrl!)
+                              : null,
+                          child: template.authorAvatarUrl == null
+                              ? const Icon(Icons.person_rounded,
+                                  size: 13, color: Colors.white)
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'by ${template.authorName}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (template.authorId != null) ...[
+                          const SizedBox(width: 2),
+                          const Icon(Icons.chevron_right_rounded,
+                              size: 16, color: Colors.white70),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  bool _isMine(PlanTemplate template) =>
+      template.authorId != null &&
+      template.authorId == ref.read(supabaseUserIdProvider);
+
+  Future<void> _confirmRemove(BuildContext context, PlanTemplate template) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove from Trending?'),
+        content: const Text(
+          'Your plan will no longer appear in "Trending near you". Your own '
+          'trip stays untouched.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      await ref.read(planTemplateRepositoryProvider).deleteMyTemplate(template.id);
+      ref.invalidate(nearbyPlanTemplatesProvider);
+      if (!context.mounted) return;
+      context.showSuccessToast('Removed from Trending');
+      popOrGo(context, '/home');
+    } catch (_) {
+      if (!context.mounted) return;
+      context.showErrorToast("Couldn't remove your plan. Please try again.");
+    }
+  }
+
+  Future<void> _confirmReport(BuildContext context, PlanTemplate template) async {
+    const reasons = [
+      'Inappropriate or offensive',
+      'Inaccurate or misleading',
+      'Spam or advertising',
+      'Other',
+    ];
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                'Report this plan',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            for (final r in reasons)
+              ListTile(
+                title: Text(r),
+                onTap: () => Navigator.of(ctx).pop(r),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (reason == null || !context.mounted) return;
+
+    try {
+      await ref
+          .read(planTemplateRepositoryProvider)
+          .reportTemplate(template.id, reason: reason);
+      if (!context.mounted) return;
+      context.showSuccessToast('Thanks — our team will take a look');
+    } catch (_) {
+      if (!context.mounted) return;
+      context.showErrorToast("Couldn't submit your report. Please try again.");
+    }
   }
 
   Widget _buildCta(BuildContext context, PlanTemplate template) {
@@ -409,6 +611,99 @@ class _ProTips extends StatelessWidget {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Circular Save (bookmark) button for the detail header. Reflects and toggles
+/// the user's saved state.
+class _SaveButton extends ConsumerWidget {
+  const _SaveButton({required this.templateId});
+
+  final String templateId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final saved =
+        ref.watch(mySavedTemplateIdsProvider).valueOrNull?.contains(templateId) ??
+            false;
+    return Material(
+      color: Colors.black.withValues(alpha: 0.35),
+      shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: saved ? 'Saved' : 'Save for later',
+        icon: Icon(
+          saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+          color: saved ? AppTheme.limeGreen : Colors.white,
+        ),
+        onPressed: () async {
+          await ref
+              .read(planTemplateRepositoryProvider)
+              .toggleSave(templateId, save: !saved);
+          ref.invalidate(mySavedTemplateIdsProvider);
+        },
+      ),
+    );
+  }
+}
+
+/// Average rating + the user's own tappable rating, shown under the stat row.
+class _SocialBar extends ConsumerWidget {
+  const _SocialBar({required this.template});
+
+  final PlanTemplate template;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final myRating = ref.watch(myTemplateRatingProvider(template.id)).valueOrNull;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (template.ratingAvg != null && template.ratingCount > 0)
+                RatingStars(
+                  value: template.ratingAvg!,
+                  count: template.ratingCount,
+                  size: 15,
+                )
+              else
+                Text('Not rated yet',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              const SizedBox(height: 2),
+              Text(
+                myRating != null ? 'Your rating' : 'Tap to rate',
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const Spacer(),
+          InteractiveStars(
+            rating: myRating ?? 0,
+            size: 28,
+            onRate: (value) async {
+              await ref
+                  .read(planTemplateRepositoryProvider)
+                  .rateTemplate(template.id, value);
+              ref.invalidate(myTemplateRatingProvider(template.id));
+              if (context.mounted) {
+                context.showSuccessToast('Thanks for rating!');
+              }
+            },
+          ),
         ],
       ),
     );

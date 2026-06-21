@@ -96,9 +96,14 @@ class PlanAdoptionService {
   }
 }
 
-/// Current user id, or null when signed out.
+/// Current user id, or null when signed out. Reactive: recomputes whenever the
+/// auth state changes (sign in / out / switch account) by watching the auth
+/// stream, so dependents never read a stale identity. Reading
+/// `auth.currentUser` once would cache the first user forever.
 final supabaseUserIdProvider = Provider<String?>((ref) {
-  return ref.watch(supabaseClientProvider).auth.currentUser?.id;
+  final authState = ref.watch(authStateProvider);
+  final streamUser = authState.whenOrNull(data: (s) => s.session?.user);
+  return (streamUser ?? SupabaseService.client.auth.currentUser)?.id;
 });
 
 final planAdoptionServiceProvider = Provider<PlanAdoptionService>((ref) {

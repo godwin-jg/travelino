@@ -31,6 +31,13 @@ class PlanTemplate extends Equatable {
     required this.status,
     required this.adoptionCount,
     required this.completionCount,
+    this.authorId,
+    this.authorName,
+    this.authorAvatarUrl,
+    this.ratingAvg,
+    this.ratingCount = 0,
+    this.saveCount = 0,
+    this.reviewCount = 0,
   });
 
   final String id;
@@ -62,6 +69,20 @@ class PlanTemplate extends Equatable {
   final String status; // draft | published | flagged | rejected
   final int adoptionCount;
   final int completionCount;
+
+  /// Author of a `community` plan (profiles.id); null for editorial/AI plans.
+  final String? authorId;
+
+  /// Author identity, joined from `profiles` by the discovery RPC. Null on
+  /// surfaces that don't join it (e.g. the nearby carousel).
+  final String? authorName;
+  final String? authorAvatarUrl;
+
+  /// Social signals (maintained by triggers). [ratingAvg] is null until rated.
+  final double? ratingAvg;
+  final int ratingCount;
+  final int saveCount;
+  final int reviewCount;
 
   /// Great-circle distance in km from [lat]/[lng] to this plan's hub, for
   /// display on cards. Null when no user location is available.
@@ -108,6 +129,13 @@ class PlanTemplate extends Equatable {
       status: json['status'] as String? ?? 'published',
       adoptionCount: json['adoption_count'] as int? ?? 0,
       completionCount: json['completion_count'] as int? ?? 0,
+      authorId: json['author_id'] as String?,
+      authorName: json['author_name'] as String?,
+      authorAvatarUrl: json['author_avatar'] as String?,
+      ratingAvg: (json['rating_avg'] as num?)?.toDouble(),
+      ratingCount: json['rating_count'] as int? ?? 0,
+      saveCount: json['save_count'] as int? ?? 0,
+      reviewCount: json['review_count'] as int? ?? 0,
     );
   }
 
@@ -137,5 +165,12 @@ class PlanTemplate extends Equatable {
         status,
         adoptionCount,
         completionCount,
+        authorId,
+        authorName,
+        authorAvatarUrl,
+        ratingAvg,
+        ratingCount,
+        saveCount,
+        reviewCount,
       ];
 }

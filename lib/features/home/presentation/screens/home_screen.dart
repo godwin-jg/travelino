@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/home_image_cache_manager.dart';
@@ -27,6 +28,10 @@ String _formatKm(double km) {
   if (km < 10) return '${km.toStringAsFixed(1)} km';
   return '${km.round()} km';
 }
+
+/// Height of the inspiration hero. Shared so the home screen can tell when the
+/// hero (and its dark top scrim) has scrolled out from under the status bar.
+const double _kHomeHeroHeight = 320;
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -61,14 +66,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return _startName != null && _endName != null;
   }
 
+  final ScrollController _scrollController = ScrollController();
+
+  /// Whether the dark hero still sits under the status bar. Drives white vs.
+  /// theme-coloured system icons so they stay legible over both the hero image
+  /// and the lighter feed below it.
+  bool _heroUnderStatusBar = true;
+  double _topInset = 0;
+
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final seen = await hasSeenOnboarding();
       if (!seen && mounted) context.push('/onboarding');
     });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    // Keep white icons until the hero has scrolled far enough that the status
+    // bar now overlaps the lighter content below it.
+    final threshold = (_kHomeHeroHeight - _topInset - 8).clamp(0, double.infinity);
+    final underHero = _scrollController.offset < threshold;
+    if (underHero != _heroUnderStatusBar) {
+      setState(() => _heroUnderStatusBar = underHero);
+    }
   }
 
   Future<void> _tryGetCurrentLocation() async {
@@ -145,8 +175,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final heroImageUrl =
         ref.watch(homeHeroImageUrlProvider(_endName)).valueOrNull;
 
-    return Scaffold(
+    _topInset = MediaQuery.of(context).padding.top;
+    // White icons over the dark hero; theme-appropriate icons over the feed.
+    final scrolledStyle = Theme.of(context).brightness == Brightness.dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+    final overlayStyle =
+        (_heroUnderStatusBar ? SystemUiOverlayStyle.light : scrolledStyle)
+            .copyWith(statusBarColor: Colors.transparent);
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
       body: CustomScrollView(
+        controller: _scrollController,
         slivers: [
           // Hero — travel image + greeting + compact "Where to?" pill
           SliverToBoxAdapter(
@@ -304,6 +346,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
           const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
+      ),
       ),
     );
   }
@@ -686,13 +729,23 @@ class _TripPhotoSlideshowState extends State<_TripPhotoSlideshow> {
     final url = widget.urls[_index];
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 800),
+      // Expand both the incoming and outgoing images to fill the photo strip,
+      // exactly like the original single-image Stack(fit: StackFit.expand) did.
+      // Without this the default (loose) layout lets the image size to its
+      // intrinsic content and it no longer spans the full card width.
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.expand,
+        children: [
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
       child: CachedNetworkImage(
         key: ValueKey(url),
         imageUrl: url,
         cacheManager: HomeImageCacheManager.instance,
+        useOldImageOnUrlChange: true,
         fit: BoxFit.cover,
-        width: double.infinity,
-        height: double.infinity,
         placeholder: (_, __) => widget.fallback,
         errorWidget: (_, __, ___) => widget.fallback,
       ),
@@ -751,7 +804,7 @@ class _HomeHero extends StatelessWidget {
         : _greeting;
 
     return SizedBox(
-      height: 320,
+      height: _kHomeHeroHeight,
       child: Stack(
         fit: StackFit.expand,
         children: [

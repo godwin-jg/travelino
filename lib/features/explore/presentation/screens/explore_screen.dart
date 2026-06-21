@@ -104,7 +104,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final selectedVibe = ref.watch(selectedExploreVibeProvider);
-    final nearbyAsync = ref.watch(exploreNearbyProvider);
+    final nearbyAsync = ref.watch(exploreNearbyDisplayProvider);
     final hasGpsLocation = ref.watch(userLocationProvider) != null;
     final searchLocation = ref.watch(exploreSearchLocationProvider);
     final hasLocation = searchLocation != null || hasGpsLocation;
@@ -236,9 +236,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               child: _VibeConnectedSwitcher(
                 selectedVibe: selectedVibe,
                 searchLabel: searchLocation?.label,
-                onChanged: (vibeName) =>
-                    ref.read(selectedExploreVibeProvider.notifier).state =
-                        vibeName,
+                onChanged: (vibeName) {
+                  ref.read(selectedExploreVibeProvider.notifier).state =
+                      vibeName;
+                  // New vibe → show prominence order first, not a carried shuffle.
+                  ref.read(exploreShuffleSeedProvider.notifier).state = 0;
+                },
               ),
             ),
           ),
@@ -257,14 +260,31 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     color: colorScheme.primary,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    selectedVibe != null
-                        ? '$selectedVibe near ${searchLocation?.label ?? 'you'}'
-                        : 'Near ${searchLocation?.label ?? 'you'}',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                  Expanded(
+                    child: Text(
+                      selectedVibe != null
+                          ? '$selectedVibe near ${searchLocation?.label ?? 'you'}'
+                          : 'Near ${searchLocation?.label ?? 'you'}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
+                  if ((nearbyAsync.valueOrNull?.length ?? 0) >= 2)
+                    TextButton.icon(
+                      onPressed: () {
+                        // Reshuffle the already-fetched list — instant, no API call.
+                        ref.read(exploreShuffleSeedProvider.notifier).state =
+                            DateTime.now().millisecondsSinceEpoch;
+                      },
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        foregroundColor: colorScheme.primary,
+                      ),
+                      icon: const Icon(Icons.shuffle_rounded, size: 16),
+                      label: const Text('Shuffle'),
+                    ),
                 ],
               ),
             ),

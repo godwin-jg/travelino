@@ -15,6 +15,7 @@ class PlanTeaser extends Equatable {
     required this.cityLat,
     required this.cityLng,
     required this.vibeCategory,
+    this.highlights = const [],
     this.imageUrl,
     this.currency,
   });
@@ -27,6 +28,10 @@ class PlanTeaser extends Equatable {
 
   /// One-line description.
   final String summary;
+
+  /// 2-3 specific, iconic draws of the destination (landmarks, dishes,
+  /// experiences) shown on the card so the idea names real places.
+  final List<String> highlights;
 
   /// 4-6 vibe tags, e.g. ['romance', 'art', 'food'].
   final List<String> vibeTags;
@@ -61,6 +66,10 @@ class PlanTeaser extends Equatable {
       vibeTags: (json['vibe_tags'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
+      highlights: (json['highlights'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       durationDays: _asInt(json['duration_days']) ?? 2,
       cityName: (json['destination'] ?? '').toString().trim(),
       cityLat: 0,
@@ -82,6 +91,7 @@ class PlanTeaser extends Equatable {
       emoji: emoji,
       summary: summary,
       vibeTags: vibeTags,
+      highlights: highlights,
       durationDays: durationDays,
       cityName: cityName,
       cityLat: cityLat,
@@ -100,6 +110,7 @@ class PlanTeaser extends Equatable {
       emoji: emoji,
       summary: summary,
       vibeTags: vibeTags,
+      highlights: highlights,
       durationDays: durationDays,
       cityName: cityName,
       cityLat: cityLat,
@@ -118,6 +129,10 @@ class PlanTeaser extends Equatable {
       vibeTags: (json['vibe_tags'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
+      highlights: (json['highlights'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       durationDays: _asInt(json['duration_days']) ?? 2,
       cityName: (json['city_name'] ?? '').toString(),
       cityLat: (json['city_lat'] as num?)?.toDouble() ?? 0,
@@ -133,6 +148,7 @@ class PlanTeaser extends Equatable {
         'emoji': emoji,
         'summary': summary,
         'vibe_tags': vibeTags,
+        'highlights': highlights,
         'duration_days': durationDays,
         'city_name': cityName,
         'city_lat': cityLat,
@@ -156,6 +172,7 @@ class PlanTeaser extends Equatable {
         emoji,
         summary,
         vibeTags,
+        highlights,
         durationDays,
         vibeCategory,
         imageUrl,
