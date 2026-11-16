@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
@@ -22,10 +23,60 @@ class ExploreScreen extends ConsumerStatefulWidget {
   ConsumerState<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-/// The city the "Plan a day" autopilot will build for.
-typedef _AutoCenter = ({String name, double lat, double lng, String? country});
+/// The city the "Plan a day" autopilot will build for. [fromUserLocation] is
+/// true when the point is the user's own (rounded) GPS position via
+/// currentCityProvider, false for a searched destination.
+typedef _AutoCenter = ({
+  String name,
+  double lat,
+  double lng,
+  String? country,
+  bool fromUserLocation,
+});
 
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
+  /// Whether the Explore tab is on screen. The shell keeps it mounted
+  /// offstage (and under pushed routes) with tickers disabled.
+  bool? _visible;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible == _visible) return;
+    _visible = visible;
+    // Pause/resume GPS-driven searches. Providers can't be modified while
+    // the tree is building, so apply it after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _visible == null) return;
+      ref.read(exploreGpsCenterProvider.notifier).setVisible(_visible!);
+    });
+  }
+
+  Future<void> _enableLocation() async {
+    // With device location off, no permission dialog can help (the request
+    // returns false immediately) — send the user to the system toggle. The
+    // position stream restarts by itself once location is switched on, which
+    // replaces this prompt with results.
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      await Geolocator.openLocationSettings();
+      return;
+    }
+    if (!mounted) return;
+    final granted =
+        await ref.read(locationServiceProvider).requestLocationPermission();
+    if (!mounted) return;
+    if (granted) {
+      ref.invalidate(locationPermissionProvider);
+      ref.invalidate(userPositionStreamProvider);
+      return;
+    }
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.deniedForever) {
+      await Geolocator.openAppSettings();
+    }
+  }
+
   /// Builds a single-day [PlanTeaser] from the current Explore context and
   /// hands it to the shared autopilot pipeline (discover → generate →
   /// materialize → land in the trip). Reuses [TeaserGenerateScreen] via the
@@ -46,6 +97,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       cityLng: center.lng,
       vibeCategory: v.category,
       currency: currencyForCountry(center.country),
+      hubIsUserLocation: center.fromUserLocation,
     );
     context.push('/plans/teaser', extra: teaser);
   }
@@ -105,7 +157,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final colorScheme = theme.colorScheme;
     final selectedVibe = ref.watch(selectedExploreVibeProvider);
     final nearbyAsync = ref.watch(exploreNearbyDisplayProvider);
-    final hasGpsLocation = ref.watch(userLocationProvider) != null;
+    final hasGpsLocation =
+        ref.watch(userLocationProvider.select((p) => p != null));
     final searchLocation = ref.watch(exploreSearchLocationProvider);
     final hasLocation = searchLocation != null || hasGpsLocation;
     final permissionAsync = ref.watch(locationPermissionProvider);
@@ -120,6 +173,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             lat: searchLocation.lat,
             lng: searchLocation.lng,
             country: null,
+            fromUserLocation: false,
           )
         : currentCity != null
             ? (
@@ -127,6 +181,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 lat: currentCity.lat,
                 lng: currentCity.lng,
                 country: currentCity.country,
+                fromUserLocation: true,
               )
             : null;
 
@@ -171,36 +226,14 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   flat: true,
                   onClear: () {
                     ref.read(exploreSearchLocationProvider.notifier).state = null;
-                    ref.invalidate(exploreNearbyProvider);
                   },
-                  onPlaceSelected: (name, placeId, lat, lng) async {
-                    if (lat != null && lng != null) {
-                      ref.read(exploreSearchLocationProvider.notifier).state =
-                          (lat: lat, lng: lng, label: name);
-                      ref.invalidate(exploreNearbyProvider);
-                    } else {
-                      try {
-                        final details = await ref
-                            .read(placesServiceProvider)
-                            .getPlaceDetails(placeId: placeId);
-                        final geometry =
-                            details['geometry'] as Map<String, dynamic>?;
-                        final location =
-                            geometry?['location'] as Map<String, dynamic>?;
-                        if (location != null) {
-                          final parsedLat = (location['lat'] as num).toDouble();
-                          final parsedLng = (location['lng'] as num).toDouble();
-                          ref
-                              .read(exploreSearchLocationProvider.notifier)
-                              .state = (
-                            lat: parsedLat,
-                            lng: parsedLng,
-                            label: name
-                          );
-                          ref.invalidate(exploreNearbyProvider);
-                        }
-                      } catch (_) {}
-                    }
+                  // PlaceSearchBar only reports a pick once its coordinates
+                  // are resolved; exploreNearbyProvider watches the pinned
+                  // location, so no manual invalidate is needed.
+                  onPlaceSelected: (name, placeId, lat, lng) {
+                    if (lat == null || lng == null) return;
+                    ref.read(exploreSearchLocationProvider.notifier).state =
+                        (lat: lat, lng: lng, label: name);
                   },
                 ),
               ),
@@ -290,7 +323,23 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             ),
           ),
 
-          const SliverToBoxAdapter(child: SizedBox(height: 12)),
+          // Slim progress bar while a new search loads over the old results.
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 5, 20, 5),
+              child: SizedBox(
+                height: 2,
+                child: hasLocation &&
+                        nearbyAsync.isLoading &&
+                        nearbyAsync.hasValue
+                    ? LinearProgressIndicator(
+                        minHeight: 2,
+                        borderRadius: BorderRadius.circular(1),
+                      )
+                    : null,
+              ),
+            ),
+          ),
 
           // Content: location gate → loading → places or empty
           if (!hasLocation)
@@ -309,22 +358,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 } else {
                   // Permission is not granted, prompt the user
                   return SliverToBoxAdapter(
-                    child: _LocationPrompt(
-                      onEnable: () async {
-                        final service = ref.read(locationServiceProvider);
-                        final granted = await service.requestLocationPermission();
-                        if (!granted) {
-                          final permission = await Geolocator.checkPermission();
-                          if (permission == LocationPermission.deniedForever) {
-                            await Geolocator.openAppSettings();
-                          }
-                        } else {
-                          ref.invalidate(locationPermissionProvider);
-                          ref.invalidate(userPositionStreamProvider);
-                          ref.read(userPositionStreamProvider);
-                        }
-                      },
-                    ),
+                    child: _LocationPrompt(onEnable: _enableLocation),
                   );
                 }
               },
@@ -337,22 +371,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 ),
               ),
               error: (_, __) => SliverToBoxAdapter(
-                child: _LocationPrompt(
-                  onEnable: () async {
-                    final service = ref.read(locationServiceProvider);
-                    final granted = await service.requestLocationPermission();
-                    if (!granted) {
-                      final permission = await Geolocator.checkPermission();
-                      if (permission == LocationPermission.deniedForever) {
-                        await Geolocator.openAppSettings();
-                      }
-                    } else {
-                      ref.invalidate(locationPermissionProvider);
-                      ref.invalidate(userPositionStreamProvider);
-                      ref.read(userPositionStreamProvider);
-                    }
-                  },
-                ),
+                child: _LocationPrompt(onEnable: _enableLocation),
               ),
             )
           else
@@ -858,6 +877,29 @@ class _VibeSegmentChip extends StatelessWidget {
 // Place card (grid item)
 // ---------------------------------------------------------------------------
 
+/// Decode size for a [BoxFit.cover] place photo filling [box]: a ~170 dp tile
+/// only needs a bitmap of its own pixel size. Constrains the dimension cover
+/// fills exactly, so the other still overflows the tile and nothing is
+/// upscaled (a target larger than the downloaded photo decodes it as-is).
+/// Nulls (decode as-is) when the photo's or the tile's size isn't known.
+({int? width, int? height}) _coverDecodeSize(
+  BuildContext context,
+  BoxConstraints box,
+  Map<String, dynamic>? photo,
+) {
+  const unknown = (width: null, height: null);
+  final pw = (photo?['width'] as num?)?.toDouble();
+  final ph = (photo?['height'] as num?)?.toDouble();
+  if (pw == null || ph == null || pw <= 0 || ph <= 0) return unknown;
+  if (!box.hasBoundedWidth || !box.hasBoundedHeight) return unknown;
+  if (box.maxWidth <= 0 || box.maxHeight <= 0) return unknown;
+  final dpr = MediaQuery.devicePixelRatioOf(context);
+  final imageIsWider = pw / ph > box.maxWidth / box.maxHeight;
+  return imageIsWider
+      ? (width: null, height: (box.maxHeight * dpr).ceil())
+      : (width: (box.maxWidth * dpr).ceil(), height: null);
+}
+
 class _PlaceCard extends ConsumerWidget {
   const _PlaceCard({required this.place});
 
@@ -870,8 +912,9 @@ class _PlaceCard extends ConsumerWidget {
     final placesService = ref.watch(placesServiceProvider);
 
     final name = place['name'] as String? ?? 'Unknown';
-    final rating = place['rating'] as double?;
-    final ratingsTotal = place['user_ratings_total'] as int?;
+    // Places sends whole-number ratings (e.g. 5) as ints.
+    final rating = (place['rating'] as num?)?.toDouble();
+    final ratingsTotal = (place['user_ratings_total'] as num?)?.toInt();
     final photos = place['photos'] as List<dynamic>?;
     final types = place['types'] as List<dynamic>? ?? const [];
     final openNow =
@@ -880,12 +923,17 @@ class _PlaceCard extends ConsumerWidget {
     final isHiddenGem = ref.watch(hiddenGemServiceProvider).isHiddenGem(place);
 
     String? photoUrl;
+    Map<String, dynamic>? photoMeta;
     if (photos != null && photos.isNotEmpty) {
-      final photoRef = (photos.first as Map<String, dynamic>)['photo_reference'];
+      photoMeta = photos.first as Map<String, dynamic>;
+      final photoRef = photoMeta['photo_reference'];
       if (photoRef is String && photoRef.isNotEmpty) {
+        // One canonical URL per photo, shared with the detail sheet (opening
+        // the card is served from cache, not billed again); decoded at tile
+        // size below.
         photoUrl = placesService.getPlacePhotoUrl(
           photoReference: photoRef,
-          maxWidth: 600,
+          maxWidth: PlacePhotoUrls.small,
         );
       }
     }
@@ -907,12 +955,20 @@ class _PlaceCard extends ConsumerWidget {
           children: [
             // Full-bleed photo
             if (photoUrl != null)
-              CachedNetworkImage(
-                imageUrl: photoUrl,
-                fit: BoxFit.cover,
-                placeholder: (context, url) =>
-                    ColoredBox(color: colorScheme.surfaceContainerHighest),
-                errorWidget: (context, url, error) => const _PlaceCardFallback(),
+              LayoutBuilder(
+                builder: (context, box) {
+                  final decode = _coverDecodeSize(context, box, photoMeta);
+                  return CachedNetworkImage(
+                    imageUrl: photoUrl!,
+                    fit: BoxFit.cover,
+                    memCacheWidth: decode.width,
+                    memCacheHeight: decode.height,
+                    placeholder: (context, url) =>
+                        ColoredBox(color: colorScheme.surfaceContainerHighest),
+                    errorWidget: (context, url, error) =>
+                        const _PlaceCardFallback(),
+                  );
+                },
               )
             else
               const _PlaceCardFallback(),
@@ -1065,9 +1121,16 @@ class _PlaceCard extends ConsumerWidget {
       refLat = search.lat;
       refLng = search.lng;
     } else {
-      final gps = ref.watch(userLocationProvider);
-      refLat = gps?.latitude;
-      refLng = gps?.longitude;
+      // ~100 m precision is plenty for a distance label and avoids
+      // rebuilding every card on each 10 m GPS fix.
+      final gps = ref.watch(userLocationProvider.select((p) => p == null
+          ? null
+          : (
+              lat: (p.latitude * 1000).round() / 1000,
+              lng: (p.longitude * 1000).round() / 1000,
+            )));
+      refLat = gps?.lat;
+      refLng = gps?.lng;
     }
     if (refLat == null || refLng == null) return null;
 

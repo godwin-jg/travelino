@@ -6,7 +6,7 @@ final discoveryModeProvider =
     StateProvider<DiscoveryMode>((ref) => DiscoveryMode.all);
 
 final filteredPlacesProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, NearbyQuery>(
+    FutureProvider.autoDispose.family<List<Map<String, dynamic>>, NearbyQuery>(
         (ref, query) async {
   final places = await ref.watch(nearbyPlacesProvider(query).future);
   final mode = ref.watch(discoveryModeProvider);

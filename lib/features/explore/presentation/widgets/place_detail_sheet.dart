@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/analytics.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/explore/presentation/providers/explore_providers.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
@@ -55,8 +57,9 @@ class PlaceDetailSheet extends ConsumerWidget {
     final placesService = ref.watch(placesServiceProvider);
 
     final name = place['name'] as String? ?? 'Unknown';
-    final rating = place['rating'] as double?;
-    final ratingsTotal = place['user_ratings_total'] as int?;
+    // Places sends whole-number ratings (e.g. 5) as ints.
+    final rating = (place['rating'] as num?)?.toDouble();
+    final ratingsTotal = (place['user_ratings_total'] as num?)?.toInt();
     final photos = place['photos'] as List<dynamic>?;
     final types = (place['types'] as List<dynamic>? ?? const []).cast<String>();
     final address =
@@ -70,9 +73,11 @@ class PlaceDetailSheet extends ConsumerWidget {
       final photoRef =
           (photos.first as Map<String, dynamic>)['photo_reference'];
       if (photoRef is String && photoRef.isNotEmpty) {
+        // Key-less, so it is also safe to store on a stop. The same
+        // canonical URL as the Explore card, so it is already cached.
         photoUrl = placesService.getPlacePhotoUrl(
           photoReference: photoRef,
-          maxWidth: 800,
+          maxWidth: PlacePhotoUrls.large,
         );
       }
     }
@@ -115,7 +120,7 @@ class PlaceDetailSheet extends ConsumerWidget {
                           ? CachedNetworkImage(
                               imageUrl: photoUrl,
                               fit: BoxFit.cover,
-                              placeholder: (_, __) => Container(
+                              placeholder: (_, _) => ColoredBox(
                                 color: colorScheme.surfaceContainerHighest,
                               ),
                               errorWidget: (_, __, ___) => Container(
@@ -510,6 +515,9 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
     setState(() => _busyTripId = trip.id);
 
     final repo = ref.read(stopRepositoryProvider);
+    // Captured up front: the stop list must refresh even if the sheet is
+    // dismissed while the write runs, and `ref` is unusable once unmounted.
+    final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     try {
@@ -545,7 +553,7 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
         placeName: widget.name,
         category: widget.category?.toLowerCase(),
       );
-      ref.invalidate(tripStopsProvider(trip.id));
+      container.invalidate(tripStopsProvider(trip.id));
       if (!mounted) return;
       navigator.pop();
       messenger.showSnackBar(
@@ -556,8 +564,7 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
         ),
       );
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _busyTripId = null);
+      if (mounted) setState(() => _busyTripId = null);
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not add to trip. Try again.')),
       );
@@ -593,6 +600,7 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final tripsAsync = ref.watch(recentTripsProvider);
+    final uid = ref.watch(currentUserProvider.select((u) => u?.id));
 
     return Container(
       constraints: BoxConstraints(
@@ -651,8 +659,11 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
                 child: Text('Could not load your trips.'),
               ),
               data: (trips) {
+                // Only trips the user owns: the stops INSERT policy is
+                // owner-only, so adding to a joined (collaborator) trip
+                // would always fail.
                 final active = trips
-                    .where((t) => t.status != 'completed')
+                    .where((t) => t.status != 'completed' && t.userId == uid)
                     .toList();
                 if (active.isEmpty) {
                   return Padding(
@@ -743,48 +754,6 @@ class _Pill extends StatelessWidget {
               color: color,
               fontWeight: FontWeight.w700,
             ),
-      ),
-    );
-  }
-}
-
-class _SecondaryAction extends StatelessWidget {
-  const _SecondaryAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return OutlinedButton(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        side: BorderSide(color: colorScheme.outlineVariant),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 20, color: colorScheme.primary),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurface,
-                ),
-          ),
-        ],
       ),
     );
   }

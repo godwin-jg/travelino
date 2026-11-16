@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:equatable/equatable.dart';
 
+import 'package:travelino/core/services/app_image_cache.dart';
+
 /// A curated, pre-built tourist plan surfaced on the home screen. Carries a
 /// cached AI itinerary (same shape as `Trip.aiItinerary`) that users can adopt
 /// into their own trip. Mirrors the `plan_templates` table.
@@ -119,10 +121,11 @@ class PlanTemplate extends Equatable {
       currency: json['currency'] as String?,
       tags: (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList() ??
           const [],
-      coverImageUrl: json['cover_image_url'] as String?,
+      coverImageUrl: _photoUrl(json['cover_image_url']),
       aiItinerary: json['ai_itinerary'] as Map<String, dynamic>?,
       stops: (json['stops'] as List<dynamic>?)
-              ?.map((e) => (e as Map).map((k, v) => MapEntry(k.toString(), v)))
+              ?.map((e) => _stop(
+                  (e as Map).map((k, v) => MapEntry(k.toString(), v))))
               .toList() ??
           const [],
       source: json['source'] as String? ?? 'editorial',
@@ -137,6 +140,22 @@ class PlanTemplate extends Equatable {
       saveCount: json['save_count'] as int? ?? 0,
       reviewCount: json['review_count'] as int? ?? 0,
     );
+  }
+
+  /// A stored Place Photo URL in canonical form (key-less, one width), so
+  /// community/seed plans share cache entries with stop photos. Older rows
+  /// may carry `&key=` or `maxwidth=400/1024`.
+  static String? _photoUrl(Object? raw) {
+    final url = raw?.toString().trim();
+    if (url == null || url.isEmpty) return null;
+    return PlacePhotoUrls.canonicalize(url);
+  }
+
+  static Map<String, dynamic> _stop(Map<String, dynamic> stop) {
+    if (stop.containsKey('photo_url')) {
+      stop['photo_url'] = _photoUrl(stop['photo_url']);
+    }
+    return stop;
   }
 
   @override

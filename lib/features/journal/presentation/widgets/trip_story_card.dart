@@ -14,6 +14,7 @@ class TripStoryCard extends ConsumerWidget {
     required this.entries,
     required this.stopsVisited,
     required this.totalDistanceKm,
+    this.spent,
     this.narrative,
   });
 
@@ -21,6 +22,10 @@ class TripStoryCard extends ConsumerWidget {
   final List<JournalEntry> entries;
   final int stopsVisited;
   final double totalDistanceKm;
+
+  /// What the trip cost: pass `selectedEntryFees(stops)` when the stops are
+  /// loaded. Falls back to the stored `trips.budget_spent`.
+  final double? spent;
   final String? narrative;
 
   List<String> get _photoUrls => entries
@@ -150,7 +155,7 @@ class TripStoryCard extends ConsumerWidget {
                   _StatChip(
                     icon: Icons.account_balance_wallet,
                     value: formatPrice(
-                      trip.budgetSpent,
+                      spent ?? trip.budgetSpent,
                       currencyCode: tripCurrency,
                       profileCurrencyCode: profileCurrency,
                     ),

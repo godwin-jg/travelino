@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import 'package:travelino/features/plans/data/plan_review.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/data/plan_template_repository.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
+import 'package:travelino/features/plans/presentation/widgets/load_more_button.dart';
 import 'package:travelino/features/plans/presentation/widgets/rating_stars.dart';
 
 /// Reviews block on the plan detail screen: the community's written takes on a
@@ -24,7 +27,10 @@ class PlanReviewsSection extends ConsumerWidget {
     final reviewsAsync = ref.watch(reviewsForTemplateProvider(template.id));
     final myReview = ref.watch(myReviewProvider(template.id)).valueOrNull;
 
-    final reviews = reviewsAsync.valueOrNull ?? const <PlanReview>[];
+    // The list is paginated, so count from the plan's denormalized
+    // review_count (the passed-in template can be a little stale, hence max).
+    final loaded = reviewsAsync.valueOrNull?.items.length ?? 0;
+    final total = math.max(template.reviewCount, loaded);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -32,7 +38,7 @@ class PlanReviewsSection extends ConsumerWidget {
         Row(
           children: [
             Text(
-              reviews.isEmpty ? 'Reviews' : 'Reviews (${reviews.length})',
+              total == 0 ? 'Reviews' : 'Reviews ($total)',
               style: theme.textTheme.titleMedium
                   ?.copyWith(fontWeight: FontWeight.w800),
             ),
@@ -57,7 +63,8 @@ class PlanReviewsSection extends ConsumerWidget {
             child: Text('Could not load reviews.',
                 style: theme.textTheme.bodyMedium),
           ),
-          data: (list) {
+          data: (paged) {
+            final list = paged.items;
             if (list.isEmpty) {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -72,6 +79,14 @@ class PlanReviewsSection extends ConsumerWidget {
               children: [
                 for (final r in list)
                   _ReviewTile(review: r, templateId: template.id),
+                if (paged.hasMore)
+                  LoadMoreButton(
+                    loading: paged.loadingMore,
+                    label: 'Show more reviews',
+                    onLoadMore: ref
+                        .read(reviewsForTemplateProvider(template.id).notifier)
+                        .loadMore,
+                  ),
               ],
             );
           },
@@ -214,6 +229,8 @@ class _ReviewTile extends ConsumerWidget {
       ref.invalidate(reviewsForTemplateProvider(templateId));
       ref.invalidate(myReviewProvider(templateId));
       if (context.mounted) context.showSuccessToast('Review deleted');
+    } on ContentUnderReviewException catch (e) {
+      if (context.mounted) context.showErrorToast(e.message);
     } catch (_) {
       if (context.mounted) {
         context.showErrorToast("Couldn't delete your review. Please try again.");

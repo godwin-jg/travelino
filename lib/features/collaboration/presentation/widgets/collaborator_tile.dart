@@ -141,7 +141,9 @@ class _OwnerActions extends StatelessWidget {
               builder: (ctx) => AlertDialog(
                 title: const Text('Remove collaborator'),
                 content: const Text(
-                  'Are you sure you want to remove this collaborator?',
+                  'They will lose access to this trip. The invite code will '
+                  'also be reset so they can\'t rejoin with it; share the new '
+                  'code with anyone else you still want to invite.',
                 ),
                 actions: [
                   TextButton(

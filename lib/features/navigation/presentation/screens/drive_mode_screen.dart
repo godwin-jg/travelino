@@ -1,9 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:travelino/core/services/supabase_service.dart';
+import 'package:travelino/features/navigation/data/stop_visits_repository.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
@@ -29,23 +30,41 @@ class DriveModeScreen extends ConsumerStatefulWidget {
 
 class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
   Set<String> _visitedStops = {};
+
+  /// Visited toggles not yet confirmed by the server (stopId -> visited).
+  /// Persisted with the device copy so offline changes survive a reopen
+  /// instead of being overwritten by the next remote sync.
+  Map<String, bool> _pendingVisits = {};
+  bool _offlineNoticeShown = false;
+
   int _activeLegIndex = 0;
   int _lastLaunchedLegIndex = -1;
+
+  /// Leg whose Maps launch should trigger the "Back from navigation?" sheet.
+  /// Consumed by the first resume after the app was actually backgrounded, so
+  /// the sheet shows at most once per launch.
+  int _promptLegIndex = -1;
+  bool _leftAppSinceLaunch = false;
   static const int _maxWaypointsPerLeg = 9;
 
   late final AppLifecycleListener _lifecycleListener;
+  late final StopVisitsRepository _visitsRepo;
 
   // Segments cached from the last build so the lifecycle callback can access
   // them without needing a build context.
   List<_NavigationLeg> _cachedLegs = [];
 
-  String get _prefsKey => 'visited_stops_${widget.tripId}';
-
   @override
   void initState() {
     super.initState();
+    _visitsRepo = ref.read(stopVisitsRepositoryProvider);
     _loadVisited();
-    _lifecycleListener = AppLifecycleListener(onResume: _onAppResumed);
+    _lifecycleListener = AppLifecycleListener(
+      onHide: () {
+        if (_promptLegIndex >= 0) _leftAppSinceLaunch = true;
+      },
+      onResume: _onAppResumed,
+    );
   }
 
   @override
@@ -54,73 +73,113 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     super.dispose();
   }
 
+  /// Device copy first for instant UI, then reconcile with `stop_visits`
+  /// (this trip's stops only). Toggles made while loading live in
+  /// [_pendingVisits] and are re-applied on top, so they are never lost.
   Future<void> _loadVisited() async {
-    // Load from local prefs first for instant UI, then sync from Supabase.
-    final prefs = await SharedPreferences.getInstance();
-    final localSaved = prefs.getStringList(_prefsKey) ?? [];
-    if (mounted) setState(() => _visitedStops = localSaved.toSet());
+    final local = await _visitsRepo.loadLocal(widget.tripId);
+    if (!mounted) return;
+    setState(() {
+      _pendingVisits = {...local.pending, ..._pendingVisits};
+      _visitedStops = StopVisitsRepository.applyPending(
+        local.visited,
+        _pendingVisits,
+      );
+    });
 
+    final Set<String>? fetched;
     try {
-      final client = ref.read(supabaseClientProvider);
-      final userId = client.auth.currentUser?.id;
-      if (userId == null) return;
-      final rows = await client
-          .from('stop_visits')
-          .select('stop_id')
-          .eq('user_id', userId);
-      final remoteIds = (rows as List)
-          .map((r) => r['stop_id'] as String)
-          .toSet();
-      if (mounted)
-        setState(() => _visitedStops = {...localSaved, ...remoteIds});
-      await prefs.setStringList(_prefsKey, _visitedStops.toList());
-    } catch (_) {}
+      final stops = await ref.read(tripStopsProvider(widget.tripId).future);
+      final stopIds = {for (final s in stops) s.id};
+      // Toggles for stops no longer on the trip have nothing to sync.
+      _pendingVisits.removeWhere((id, _) => !stopIds.contains(id));
+      fetched = await _visitsRepo.fetchRemote(stopIds.toList());
+    } catch (_) {
+      return; // Offline: keep the device copy; pending toggles retry later.
+    }
+    final remote = fetched;
+    if (remote == null || !mounted) return;
+    setState(() {
+      _visitedStops = StopVisitsRepository.applyPending(remote, _pendingVisits);
+    });
+    await _syncVisits();
   }
 
-  Future<void> _saveVisited() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_prefsKey, _visitedStops.toList());
+  Future<void> _saveVisited() {
+    return _visitsRepo.saveLocal(
+      widget.tripId,
+      {..._visitedStops},
+      {..._pendingVisits},
+    );
   }
 
-  Future<void> _persistVisit(String stopId, {required bool visited}) async {
-    try {
-      final client = ref.read(supabaseClientProvider);
-      if (visited) {
-        await client.from('stop_visits').upsert({
-          'stop_id': stopId,
-        }, onConflict: 'stop_id,user_id');
-      } else {
-        final userId = client.auth.currentUser?.id;
-        if (userId != null) {
-          await client
-              .from('stop_visits')
-              .delete()
-              .eq('stop_id', stopId)
-              .eq('user_id', userId);
-        }
+  Future<bool> _flushChain = Future.value(true);
+
+  /// Pushes pending toggles to the server, one flush at a time so a quick
+  /// tick/untick can't reach the server out of order. Returns false if any
+  /// failed (they stay pending and are retried on the next toggle / open).
+  Future<bool> _flushPending() {
+    return _flushChain = _flushChain.then((_) => _flushPendingNow());
+  }
+
+  Future<bool> _flushPendingNow() async {
+    for (final entry in _pendingVisits.entries.toList()) {
+      try {
+        await _visitsRepo.push(entry.key, visited: entry.value);
+      } catch (_) {
+        return false;
       }
-    } catch (_) {}
+      // Keep it pending if the user re-toggled while the request was in flight.
+      if (_pendingVisits[entry.key] == entry.value) {
+        _pendingVisits.remove(entry.key);
+      }
+    }
+    return true;
+  }
+
+  Future<void> _syncVisits() async {
+    await _saveVisited();
+    final synced = await _flushPending();
+    await _saveVisited();
+    if (!synced && mounted && !_offlineNoticeShown) {
+      _offlineNoticeShown = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "Couldn't sync visited stops. They're saved on this device and "
+            'will sync when you are back online.',
+          ),
+        ),
+      );
+    }
   }
 
   void _toggleVisited(String stopId) {
-    final wasVisited = _visitedStops.contains(stopId);
+    final visited = !_visitedStops.contains(stopId);
     setState(() {
-      if (wasVisited) {
-        _visitedStops.remove(stopId);
-      } else {
+      if (visited) {
         _visitedStops.add(stopId);
+      } else {
+        _visitedStops.remove(stopId);
       }
+      _pendingVisits[stopId] = visited;
     });
-    _saveVisited();
-    _persistVisit(stopId, visited: !wasVisited);
+    unawaited(_syncVisits());
   }
 
   void _onAppResumed() {
-    // Only prompt if user actually left to navigate somewhere.
-    if (_lastLaunchedLegIndex < 0 || _cachedLegs.isEmpty) return;
-    if (!mounted) return;
+    final legIndex = _promptLegIndex;
+    // Only prompt if the user actually left the app after launching Maps.
+    if (legIndex < 0 || !_leftAppSinceLaunch || !mounted) return;
+    _promptLegIndex = -1;
+    _leftAppSinceLaunch = false;
+    // Only the visible drive screen prompts — never one buried under the map
+    // or behind an open sheet.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // Stops may have changed (e.g. deselected on the map) since the launch.
+    if (legIndex >= _cachedLegs.length) return;
 
-    final leg = _cachedLegs[_lastLaunchedLegIndex];
+    final leg = _cachedLegs[legIndex];
     final segmentStopIds = leg.allPoints
         .where((p) => p.stopId != null)
         .map((p) => p.stopId!)
@@ -133,13 +192,17 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
       context: context,
       builder: (ctx) => _ReturnSheet(
         onMarkAll: () {
-          setState(() => _visitedStops.addAll(segmentStopIds));
-          _saveVisited();
-          for (final id in segmentStopIds) _persistVisit(id, visited: true);
-          // Auto-advance to the next segment if one exists.
-          if (_activeLegIndex < _cachedLegs.length - 1) {
-            setState(() => _activeLegIndex = _lastLaunchedLegIndex + 1);
-          }
+          setState(() {
+            _visitedStops.addAll(segmentStopIds);
+            for (final id in segmentStopIds) {
+              _pendingVisits[id] = true;
+            }
+            // Auto-advance to the next segment if one exists.
+            if (legIndex < _cachedLegs.length - 1) {
+              _activeLegIndex = legIndex + 1;
+            }
+          });
+          unawaited(_syncVisits());
           Navigator.of(ctx).pop();
         },
         onSkip: () => Navigator.of(ctx).pop(),
@@ -147,24 +210,50 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
     );
   }
 
+  /// Opens the map. When this screen was itself opened from the trip's map,
+  /// pop back to it instead of stacking another GoogleMap + drive screen on
+  /// every Map <-> Drive round trip.
+  Future<void> _openMap() async {
+    final extra = GoRouterState.of(context).extra;
+    final openedFromMap = extra is Map && extra['fromMap'] == true;
+    if (openedFromMap && context.canPop()) {
+      context.pop();
+      return;
+    }
+    await context.push('/trip/${widget.tripId}/map');
+    // Visits may have been changed while the map (and its drive) were open.
+    if (mounted) unawaited(_loadVisited());
+  }
+
   Future<void> _launchGoogleMapsSegment(
     _NavigationLeg leg, {
     required int segmentIndex,
   }) async {
+    // No `origin`: Maps then starts from the device's current location and
+    // dir_action=navigate opens turn-by-turn. An explicit origin elsewhere
+    // (e.g. the trip-start geocode) only gives a route preview. Stops already
+    // ticked off are skipped.
+    final waypoints = leg.waypoints
+        .where((p) => p.stopId == null || !_visitedStops.contains(p.stopId))
+        .toList();
     final params = <String, String>{
       'api': '1',
-      'origin': '${leg.origin.lat},${leg.origin.lng}',
       'destination': '${leg.destination.lat},${leg.destination.lng}',
       'travelmode': 'driving',
+      'dir_action': 'navigate',
     };
-    if (leg.waypoints.isNotEmpty) {
-      params['waypoints'] = leg.waypoints
+    if (waypoints.isNotEmpty) {
+      params['waypoints'] = waypoints
           .map((p) => '${p.lat},${p.lng}')
           .join('|');
     }
 
     final url = Uri.https('www.google.com', '/maps/dir/', params);
 
+    // Armed before launching: the app is usually backgrounded while
+    // launchUrl is still awaiting.
+    _promptLegIndex = segmentIndex;
+    _leftAppSinceLaunch = false;
     try {
       final launched = await launchUrl(
         url,
@@ -175,16 +264,20 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
           url,
           mode: LaunchMode.platformDefault,
         );
-        if (!launchedFallback && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not open Google Maps')),
-          );
+        if (!launchedFallback) {
+          _promptLegIndex = -1;
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not open Google Maps')),
+            );
+          }
           return;
         }
       }
       if (!mounted) return;
       setState(() => _lastLaunchedLegIndex = segmentIndex);
     } catch (_) {
+      _promptLegIndex = -1;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not open Google Maps')),
@@ -310,7 +403,7 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
           IconButton(
             icon: const Icon(Icons.map_rounded),
             tooltip: 'View map',
-            onPressed: () => context.push('/trip/${widget.tripId}/map'),
+            onPressed: _openMap,
           ),
           const SizedBox(width: 4),
         ],
@@ -387,10 +480,22 @@ class _DriveModeScreenState extends ConsumerState<DriveModeScreen> {
                   ),
                 );
                 if (confirmed != true || !mounted) return;
-                await ref
+                final ok = await ref
                     .read(tripPlanningProvider(widget.tripId).notifier)
                     .updateTripStatus('completed');
                 if (!context.mounted) return;
+                if (!ok) {
+                  // Stay here: the summary would show a trip still active.
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        "Couldn't complete the trip. Check your connection "
+                        'and try again.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
                 context.go('/trip/${widget.tripId}/summary');
               }
 

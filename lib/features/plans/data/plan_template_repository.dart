@@ -5,6 +5,21 @@ import 'package:travelino/features/plans/data/author_profile.dart';
 import 'package:travelino/features/plans/data/plan_review.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 
+/// A delete matched no row the caller may delete: the plan or review is
+/// flagged or under moderation, which authors can't remove (that would wipe
+/// its reports). [message] is user-facing.
+class ContentUnderReviewException implements Exception {
+  const ContentUnderReviewException([
+    this.message =
+        "This plan is under review and can't be deleted right now.",
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'ContentUnderReviewException: $message';
+}
+
 class PlanTemplateRepository {
   PlanTemplateRepository(this._client);
 
@@ -121,10 +136,45 @@ class PlanTemplateRepository {
     });
   }
 
+  /// Reports AI-generated content that is not a `plan_templates` row — home
+  /// teaser ideas, generated itineraries — for moderation, via the
+  /// `report_ai_content` RPC. [kind] is `teaser` or `itinerary`; [subject]
+  /// identifies it (city key / trip id); [content] is a snapshot of exactly
+  /// what the user saw, since teasers and itineraries can change afterwards.
+  Future<void> reportAiContent({
+    required String kind,
+    required String subject,
+    required Map<String, dynamic> content,
+    String? reason,
+  }) async {
+    await _client.rpc('report_ai_content', params: {
+      'p_kind': kind,
+      'p_subject': subject,
+      'p_content': content,
+      'p_reason': reason,
+    });
+  }
+
   /// Removes a community template the caller authored. RLS enforces that only
-  /// the author of a `community` row can delete it.
+  /// the author of a live (published/draft) `community` row can delete it;
+  /// a flagged or rejected plan can't be, and the delete then matches no row.
+  /// Throws [ContentUnderReviewException] in that case. A plan that is
+  /// already gone (double tap, stale screen) counts as deleted.
   Future<void> deleteMyTemplate(String templateId) async {
-    await _client.from('plan_templates').delete().eq('id', templateId);
+    final deleted = await _client
+        .from('plan_templates')
+        .delete()
+        .eq('id', templateId)
+        .select('id');
+    if (deleted.isNotEmpty) return;
+    // Authors can read their own rows in any status, so a row that is still
+    // there was kept by the moderation rule.
+    final remaining = await _client
+        .from('plan_templates')
+        .select('id')
+        .eq('id', templateId)
+        .maybeSingle();
+    if (remaining != null) throw const ContentUnderReviewException();
   }
 
   // ── Ratings ────────────────────────────────────────────────
@@ -137,7 +187,7 @@ class PlanTemplateRepository {
       'template_id': templateId,
       'user_id': uid,
       'rating': rating,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     });
   }
 
@@ -287,7 +337,7 @@ class PlanTemplateRepository {
       'template_id': templateId,
       'user_id': uid,
       'body': body.trim(),
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }, onConflict: 'template_id,user_id');
   }
 
@@ -305,15 +355,32 @@ class PlanTemplateRepository {
     return PlanReview.fromJson(row);
   }
 
-  /// Deletes the caller's review for a plan.
+  /// Deletes the caller's review for a plan. RLS only lets authors delete a
+  /// visible review; throws [ContentUnderReviewException] when nothing was
+  /// deleted but the review still exists (it is flagged or removed). A
+  /// review that is already gone counts as deleted.
   Future<void> deleteMyReview(String templateId) async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) return;
-    await _client
+    final deleted = await _client
         .from('plan_template_reviews')
         .delete()
         .eq('template_id', templateId)
-        .eq('user_id', uid);
+        .eq('user_id', uid)
+        .select('id');
+    if (deleted.isNotEmpty) return;
+    // Authors always see their own reviews, whatever their status.
+    final remaining = await _client
+        .from('plan_template_reviews')
+        .select('id')
+        .eq('template_id', templateId)
+        .eq('user_id', uid)
+        .limit(1);
+    if (remaining.isNotEmpty) {
+      throw const ContentUnderReviewException(
+        "This review is being moderated and can't be deleted right now.",
+      );
+    }
   }
 
   /// Reports a review. Repeated distinct reports auto-hide it server-side.

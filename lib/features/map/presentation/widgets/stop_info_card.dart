@@ -250,6 +250,10 @@ class StopInfoCard extends ConsumerWidget {
                 child: CachedNetworkImage(
                   imageUrl: stop.photoUrls[index],
                   fit: BoxFit.cover,
+                  // Photos are fetched at one canonical width; decode at
+                  // tile size.
+                  memCacheWidth:
+                      (220 * MediaQuery.devicePixelRatioOf(context)).round(),
                   placeholder: (_, __) => placeholder(),
                   errorWidget: (_, __, ___) => errorTile(),
                 ),

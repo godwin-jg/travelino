@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 
 /// Opens a full-screen, swipeable photo viewer for a single stop.
 Future<void> showStopPhotoGallery(
@@ -52,7 +53,9 @@ class _StopPhotoGalleryState extends State<_StopPhotoGallery> {
               maxScale: 4,
               child: Center(
                 child: CachedNetworkImage(
-                  imageUrl: widget.imageUrls[i],
+                  // Stored URLs may be legacy (keyed, other widths): the
+                  // canonical form shares the cached download.
+                  imageUrl: PlacePhotoUrls.canonicalize(widget.imageUrls[i]),
                   fit: BoxFit.contain,
                   placeholder: (_, __) => const Center(
                     child: CircularProgressIndicator(color: Colors.white24),

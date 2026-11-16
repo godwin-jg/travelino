@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Thin wrapper over PostHog for product-funnel events. Centralizes event
 /// names and property shapes so call sites stay tidy and the schema is
@@ -7,6 +8,35 @@ import 'package:posthog_flutter/posthog_flutter.dart';
 /// must never break a user flow.
 class Analytics {
   Analytics._();
+
+  static const _optOutKey = 'analytics_opt_out';
+
+  /// Whether the user turned analytics + session replay off. Read at startup
+  /// (main.dart) so PostHog starts disabled for them.
+  static Future<bool> isOptedOut() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_optOutKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Turns all analytics events and session replay off (or back on) and
+  /// remembers the choice across launches. For a privacy toggle in settings.
+  static Future<void> setOptedOut(bool optedOut) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_optOutKey, optedOut);
+    try {
+      if (optedOut) {
+        await Posthog().disable();
+      } else {
+        await Posthog().enable();
+      }
+    } catch (e) {
+      debugPrint('[Analytics] opt-out toggle failed: $e');
+    }
+  }
 
   static Future<void> _capture(String event, Map<String, Object> props) async {
     try {

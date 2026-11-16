@@ -1,0 +1,8 @@
+# Copy to android/key.properties (git-ignored) and fill in. Used by
+# android/app/build.gradle.kts to sign release builds.
+# storeFile is relative to android/app, or an absolute path. Keep the keystore
+# outside the repository and back it up: losing it means losing the upload key.
+storeFile=/absolute/path/to/upload-keystore.jks
+storePassword=
+keyAlias=upload
+keyPassword=

@@ -1,12 +1,28 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/home/data/trip_repository.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/plans/data/plan_privacy.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/shared/models/trip.dart';
+
+/// The adopted trip was created, but materializing its stops failed. The trip
+/// already carries the full itinerary, so callers should open it (stops can
+/// be applied from the plan view) instead of retrying, which would create a
+/// duplicate trip and count the adoption twice.
+class PartialAdoptionException implements Exception {
+  PartialAdoptionException(this.trip, this.cause);
+
+  final Trip trip;
+  final Object cause;
+
+  @override
+  String toString() => 'PartialAdoptionException(${trip.id}): $cause';
+}
 
 /// Clones a curated [PlanTemplate] into a personal trip for the current user.
 ///
@@ -26,6 +42,19 @@ class PlanAdoptionService {
       throw StateError('Must be signed in to adopt a plan');
     }
 
+    // Plans published before start points were generalized can still carry
+    // the author's raw GPS start ("Current Location") — never inherit a
+    // stranger's origin; start those at the hub instead.
+    final gpsStart = PlanPrivacy.isGpsLabel(template.startLocationName);
+    // Only public itinerary fields are cloned (drops e.g. the author's
+    // custom_narrative, which the journal would show as the adopter's own).
+    final itinerary = PlanPrivacy.itinerary(
+      template.aiItinerary,
+      privateOrigin:
+          gpsStart ? (lat: template.startLat, lng: template.startLng) : null,
+      publicStartName: gpsStart ? template.hubName : null,
+    );
+
     final now = DateTime.now();
     final draft = Trip(
       id: const Uuid().v4(),
@@ -33,15 +62,16 @@ class PlanAdoptionService {
       title: template.title,
       // Keep the template's canonical endpoints so the cached itinerary stays
       // valid; origin personalization is a later phase.
-      startLocationName: template.startLocationName,
-      startLat: template.startLat,
-      startLng: template.startLng,
+      startLocationName:
+          gpsStart ? template.hubName : template.startLocationName,
+      startLat: gpsStart ? template.hubLat : template.startLat,
+      startLng: gpsStart ? template.hubLng : template.startLng,
       endLocationName: template.endLocationName,
       endLat: template.endLat,
       endLng: template.endLng,
       budgetSpent: 0,
       status: 'planned',
-      aiItinerary: template.aiItinerary,
+      aiItinerary: itinerary,
       vibeTags: template.tags,
       stayPreference: 'without',
       durationDays: template.durationDays,
@@ -52,47 +82,47 @@ class PlanAdoptionService {
     );
 
     final created = await client.createTrip(draft);
+    _ref.invalidate(recentTripsProvider);
 
-    final itinerary = template.aiItinerary;
     if (itinerary != null && itinerary.isNotEmpty) {
-      final (placeIdLookup, photoUrlLookup) = _buildLookups(template.stops);
-      await _ref.read(planApplicationServiceProvider).applyItinerary(
-            trip: created,
-            itinerary: itinerary,
-            placeIdLookup: placeIdLookup,
-            photoUrlLookup: photoUrlLookup,
-          );
+      try {
+        await _ref.read(planApplicationServiceProvider).applyItinerary(
+              trip: created,
+              itinerary: itinerary,
+              // The template's plan is the whole route of the new trip.
+              deselectUnplanned: true,
+              knownPlaces: _knownPlaces(template.stops),
+            );
+      } catch (e) {
+        throw PartialAdoptionException(created, e);
+      }
     }
 
-    _ref.invalidate(recentTripsProvider);
     return created;
   }
 
-  /// Builds normalized-name → place_id / photo_url maps from a template's
-  /// enriched anchor stops, so adopted stops carry place IDs and photos.
-  (Map<String, String>, Map<String, String>) _buildLookups(
-    List<Map<String, dynamic>> stops,
-  ) {
-    final placeIds = <String, String>{};
-    final photos = <String, String>{};
-    for (final stop in stops) {
-      final name = (stop['name'] as String?)?.trim();
-      if (name == null || name.isEmpty) continue;
-      final key = _normalizeName(name);
-      final placeId = stop['place_id'] as String?;
-      final photoUrl = stop['photo_url'] as String?;
-      if (placeId != null && placeId.isNotEmpty) placeIds[key] = placeId;
-      if (photoUrl != null && photoUrl.isNotEmpty) photos[key] = photoUrl;
-    }
-    return (placeIds, photos);
+  /// The template's enriched anchor stops as known places, so adopted stops
+  /// carry place IDs, coordinates and photos. Rows are untrusted JSON.
+  List<PlanPlaceRef> _knownPlaces(List<Map<String, dynamic>> stops) {
+    return [
+      for (final stop in stops)
+        if ((stop['name']?.toString().trim() ?? '').isNotEmpty)
+          PlanPlaceRef(
+            name: stop['name'].toString().trim(),
+            placeId: stop['place_id']?.toString(),
+            lat: (stop['lat'] as num?)?.toDouble(),
+            lng: (stop['lng'] as num?)?.toDouble(),
+            // Older rows may still embed the Maps key; stops persist key-less
+            // (applyItinerary strips it too).
+            photoUrl: _photoUrl(stop['photo_url']),
+          ),
+    ];
   }
 
-  String _normalizeName(String value) {
-    return value
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+  String? _photoUrl(Object? raw) {
+    final url = raw?.toString().trim();
+    if (url == null || url.isEmpty) return null;
+    return PlacePhotoUrls.stripKey(url);
   }
 }
 

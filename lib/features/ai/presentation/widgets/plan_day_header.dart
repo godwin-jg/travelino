@@ -30,8 +30,8 @@ class PlanDaySummary {
     var cost = 0.0;
     for (final e in events) {
       if (placeTypes.contains(e['type'])) places++;
-      dist += (e['distance_km'] as num?)?.toDouble() ?? 0;
-      cost += (e['cost_estimate'] as num?)?.toDouble() ?? 0;
+      dist += _asDouble(e['distance_km']) ?? 0;
+      cost += _asDouble(e['cost_estimate']) ?? 0;
     }
     return PlanDaySummary(
       day: day,
@@ -39,6 +39,17 @@ class PlanDaySummary {
       distanceKm: dist,
       cost: cost,
     );
+  }
+
+  /// Saved and template itineraries are model output: numbers may arrive as
+  /// `"12.5"`, `"₹1,200"` or "Free". Null (counted as 0) without a number.
+  static double? _asDouble(Object? value) {
+    if (value is num) return value.isFinite ? value.toDouble() : null;
+    if (value is! String) return null;
+    final match =
+        RegExp(r'-?\d+(?:\.\d+)?').firstMatch(value.replaceAll(',', ''));
+    final parsed = match == null ? null : double.tryParse(match.group(0)!);
+    return parsed != null && parsed.isFinite ? parsed : null;
   }
 }
 

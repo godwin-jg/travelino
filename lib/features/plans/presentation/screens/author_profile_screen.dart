@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/router/back_navigation.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
 import 'package:travelino/features/plans/data/author_profile.dart';
 import 'package:travelino/features/plans/data/plan_adoption_service.dart';
 import 'package:travelino/features/plans/data/plan_template_repository.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
+import 'package:travelino/features/plans/presentation/widgets/load_more_button.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_card.dart';
 
 /// Public creator page: a traveller's identity, aggregate stats, and the plans
@@ -64,7 +66,8 @@ class AuthorProfileScreen extends ConsumerWidget {
                       padding: EdgeInsets.all(16),
                       child: Text('Could not load plans.'),
                     ),
-                    data: (plans) {
+                    data: (paged) {
+                      final plans = paged.items;
                       if (plans.isEmpty) {
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -76,6 +79,13 @@ class AuthorProfileScreen extends ConsumerWidget {
                         children: [
                           for (final p in plans)
                             CompactPlanTemplateTile(template: p, showHub: true),
+                          if (paged.hasMore)
+                            LoadMoreButton(
+                              loading: paged.loadingMore,
+                              onLoadMore: ref
+                                  .read(authorTemplatesProvider(userId).notifier)
+                                  .loadMore,
+                            ),
                         ],
                       );
                     },
@@ -161,28 +171,39 @@ class _FollowButton extends ConsumerStatefulWidget {
 class _FollowButtonState extends ConsumerState<_FollowButton> {
   bool _busy = false;
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _toggle() async {
+    if (_busy) return;
     final following = widget.profile.isFollowing;
-    Future<void> toggle() async {
-      if (_busy) return;
-      setState(() => _busy = true);
+    setState(() => _busy = true);
+    try {
       await ref
           .read(planTemplateRepositoryProvider)
           .toggleFollow(widget.profile.id, follow: !following);
+      if (!mounted) return;
       ref.invalidate(authorProfileProvider(widget.profile.id));
       ref.invalidate(followingFeedProvider);
+    } catch (_) {
+      if (mounted) {
+        context.showErrorToast(following
+            ? "Couldn't unfollow. Please try again."
+            : "Couldn't follow. Please try again.");
+      }
+    } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final following = widget.profile.isFollowing;
     final child = _busy
         ? const SizedBox(
             width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
         : Text(following ? 'Following' : 'Follow');
 
     return following
-        ? OutlinedButton(onPressed: toggle, child: child)
-        : FilledButton(onPressed: toggle, child: child);
+        ? OutlinedButton(onPressed: _toggle, child: child)
+        : FilledButton(onPressed: _toggle, child: child);
   }
 }
 

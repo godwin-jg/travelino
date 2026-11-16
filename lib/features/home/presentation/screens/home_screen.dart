@@ -4,16 +4,21 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/home_image_cache_manager.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/services/unsplash_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/home/presentation/widgets/journal_memories_carousel.dart';
+import 'package:travelino/features/home/presentation/widgets/unsplash_attribution.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_carousel.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_teaser_carousel.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
@@ -101,49 +106,79 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Bumped per "use my location" request and whenever the start is cleared
+  /// or replaced, so a slow GPS fix can't overwrite a start the user has
+  /// since picked by hand.
+  int _locationRequest = 0;
+
   Future<void> _tryGetCurrentLocation() async {
+    final request = ++_locationRequest;
     if (mounted) {
       setState(() {
         _startName = 'Current Location';
+        _startPlaceId = null;
         _isUsingCurrentLocation = true;
         _startLat = null;
         _startLng = null;
       });
     }
+    bool isCurrent() =>
+        mounted && request == _locationRequest && _isUsingCurrentLocation;
     try {
       final locationService = ref.read(locationServiceProvider);
-      final position = await locationService.getCurrentLocation();
-      if (mounted) {
+      // Settle permission first (it may show a dialog) so the timeout below
+      // only covers the fix itself.
+      final granted = await locationService.checkLocationPermission() ||
+          await locationService.requestLocationPermission();
+      if (!granted) {
+        throw LocationServiceException('Location permission denied');
+      }
+      final position = await locationService.getCurrentLocation().timeout(
+        const Duration(seconds: 15),
+        onTimeout: () async {
+          // Indoors a fresh fix can take forever; a recent one will do.
+          final last = await Geolocator.getLastKnownPosition();
+          if (last == null) throw TimeoutException('No GPS fix');
+          return last;
+        },
+      );
+      if (isCurrent()) {
         setState(() {
           _startLat = position.latitude;
           _startLng = position.longitude;
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _startName = null;
-          _isUsingCurrentLocation = false;
-          _startLat = null;
-          _startLng = null;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not get location. Enter a place manually.'),
-          ),
-        );
-      }
+      if (!mounted || !isCurrent()) return;
+      setState(() {
+        _startName = null;
+        _isUsingCurrentLocation = false;
+        _startLat = null;
+        _startLng = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not get location. Enter a place manually.'),
+        ),
+      );
     }
   }
 
   bool get _canPlanTrip {
-    if (_isSingleDestination) return _endName != null && _endLat != null;
+    if (_isSingleDestination) {
+      return _endName != null && _endLat != null && _endLng != null;
+    }
+    // Road trip: both ends need coordinates (a GPS start may still be
+    // resolving — the button then explains that instead).
     return _hasBothLocations &&
-        (!_isUsingCurrentLocation ||
-            (_startLat != null && _startLng != null));
+        _startLat != null &&
+        _startLng != null &&
+        _endLat != null &&
+        _endLng != null;
   }
 
   void _resetLocations() {
+    _locationRequest++;
     setState(() {
       _startName = null;
       _startPlaceId = null;
@@ -172,8 +207,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final activeTrip =
         recentTrips.whenOrNull(data: (trips) => _pickActiveTrip(trips));
-    final heroImageUrl =
-        ref.watch(homeHeroImageUrlProvider(_endName)).valueOrNull;
+    final heroPhoto = ref.watch(homeHeroPhotoProvider(_endName)).valueOrNull;
 
     _topInset = MediaQuery.of(context).padding.top;
     // White icons over the dark hero; theme-appropriate icons over the feed.
@@ -195,7 +229,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             child: _HomeHero(
               firstName: firstName,
               hasActiveTrip: activeTrip != null,
-              heroImageUrl: heroImageUrl,
+              heroPhoto: heroPhoto,
               plannerExpanded: _plannerExpanded,
               onTogglePlanner: () =>
                   setState(() => _plannerExpanded = !_plannerExpanded),
@@ -227,6 +261,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     placesService: placesService,
                     onUseMyLocation: _tryGetCurrentLocation,
                     onStartSelected: (name, placeId, lat, lng) {
+                      _locationRequest++;
                       setState(() {
                         _startName = name;
                         _startPlaceId = placeId;
@@ -281,16 +316,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           'endPlaceId': _endPlaceId,
                           'endLat': _endLat,
                           'endLng': _endLng,
-                          'waypoints': _waypoints
-                              .map(
-                                (w) => {
-                                  'name': w.name,
-                                  'placeId': w.placeId,
-                                  'lat': w.lat,
-                                  'lng': w.lng,
-                                },
-                              )
-                              .toList(),
+                          // Waypoints are a Road Trip concept; the City Break
+                          // form hides them, so never send leftovers.
+                          'waypoints': _isSingleDestination
+                              ? const <Map<String, dynamic>>[]
+                              : _waypoints
+                                  .map(
+                                    (w) => {
+                                      'name': w.name,
+                                      'placeId': w.placeId,
+                                      'lat': w.lat,
+                                      'lng': w.lng,
+                                    },
+                                  )
+                                  .toList(),
                         },
                       );
                     },
@@ -332,6 +371,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           // Journal memories carousel
           SliverToBoxAdapter(
             child: ref.watch(recentJournalMemoriesProvider).when(
+              // Keep the carousel up while it re-fetches after trip changes.
+              skipLoadingOnReload: true,
               data: (memories) {
                 if (memories.isEmpty) return const SizedBox.shrink();
                 return Padding(
@@ -383,6 +424,9 @@ class ActiveTripHeroCard extends ConsumerWidget {
     final colorScheme = theme.colorScheme;
     final photosAsync = ref.watch(tripPhotoUrlsProvider(trip.id));
     final effectiveStatus = trip.effectiveStatus;
+    // Joined (shared) trips also appear here; only the owner completes one.
+    final isOwner =
+        ref.watch(currentUserProvider.select((u) => u?.id)) == trip.userId;
     final title =
         trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
 
@@ -421,12 +465,38 @@ class ActiveTripHeroCard extends ConsumerWidget {
           ],
         ),
       );
-      if (confirmed == true && context.mounted) {
-        ref
-            .read(tripPlanningProvider(trip.id).notifier)
-            .updateTripStatus('completed');
-        context.go('/trip/${trip.id}/summary');
+      if (confirmed != true || !context.mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      // Captured now: this card may be rebuilt away while the write runs.
+      final container = ProviderScope.containerOf(context, listen: false);
+      final router = GoRouter.of(context);
+      // Write directly through the repository (not the planning notifier,
+      // which would also load every stop) so a failed save keeps the user
+      // here instead of showing a summary for a trip the server still has
+      // as active.
+      try {
+        await container
+            .read(tripDetailRepositoryProvider)
+            .updateTripStatus(trip.id, 'completed');
+      } catch (_) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't complete the trip. Check your connection."),
+          ),
+        );
+        return;
       }
+      container
+        ..invalidate(tripDetailProvider(trip.id))
+        ..invalidate(recentTripsProvider);
+      // Same as TripPlanningNotifier.updateTripStatus('completed'): meal and
+      // departure reminders only make sense while the trip runs.
+      try {
+        await NotificationService.instance.cancelTripReminders(trip.id);
+      } catch (e) {
+        debugPrint('cancelTripReminders failed for trip ${trip.id}: $e');
+      }
+      router.go('/trip/${trip.id}/summary');
     }
 
     const _kBtnH = 40.0;
@@ -633,7 +703,7 @@ class ActiveTripHeroCard extends ConsumerWidget {
                         ),
                       ),
                       // Complete trip — small icon button, intentional tap needed
-                      if (effectiveStatus == 'active') ...[
+                      if (effectiveStatus == 'active' && isOwner) ...[
                         const SizedBox(width: 8),
                         SizedBox(
                           height: _kBtnH,
@@ -759,22 +829,23 @@ const List<Shadow> _heroTextShadows = [
   Shadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 1)),
 ];
 
-/// Inspiration-first hero: a full-bleed travel image (the user's own latest
-/// trip photo when available, otherwise a bundled "vibe" image that rotates by
-/// day), a time-of-day greeting, and a compact "Where to?" pill that expands
-/// the planner.
+/// Inspiration-first hero: a full-bleed travel image (an Unsplash photo for
+/// the selected destination or today's inspiration query, credited to its
+/// photographer; otherwise a bundled "vibe" image that rotates by day), a
+/// time-of-day greeting, and a compact "Where to?" pill that expands the
+/// planner.
 class _HomeHero extends StatelessWidget {
   const _HomeHero({
     required this.firstName,
     required this.hasActiveTrip,
-    required this.heroImageUrl,
+    required this.heroPhoto,
     required this.plannerExpanded,
     required this.onTogglePlanner,
   });
 
   final String? firstName;
   final bool hasActiveTrip;
-  final String? heroImageUrl;
+  final UnsplashPhoto? heroPhoto;
   final bool plannerExpanded;
   final VoidCallback onTogglePlanner;
 
@@ -808,10 +879,10 @@ class _HomeHero extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Background — personal photo, falling back to a bundled vibe image.
-          heroImageUrl != null
+          // Background — Unsplash photo, falling back to a bundled vibe image.
+          heroPhoto != null
               ? CachedNetworkImage(
-                  imageUrl: heroImageUrl!,
+                  imageUrl: heroPhoto!.url,
                   fit: BoxFit.cover,
                   placeholder: (_, __) => Image.asset(asset, fit: BoxFit.cover),
                   errorWidget: (_, __, ___) =>
@@ -828,6 +899,27 @@ class _HomeHero extends StatelessWidget {
               ),
             ),
           ),
+          // Photographer credit required by the Unsplash API guidelines.
+          if (heroPhoto != null)
+            Positioned(
+              top: topPad + 2,
+              right: 14,
+              left: 14,
+              child: Align(
+                alignment: Alignment.centerRight,
+                // Shown only once the Unsplash image itself is on screen, never
+                // over the bundled fallback (while loading or after a failed
+                // load). Same URL and cache manager as the background, so it
+                // resolves from the same in-memory image, not a second fetch.
+                child: CachedNetworkImage(
+                  imageUrl: heroPhoto!.url,
+                  imageBuilder: (_, _) =>
+                      UnsplashAttribution(photo: heroPhoto!),
+                  placeholder: (_, _) => const SizedBox.shrink(),
+                  errorWidget: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
           Padding(
             padding:
                 EdgeInsets.only(top: topPad + 12, left: 20, right: 20, bottom: 18),

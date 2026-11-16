@@ -44,7 +44,7 @@ class VehicleRepository {
     final payload = vehicle.toJson()
       ..remove('id')
       ..remove('created_at');
-    payload['updated_at'] = DateTime.now().toIso8601String();
+    payload['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final data = await _client
         .from('vehicles')
         .update(payload)
@@ -55,7 +55,10 @@ class VehicleRepository {
   }
 
   Future<void> deleteVehicle(String id) async {
-    await _client.from('vehicles').delete().eq('id', id);
+    // RLS turns a disallowed delete into "0 rows", not an error.
+    final deleted =
+        await _client.from('vehicles').delete().eq('id', id).select('id');
+    if (deleted.isEmpty) throw StateError('Vehicle could not be deleted');
   }
 }
 

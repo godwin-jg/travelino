@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/router/main_shell.dart';
 import 'package:travelino/features/auth/presentation/screens/forgot_password_screen.dart';
+import 'package:travelino/features/auth/presentation/screens/reset_password_screen.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
@@ -54,6 +56,9 @@ CustomTransitionPage<void> _slideFadePage({
 }) {
   return CustomTransitionPage<void>(
     key: state.pageKey,
+    // PosthogObserver reports RouteSettings.name as the screen; use the route
+    // pattern (e.g. /trip/:id) so ids don't leak and screens group together.
+    name: state.name ?? state.fullPath,
     child: child,
     transitionDuration: const Duration(milliseconds: 300),
     reverseTransitionDuration: const Duration(milliseconds: 250),
@@ -75,12 +80,43 @@ CustomTransitionPage<void> _slideFadePage({
 
 class _AuthNotifier extends ChangeNotifier {
   _AuthNotifier() {
-    _sub = Supabase.instance.client.auth.onAuthStateChange.listen((_) {
-      notifyListeners();
-    });
+    _sub = Supabase.instance.client.auth.onAuthStateChange.listen(
+      (_) => notifyListeners(),
+      // Errors (e.g. an expired auth link) are reported in main.dart; without
+      // a handler they'd surface as uncaught errors.
+      onError: (Object _) {},
+    );
   }
 
   late final StreamSubscription<AuthState> _sub;
+
+  /// The onboarding flag, read once per app run the first time a signed-in
+  /// user lands on /home, so the first launch opens the intro directly instead
+  /// of flashing Home for a frame (HomeScreen's own post-frame check remains
+  /// as a fallback). The read and its result live here, not in the redirect:
+  /// gotrue replays its latest auth event on subscribe, and the resulting
+  /// notifyListeners() re-runs the redirect while the read may still be
+  /// pending, which supersedes (drops) the first redirect's result. Every
+  /// /home redirect therefore gets the same answer until the intro is shown.
+  Future<bool>? _onboardingRead;
+  bool? _onboardingSeen;
+  bool _onboardingShown = false;
+
+  /// Where a signed-in visit to /home goes instead: '/onboarding', or null.
+  /// Async only until the flag is known.
+  FutureOr<String?> onboardingRedirect() {
+    if (_onboardingShown) return null;
+    final known = _onboardingSeen;
+    if (known != null) return known ? null : '/onboarding';
+    return (_onboardingRead ??= hasSeenOnboarding()
+            .catchError((Object _) => true)
+            .then((seen) => _onboardingSeen = seen))
+        .then<String?>((seen) => seen ? null : '/onboarding');
+  }
+
+  /// The intro has been reached (redirect or HomeScreen's push): /home stays
+  /// home from now on.
+  void markOnboardingShown() => _onboardingShown = true;
 
   @override
   void dispose() {
@@ -157,16 +193,31 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isJoinPath = currentPath.startsWith('/trip/join/');
       final isPublicPath = publicPaths.contains(currentPath) || isJoinPath;
 
+      // '/reset-password' is deliberately not public: it needs the recovery
+      // session that the reset link creates. With that session the user is
+      // "logged in", so it's allowed by the fall-through below.
       if (!isLoggedIn && !isPublicPath) {
         return '/login?returnTo=${Uri.encodeComponent(state.uri.toString())}';
       }
 
       if (isLoggedIn && (currentPath == '/login' || currentPath == '/signup')) {
+        // queryParameters is already decoded. Only follow in-app paths, never
+        // a scheme URI or protocol-relative '//host'.
         final returnTo = state.uri.queryParameters['returnTo'];
-        if (returnTo != null && returnTo.isNotEmpty) {
-          return Uri.decodeComponent(returnTo);
+        if (returnTo != null &&
+            returnTo.startsWith('/') &&
+            !returnTo.startsWith('//')) {
+          return returnTo;
         }
         return '/home';
+      }
+
+      if (isLoggedIn && currentPath == '/onboarding') {
+        authNotifier.markOnboardingShown();
+      }
+
+      if (isLoggedIn && currentPath == '/home') {
+        return authNotifier.onboardingRedirect();
       }
 
       return null;
@@ -184,9 +235,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/forgot-password',
         builder: (context, state) => const ForgotPasswordScreen(),
       ),
+      // Opened when a password-reset link signs the user into a recovery
+      // session (AuthChangeEvent.passwordRecovery, handled in main.dart).
+      GoRoute(
+        path: '/reset-password',
+        builder: (context, state) => const ResetPasswordScreen(),
+      ),
       GoRoute(
         path: '/onboarding',
-        builder: (context, state) => const OnboardingScreen(),
+        // Reached by redirect (nothing to pop) or pushed by HomeScreen; back
+        // goes home either way instead of closing the app.
+        builder: (context, state) =>
+            const BackToFallback(child: OnboardingScreen()),
       ),
 
       // -----------------------------------------------------------------------
@@ -198,6 +258,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         branches: [
           // Tab 0: Home (trip planner)
           StatefulShellBranch(
+            // Each tab has its own Navigator; the root observer can't see it.
+            observers: [PosthogObserver()],
             routes: [
               GoRoute(
                 path: '/home',
@@ -209,6 +271,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
           // Tab 1: Trips
           StatefulShellBranch(
+            observers: [PosthogObserver()],
             routes: [
               GoRoute(
                 path: '/trips',
@@ -220,6 +283,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
           // Tab 2: Explore
           StatefulShellBranch(
+            observers: [PosthogObserver()],
             routes: [
               GoRoute(
                 path: '/explore',
@@ -231,6 +295,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
           // Tab 3: Profile
           StatefulShellBranch(
+            observers: [PosthogObserver()],
             routes: [
               GoRoute(
                 path: '/profile',

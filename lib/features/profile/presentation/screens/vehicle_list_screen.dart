@@ -19,14 +19,6 @@ class VehicleListScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (_, state) {
-      state.whenOrNull(
-        error: (error, _) {
-          context.showErrorToast(error.toString());
-        },
-      );
-    });
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('My Vehicles'),
@@ -103,9 +95,7 @@ class VehicleListScreen extends ConsumerWidget {
                 onTap: () =>
                     context.push('/vehicles/${vehicle.id}/edit'),
                 onDelete: () => _confirmDelete(context, ref, vehicle),
-                onSetPreferred: () => ref
-                    .read(profileNotifierProvider.notifier)
-                    .setPreferredVehicle(vehicle.id),
+                onSetPreferred: () => _setPreferred(context, ref, vehicle),
               );
             },
           );
@@ -114,39 +104,62 @@ class VehicleListScreen extends ConsumerWidget {
     );
   }
 
-  void _confirmDelete(
+  Future<void> _setPreferred(
     BuildContext context,
     WidgetRef ref,
     Vehicle vehicle,
-  ) {
-    showDialog(
+  ) async {
+    try {
+      await ref
+          .read(profileNotifierProvider.notifier)
+          .setPreferredVehicle(vehicle.id);
+      if (context.mounted) {
+        context.showSuccessToast('${vehicle.name} is now your preferred vehicle');
+      }
+    } catch (e) {
+      debugPrint('Failed to set preferred vehicle ${vehicle.id}: $e');
+      if (context.mounted) {
+        context.showErrorToast('Could not update preferred vehicle.');
+      }
+    }
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    Vehicle vehicle,
+  ) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Vehicle'),
         content: Text('Delete "${vehicle.name}"? This cannot be undone.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              await ref
-                  .read(vehicleNotifierProvider.notifier)
-                  .deleteVehicle(vehicle.id);
-              if (context.mounted) {
-                context.showSuccessToast('Vehicle deleted');
-              }
-            },
+            onPressed: () => Navigator.of(ctx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
+              backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      await ref.read(vehicleNotifierProvider.notifier).deleteVehicle(vehicle.id);
+      if (context.mounted) context.showSuccessToast('Vehicle deleted');
+    } catch (e) {
+      debugPrint('Failed to delete vehicle ${vehicle.id}: $e');
+      if (context.mounted) {
+        context.showErrorToast('Could not delete vehicle. Please try again.');
+      }
+    }
   }
 }
 

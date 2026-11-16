@@ -51,6 +51,7 @@ class BuilderEvent {
     bool? isHiddenGem,
     String? time,
     bool clearTime = false,
+    bool clearCost = false,
   }) {
     return BuilderEvent(
       localId: localId,
@@ -64,7 +65,7 @@ class BuilderEvent {
       placeId: placeId,
       photoUrl: photoUrl,
       category: category,
-      costEstimate: costEstimate ?? this.costEstimate,
+      costEstimate: clearCost ? null : (costEstimate ?? this.costEstimate),
       tip: tip ?? this.tip,
       isHiddenGem: isHiddenGem ?? this.isHiddenGem,
       time: clearTime ? null : (time ?? this.time),

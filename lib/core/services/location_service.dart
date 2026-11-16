@@ -1,10 +1,16 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
-  Future<Position> getCurrentLocation() async {
+  /// One-shot fix. Never waits longer than [timeLimit] for a fresh fix (in a
+  /// tunnel or basement there may be none): on timeout it falls back to the
+  /// last known position, and only throws if there is none.
+  Future<Position> getCurrentLocation({
+    Duration timeLimit = const Duration(seconds: 10),
+  }) async {
     final hasPermission = await checkLocationPermission();
     if (!hasPermission) {
       final granted = await requestLocationPermission();
@@ -13,11 +19,18 @@ class LocationService {
       }
     }
 
-    return Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-      ),
-    );
+    try {
+      return await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: timeLimit,
+        ),
+      );
+    } on TimeoutException {
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null) return lastKnown;
+      rethrow;
+    }
   }
 
   Stream<Position> getLocationStream({
@@ -25,11 +38,17 @@ class LocationService {
   }) async* {
     // The stream must be self-sufficient: callers (map, navigation, meal
     // reminders) just listen and expect a fix to arrive. If permission hasn't
-    // been granted yet we request it here rather than silently emitting
-    // nothing — otherwise the UI sits on "Waiting for GPS fix…" forever
-    // whenever the user reaches the map before any other screen prompted.
+    // been granted yet we request it here. If it still can't run (services
+    // off, permission denied) fail loudly instead of completing empty, so
+    // listeners see an error rather than "Waiting for GPS fix…" forever.
     if (!await checkLocationPermission()) {
-      if (!await requestLocationPermission()) return;
+      if (!await requestLocationPermission()) {
+        throw LocationServiceException(
+          await Geolocator.isLocationServiceEnabled()
+              ? 'Location permission denied'
+              : 'Location services are disabled',
+        );
+      }
     }
 
     // Immediately yield last known position so listeners get *something*

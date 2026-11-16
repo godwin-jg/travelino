@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
-import 'package:travelino/features/home/data/trip_repository.dart';
+import 'package:travelino/core/ui/widgets/app_toast.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/home/presentation/widgets/trip_card.dart';
+import 'package:travelino/features/trip/data/trip_detail_repository.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/widgets/compass_loading_indicator.dart';
 
 class TripsScreen extends ConsumerStatefulWidget {
@@ -16,10 +22,6 @@ class TripsScreen extends ConsumerStatefulWidget {
 
 class _TripsScreenState extends ConsumerState<TripsScreen> {
   String _filter = 'all';
-
-  // Pending-delete state: the trip ID queued for deletion.
-  // Set to null on Undo to cancel the upcoming deletion.
-  String? _pendingDeleteId;
 
   final ScrollController _scrollController = ScrollController();
 
@@ -45,6 +47,117 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     // scroll.
     if (pos.pixels >= pos.maxScrollExtent - 600) {
       ref.read(paginatedTripsProvider.notifier).loadMore();
+    }
+  }
+
+  /// Takes a swiped trip out of the list at once and deletes it on the server
+  /// only once its Undo snackbar has closed without Undo being tapped.
+  /// Several can be pending at once: each is tracked per trip and commits on
+  /// its own, including when a newer swipe replaces its snackbar.
+  void _deleteWithUndo(String tripId, String tripLabel) {
+    // The commit can run after this screen is disposed, so it only uses
+    // objects captured now, never this State's ref.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final trips = container.read(paginatedTripsProvider.notifier);
+
+    // Also takes the dismissed widget out of the tree.
+    trips.removeTripOptimistic(tripId);
+
+    var settled = false;
+    var shown = false;
+    void settle({required bool undo}) {
+      if (settled) return;
+      settled = true;
+      if (!undo) {
+        _commitDelete(tripId, tripLabel, trips, container, messenger);
+      } else if (trips.mounted) {
+        trips.undoRemove(tripId);
+      }
+    }
+
+    // A snackbar dropped from the messenger's queue (another clearSnackBars
+    // while it waited) never reports closing, so this commits it anyway.
+    // It holds off while the snackbar has been on screen (its timeout then
+    // closes it) or while the app is in the background (no frames, so the
+    // snackbar may still be on its way in): committing then would leave an
+    // Undo on screen that no longer does anything.
+    void safetyCheck() {
+      if (settled) return;
+      final foreground = WidgetsBinding.instance.lifecycleState ==
+          AppLifecycleState.resumed;
+      if (messenger.mounted && (shown || !foreground)) {
+        Timer(const Duration(seconds: 6), safetyCheck);
+        return;
+      }
+      settle(undo: false);
+    }
+
+    // Closing an earlier trip's snackbar commits that delete now.
+    messenger.clearSnackBars();
+    messenger
+        .showSnackBar(
+          SnackBar(
+            content: Text(
+              '"$tripLabel" deleted',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            duration: const Duration(seconds: 4),
+            persist: false,
+            onVisible: () {
+              shown = true;
+              // Shown only after the delete was already committed: its Undo
+              // could no longer bring the trip back, so take it down.
+              if (settled && messenger.mounted) {
+                messenger.hideCurrentSnackBar();
+              }
+            },
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () => settle(undo: true),
+            ),
+          ),
+        )
+        .closed
+        .then((reason) => settle(undo: reason == SnackBarClosedReason.action));
+    Timer(const Duration(seconds: 6), safetyCheck);
+  }
+
+  Future<void> _commitDelete(
+    String tripId,
+    String tripLabel,
+    PaginatedTripsNotifier trips,
+    ProviderContainer container,
+    ScaffoldMessengerState messenger,
+  ) async {
+    try {
+      // Also removes the trip's journal photos from storage.
+      await container.read(tripDetailRepositoryProvider).deleteTrip(tripId);
+    } catch (e) {
+      debugPrint('Failed to delete trip $tripId: $e');
+      // Bring it back: it still exists on the server.
+      if (trips.mounted) trips.undoRemove(tripId);
+      if (mounted) {
+        context.showErrorToast("Couldn't delete \"$tripLabel\". Please try again.");
+      } else if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(
+          content: Text("Couldn't delete \"$tripLabel\". Please try again."),
+        ));
+      }
+      return;
+    }
+
+    if (trips.mounted) trips.commitRemove(tripId);
+    // Keep home / pickers in sync with the deletion.
+    container.invalidate(recentTripsProvider);
+    container.invalidate(tripDetailProvider(tripId));
+
+    // Reminders for a deleted trip would deep-link to "Trip not found".
+    try {
+      await NotificationService.instance.cancelTripReminders(tripId);
+    } catch (e) {
+      debugPrint('cancelTripReminders failed for trip $tripId: $e');
     }
   }
 
@@ -200,6 +313,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     }
 
     final trips = tripsState.trips;
+    final userId = ref.watch(currentUserProvider)?.id;
     final filtered = _filter == 'all'
         ? trips
         : trips.where((t) => t.effectiveStatus == _filter).toList();
@@ -243,7 +357,10 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
           final trip = filtered[index];
           return Dismissible(
             key: ValueKey(trip.id),
-            direction: DismissDirection.endToStart,
+            // Only the owner can delete a trip; joined trips can't be swiped.
+            direction: trip.userId == userId
+                ? DismissDirection.endToStart
+                : DismissDirection.none,
             background: Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.only(right: 24),
@@ -269,46 +386,11 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
               ),
             ),
             confirmDismiss: (_) async => true,
-            onDismissed: (_) {
-              final tripId = trip.id;
-              final tripLabel = trip.title ??
-                  '${trip.startLocationName} → ${trip.endLocationName}';
-              final notifier = ref.read(paginatedTripsProvider.notifier);
-
-              // Remove from the list immediately so the dismissed widget
-              // leaves the tree, then debounce the real delete behind Undo.
-              notifier.removeTripOptimistic(tripId);
-              _pendingDeleteId = tripId;
-
-              Future.delayed(const Duration(seconds: 4), () async {
-                if (_pendingDeleteId == tripId) {
-                  _pendingDeleteId = null;
-                  await ref.read(tripRepositoryProvider).deleteTrip(tripId);
-                  notifier.commitRemove(tripId);
-                  // Keep home / pickers in sync with the deletion.
-                  ref.invalidate(recentTripsProvider);
-                }
-              });
-
-              ScaffoldMessenger.of(context).clearSnackBars();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    '"$tripLabel" deleted',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  duration: const Duration(seconds: 4),
-                  action: SnackBarAction(
-                    label: 'Undo',
-                    onPressed: () {
-                      if (_pendingDeleteId == tripId) _pendingDeleteId = null;
-                      notifier.undoRemove();
-                    },
-                  ),
-                ),
-              );
-            },
+            onDismissed: (_) => _deleteWithUndo(
+              trip.id,
+              trip.title ??
+                  '${trip.startLocationName} → ${trip.endLocationName}',
+            ),
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
               duration: Duration(

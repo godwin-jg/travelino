@@ -166,7 +166,7 @@ class CompactPlanTemplateTile extends StatelessWidget {
       if (showHub && template.hubName.isNotEmpty) template.hubName,
       if (template.durationDays != null)
         '${template.durationDays} ${template.durationDays == 1 ? 'day' : 'days'}',
-      if (distanceKm != null) '$distanceKm away',
+      if (distanceKm != null) '$distanceKm km away',
       if (template.ratingAvg != null && template.ratingCount > 0)
         '★ ${template.ratingAvg!.toStringAsFixed(1)}',
     ];
@@ -190,6 +190,11 @@ class CompactPlanTemplateTile extends StatelessWidget {
                     ? CachedNetworkImage(
                         imageUrl: template.coverImageUrl!,
                         fit: BoxFit.cover,
+                        // The URL is the canonical (800 px) photo; decode
+                        // at thumbnail size.
+                        memCacheWidth:
+                            (72 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         placeholder: (_, __) =>
                             Container(color: colorScheme.surfaceContainerHighest),
                         errorWidget: (_, __, ___) => Container(

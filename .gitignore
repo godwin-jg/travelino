@@ -48,8 +48,16 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Android local config
+# Android local config (also holds GOOGLE_MAPS_API_KEY)
 /android/local.properties
+
+# Release signing: never commit the keystore or its passwords
+key.properties
+*.jks
+*.keystore
+
+# iOS secrets (Maps SDK key); see ios/Flutter/Secrets.xcconfig.example
+ios/Flutter/Secrets.xcconfig
 
 # iOS
 ios/Podfile.lock

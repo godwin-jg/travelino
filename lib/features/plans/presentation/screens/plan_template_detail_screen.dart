@@ -50,6 +50,15 @@ class _PlanTemplateDetailScreenState
           await ref.read(planAdoptionServiceProvider).adoptTemplate(template);
       if (!mounted) return;
       context.go('/trip/${trip.id}');
+    } on PartialAdoptionException catch (e) {
+      // The trip exists and holds the full plan — open it rather than letting
+      // a retry create a duplicate.
+      if (!mounted) return;
+      context.showErrorToast(
+        "Your trip was created, but some stops couldn't be added. "
+        'Open the plan to finish setting it up.',
+      );
+      context.go('/trip/${e.trip.id}');
     } catch (_) {
       if (!mounted) return;
       setState(() => _adopting = false);
@@ -309,32 +318,39 @@ class _PlanTemplateDetailScreenState
               ),
             ),
           ),
-          // Top-right actions: Save (everyone), and report/remove for
-          // community plans.
+          // Top-right actions: Save (everyone); remove for the author of a
+          // community plan; report for every plan the user didn't author —
+          // including AI-generated and editorial ones (Play AI-generated
+          // content policy).
           Positioned(
             top: topPad + 8,
             right: 8,
             child: Row(
               children: [
                 _SaveButton(templateId: template.id),
-                if (template.source == 'community') ...[
+                if (_isMine(template) && template.source == 'community') ...[
                   const SizedBox(width: 8),
                   Material(
                     color: Colors.black.withValues(alpha: 0.35),
                     shape: const CircleBorder(),
-                    child: _isMine(template)
-                        ? IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                color: Colors.white),
-                            tooltip: 'Remove from Trending',
-                            onPressed: () => _confirmRemove(context, template),
-                          )
-                        : IconButton(
-                            icon: const Icon(Icons.flag_outlined,
-                                color: Colors.white),
-                            tooltip: 'Report this plan',
-                            onPressed: () => _confirmReport(context, template),
-                          ),
+                    child: IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          color: Colors.white),
+                      tooltip: 'Remove from Trending',
+                      onPressed: () => _confirmRemove(context, template),
+                    ),
+                  ),
+                ] else if (!_isMine(template)) ...[
+                  const SizedBox(width: 8),
+                  Material(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      icon:
+                          const Icon(Icons.flag_outlined, color: Colors.white),
+                      tooltip: 'Report this plan',
+                      onPressed: () => _confirmReport(context, template),
+                    ),
                   ),
                 ],
               ],
@@ -479,6 +495,9 @@ class _PlanTemplateDetailScreenState
       if (!context.mounted) return;
       context.showSuccessToast('Removed from Trending');
       popOrGo(context, '/home');
+    } on ContentUnderReviewException catch (e) {
+      if (!context.mounted) return;
+      context.showErrorToast(e.message);
     } catch (_) {
       if (!context.mounted) return;
       context.showErrorToast("Couldn't remove your plan. Please try again.");
@@ -489,6 +508,7 @@ class _PlanTemplateDetailScreenState
     const reasons = [
       'Inappropriate or offensive',
       'Inaccurate or misleading',
+      'Unsafe or dangerous advice',
       'Spam or advertising',
       'Other',
     ];
@@ -619,16 +639,45 @@ class _ProTips extends StatelessWidget {
 
 /// Circular Save (bookmark) button for the detail header. Reflects and toggles
 /// the user's saved state.
-class _SaveButton extends ConsumerWidget {
+class _SaveButton extends ConsumerStatefulWidget {
   const _SaveButton({required this.templateId});
 
   final String templateId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final saved =
-        ref.watch(mySavedTemplateIdsProvider).valueOrNull?.contains(templateId) ??
-            false;
+  ConsumerState<_SaveButton> createState() => _SaveButtonState();
+}
+
+class _SaveButtonState extends ConsumerState<_SaveButton> {
+  bool _busy = false;
+
+  Future<void> _toggle(bool saved) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(planTemplateRepositoryProvider)
+          .toggleSave(widget.templateId, save: !saved);
+      if (!mounted) return;
+      ref.invalidate(mySavedTemplateIdsProvider);
+    } catch (_) {
+      if (mounted) {
+        context.showErrorToast(saved
+            ? "Couldn't remove this plan from your saves. Please try again."
+            : "Couldn't save this plan. Please try again.");
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = ref
+            .watch(mySavedTemplateIdsProvider)
+            .valueOrNull
+            ?.contains(widget.templateId) ??
+        false;
     return Material(
       color: Colors.black.withValues(alpha: 0.35),
       shape: const CircleBorder(),
@@ -638,12 +687,7 @@ class _SaveButton extends ConsumerWidget {
           saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
           color: saved ? AppTheme.limeGreen : Colors.white,
         ),
-        onPressed: () async {
-          await ref
-              .read(planTemplateRepositoryProvider)
-              .toggleSave(templateId, save: !saved);
-          ref.invalidate(mySavedTemplateIdsProvider);
-        },
+        onPressed: _busy ? null : () => _toggle(saved),
       ),
     );
   }
@@ -695,13 +739,20 @@ class _SocialBar extends ConsumerWidget {
             rating: myRating ?? 0,
             size: 28,
             onRate: (value) async {
-              await ref
-                  .read(planTemplateRepositoryProvider)
-                  .rateTemplate(template.id, value);
-              ref.invalidate(myTemplateRatingProvider(template.id));
-              if (context.mounted) {
-                context.showSuccessToast('Thanks for rating!');
+              try {
+                await ref
+                    .read(planTemplateRepositoryProvider)
+                    .rateTemplate(template.id, value);
+              } catch (_) {
+                if (context.mounted) {
+                  context.showErrorToast(
+                      "Couldn't save your rating. Please try again.");
+                }
+                return;
               }
+              if (!context.mounted) return;
+              ref.invalidate(myTemplateRatingProvider(template.id));
+              context.showSuccessToast('Thanks for rating!');
             },
           ),
         ],

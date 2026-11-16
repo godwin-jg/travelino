@@ -40,6 +40,33 @@ class StopListTile extends StatelessWidget {
     'market': Icons.storefront,
   };
 
+  Future<bool> _confirmDelete(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${stop.name}?'),
+        content: const Text(
+          'The stop is deleted from this trip, along with whether you '
+          'visited it. Untick it instead to just skip it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,10 +88,10 @@ class StopListTile extends StatelessWidget {
         ),
         child: const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 22),
       ),
-      confirmDismiss: (_) async {
-        onDelete();
-        return false;
-      },
+      // Deleting a stop also deletes its visit history and unlinks its
+      // journal entries, and there's no undo, so confirm first.
+      confirmDismiss: (_) => _confirmDelete(context),
+      onDismissed: (_) => onDelete(),
       child: Material(
         type: MaterialType.transparency,
         child: Opacity(

@@ -30,6 +30,18 @@ class TripDetailScreen extends ConsumerStatefulWidget {
 class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
   bool _didAutoRedirect = false;
 
+  /// Read at call time, so a tap never reaches a notifier that was replaced.
+  TripPlanningNotifier get _planner =>
+      ref.read(tripPlanningProvider(widget.tripId).notifier);
+
+  /// Runs a stop/trip write and tells the user when it didn't go through
+  /// (the editor has already rolled its local change back).
+  Future<bool> _report(Future<bool> write, String failureMessage) async {
+    final ok = await write;
+    if (!ok && mounted) context.showErrorToast(failureMessage);
+    return ok;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
@@ -79,7 +91,8 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
             trip.status == 'draft' &&
             stops.isEmpty &&
             trip.aiItinerary == null &&
-            planningState.hasLoaded) {
+            planningState.hasLoaded &&
+            planningState.error == null) {
           _didAutoRedirect = true;
           final vehicle = vehiclesAsync.whenOrNull<Vehicle?>(
             data: (vehicles) {
@@ -135,32 +148,32 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
           arrivalMap[selectedStops[i].id] = arrivalTimes[i];
         }
 
-        final burnRate = trip.budget != null
-            ? ref.watch(budgetBurnRateProvider((trip: trip, stops: stops)))
-            : null;
-
         return _TripDetailView(
           trip: trip,
           stops: stops,
           vehicle: vehicle,
           arrivalMap: arrivalMap,
           fuelStopIndices: fuelStopIndices,
-          burnRate: burnRate,
-          onToggleSelection: (stopId) => ref
-              .read(tripPlanningProvider(widget.tripId).notifier)
-              .toggleSelection(stopId),
-          onDeleteStop: (stopId) => ref
-              .read(tripPlanningProvider(widget.tripId).notifier)
-              .deleteStop(stopId),
-          onReorder: (oldIdx, newIdx) => ref
-              .read(tripPlanningProvider(widget.tripId).notifier)
-              .reorderStop(oldIdx, newIdx < oldIdx ? newIdx : newIdx - 1),
-          onBulkToggleCategory: (category) => ref
-              .read(tripPlanningProvider(widget.tripId).notifier)
-              .bulkToggleCategory(category),
-          onStatusChange: (status) => ref
-              .read(tripPlanningProvider(widget.tripId).notifier)
-              .updateTripStatus(status),
+          onToggleSelection: (stopId) => _report(
+            _planner.toggleSelection(stopId),
+            'Could not update the stop. Please try again.',
+          ),
+          onDeleteStop: (stopId) => _report(
+            _planner.deleteStop(stopId),
+            'Could not remove the stop. Please try again.',
+          ),
+          onReorder: (oldIdx, newIdx) => _report(
+            _planner.reorderStop(oldIdx, newIdx < oldIdx ? newIdx : newIdx - 1),
+            'Could not save the new order. Please try again.',
+          ),
+          onBulkToggleCategory: (category) => _report(
+            _planner.bulkToggleCategory(category),
+            'Could not update the stops. Please try again.',
+          ),
+          onStatusChange: (status) => _report(
+            _planner.updateTripStatus(status),
+            'Could not update the trip. Check your connection and try again.',
+          ),
         );
       },
     );
@@ -174,7 +187,6 @@ class _TripDetailView extends StatelessWidget {
     required this.vehicle,
     required this.arrivalMap,
     required this.fuelStopIndices,
-    required this.burnRate,
     required this.onToggleSelection,
     required this.onDeleteStop,
     required this.onReorder,
@@ -187,12 +199,11 @@ class _TripDetailView extends StatelessWidget {
   final Vehicle? vehicle;
   final Map<String, DateTime> arrivalMap;
   final List<int> fuelStopIndices;
-  final double? burnRate;
   final void Function(String) onToggleSelection;
   final void Function(String) onDeleteStop;
   final void Function(int, int) onReorder;
   final void Function(String? category) onBulkToggleCategory;
-  final void Function(String) onStatusChange;
+  final Future<bool> Function(String) onStatusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -396,8 +407,7 @@ class _TripDetailView extends StatelessWidget {
                   final profileCurrency = ref.watch(profileCurrencyProvider);
                   return BudgetTracker(
                     budget: trip.budget!,
-                    spent: trip.budgetSpent,
-                    burnRate: burnRate,
+                    spent: selectedEntryFees(stops),
                     currencyCode: trip.currency ?? profileCurrency,
                     profileCurrencyCode: profileCurrency,
                   );
@@ -589,7 +599,18 @@ class _ActionBar extends StatelessWidget {
   final Trip trip;
   final List<Stop> stops;
   final Vehicle? vehicle;
-  final void Function(String) onStatusChange;
+  final Future<bool> Function(String) onStatusChange;
+
+  /// Opens drive mode, marking a planned trip active first. Stays here if
+  /// that write fails, rather than driving a trip the app still thinks
+  /// hasn't started.
+  Future<void> _startTrip(BuildContext context) async {
+    if (trip.effectiveStatus == 'planned' &&
+        !await onStatusChange('active')) {
+      return;
+    }
+    if (context.mounted) context.push('/trip/${trip.id}/drive');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -639,10 +660,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: FilledButton.icon(
                 style: _filledStyle,
-                onPressed: () {
-                  if (effectiveStatus == 'planned') onStatusChange('active');
-                  context.push('/trip/${trip.id}/drive');
-                },
+                onPressed: () => _startTrip(context),
                 icon: const Icon(Icons.play_arrow_rounded, size: 20),
                 label: const Text('Start Trip', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
@@ -652,10 +670,7 @@ class _ActionBar extends StatelessWidget {
             Expanded(
               child: FilledButton.icon(
                 style: _filledStyle,
-                onPressed: () {
-                  onStatusChange('active');
-                  context.push('/trip/${trip.id}/drive');
-                },
+                onPressed: () => _startTrip(context),
                 icon: const Icon(Icons.play_arrow_rounded, size: 20),
                 label: const Text('Start Trip', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),

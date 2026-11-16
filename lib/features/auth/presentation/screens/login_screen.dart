@@ -42,6 +42,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
   }
 
+  /// Opens a pushed auth screen (sign-up, forgot password). They share
+  /// [authNotifierProvider] with this screen, which stays mounted underneath,
+  /// so clear their result on the way back instead of showing it here. Clear
+  /// this screen's result before pushing too: the pushed screen's own
+  /// post-frame clear comes a frame late, and its first frame (mid
+  /// transition) would show this screen's error banner.
+  Future<void> _pushAuthScreen(String location) async {
+    ref.read(authNotifierProvider.notifier).clearState();
+    await context.push(location);
+    if (mounted) ref.read(authNotifierProvider.notifier).clearState();
+  }
+
   Future<void> _handleResendConfirmation() async {
     final email = _emailController.text.trim();
     if (email.isEmpty) {
@@ -155,7 +167,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () => context.push('/forgot-password'),
+                      onPressed: () => _pushAuthScreen('/forgot-password'),
                       child: const Text('Forgot password?'),
                     ),
                   ),
@@ -194,7 +206,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                       TextButton(
-                        onPressed: () => context.push('/signup'),
+                        onPressed: () => _pushAuthScreen('/signup'),
                         child: const Text('Sign Up'),
                       ),
                     ],

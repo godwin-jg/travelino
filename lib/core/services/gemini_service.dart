@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -9,11 +10,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 
 class GeminiException implements Exception {
-  GeminiException(this.message);
+  GeminiException(
+    this.message, {
+    this.isTimeout = false,
+    this.isTruncated = false,
+  });
   final String message;
 
+  /// The request was abandoned client-side after a timeout. The server may
+  /// still be generating (and billing) it, so callers must not immediately
+  /// re-issue the same request.
+  final bool isTimeout;
+
+  /// The model stopped at maxOutputTokens: the output is incomplete.
+  final bool isTruncated;
+
+  // Plain message: UI surfaces show `error.toString()` directly.
   @override
-  String toString() => 'GeminiException: $message';
+  String toString() => message;
 }
 
 /// Primary plan model: Gemini 2.5 Flash.
@@ -29,6 +43,26 @@ const String kDefaultPlanModel = 'gemini-2.5-flash';
 /// retries. Flash-Lite is the most cost-efficient high-throughput option and
 /// a strong fallback for JSON itinerary generation.
 const String kDefaultPlanBackupModel = 'gemini-2.5-flash-lite';
+
+/// Default for landmark Q&A, vibe matching and reroute advice when
+/// MODEL_WORKHORSE is unset. A GA (non-preview) id so shipped builds do not
+/// break when a preview model is retired.
+const String kDefaultWorkhorseModel = 'gemini-2.5-flash';
+
+/// Shown when one plan generation (all attempts together) ran past the
+/// caller's deadline.
+const String kPlanDeadlineMessage =
+    'Planning took too long, so it was stopped. Please try again in a moment.';
+
+const _weekdayNames = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
 
 class GeminiService {
   GeminiService({
@@ -47,7 +81,8 @@ class GeminiService {
     final planModelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
     final planBackupModelId =
         dotenv.env['MODEL_PLAN_BACKUP'] ?? kDefaultPlanBackupModel;
-    final workhorseModel = dotenv.env['MODEL_WORKHORSE'] ?? planModelId;
+    final workhorseModel =
+        dotenv.env['MODEL_WORKHORSE'] ?? kDefaultWorkhorseModel;
     return GeminiService(
       expert: GenerativeModel(
         model: dotenv.env['MODEL_EXPERT'] ?? planModelId,
@@ -81,11 +116,34 @@ class GeminiService {
   static final _responseCache = <String, _GeminiCacheEntry>{};
   static const _cacheTtl = Duration(hours: 4);
   static const _maxCacheEntries = 100;
-  static const _planRetryDelays = [
-    Duration(seconds: 1),
-    Duration(seconds: 2),
-    Duration(seconds: 4),
-  ];
+
+  /// Backoff before each retry. Its length is the retry cap (2) for one
+  /// logical request, across both plan models. A client-side timeout is
+  /// retried at most once: the abandoned request is still generated, and
+  /// billed, server-side.
+  static const _planRetryDelays = [Duration(seconds: 1), Duration(seconds: 3)];
+
+  /// Thinking tokens count toward maxOutputTokens on 2.5/3 Flash, and
+  /// google_generative_ai 0.4.7 cannot set a thinking budget, so every output
+  /// cap leaves this much room for reasoning on top of the visible output.
+  /// Billing is per generated token, so unused headroom costs nothing.
+  static const _planThinkingHeadroom = 8192;
+  static const _answerThinkingHeadroom = 2048;
+  static const _maxPlanOutputTokens = 65536;
+
+  /// A stream that has started producing text and then goes quiet this long
+  /// has stalled.
+  static const _streamIdleTimeout = Duration(seconds: 30);
+
+  /// Total budget for short, non-plan calls (Q&A, vibe match, reroute).
+  static const _assistTimeout = Duration(seconds: 45);
+  static const _repairTimeout = Duration(seconds: 45);
+
+  /// A plan attempt is not started with less time than this left before the
+  /// caller's deadline: it could not finish, but would still be billed. At
+  /// least the shortest first-chunk timeout ([_firstChunkTimeout], 45 s and
+  /// up) plus time to stream the plan.
+  static const _minPlanAttemptTime = Duration(seconds: 60);
 
   List<({String id, GenerativeModel model})> get _planCandidates {
     final seen = <String>{};
@@ -105,12 +163,17 @@ class GeminiService {
   // Replan Generation (State-Aware Mutation)
   // ---------------------------------------------------------------------------
 
+  /// Streams a replanned itinerary as raw JSON text chunks. [currentDay] is
+  /// the 1-based itinerary day the traveller is on right now. Past
+  /// [deadline] no further attempt or chunk is awaited.
   Stream<String> replanStream({
     required Map<String, dynamic> existingItinerary,
     required List<Map<String, dynamic>> remainingPlaces,
     required double currentLat,
     required double currentLng,
     required DateTime currentTime,
+    int currentDay = 1,
+    DateTime? deadline,
   }) async* {
     final promptStr = _buildReplanPrompt(
       existingItinerary: existingItinerary,
@@ -118,69 +181,211 @@ class GeminiService {
       currentLat: currentLat,
       currentLng: currentLng,
       currentTime: currentTime,
+      currentDay: currentDay,
     );
 
-    final tokenLimit = _tokenLimitForPlaceCount(remainingPlaces.length);
-    final timeoutSecs = 60 + (remainingPlaces.length * 3).clamp(0, 60);
-
-    debugPrint(
-      '[Gemini] replanStream: ${promptStr.length} chars, ${remainingPlaces.length} places',
-    );
-
-    GeminiException? lastError;
-
-    for (final candidate in _planCandidates) {
-      debugPrint('[Gemini] replanStream using model=${candidate.id}');
-      for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
-        var emittedAnyChunk = false;
-        try {
-          final stream = candidate.model.generateContentStream(
-            [Content.text(promptStr)],
-            generationConfig: GenerationConfig(
-              responseMimeType: 'application/json',
-              maxOutputTokens: tokenLimit,
-              temperature: 0.7,
-            ),
-          );
-
-          await for (final chunk in stream.timeout(
-            Duration(seconds: timeoutSecs),
-          )) {
-            if (chunk.text != null && chunk.text!.isNotEmpty) {
-              emittedAnyChunk = true;
-              yield chunk.text!;
-            }
-          }
-          return; // Success
-        } on TimeoutException {
-          final hasRetryLeft = attempt < _planRetryDelays.length;
-          if (hasRetryLeft) {
-            debugPrint(
-              '[Gemini] replanStream timeout on attempt $attempt. Retrying in ${_planRetryDelays[attempt].inSeconds}s...',
-            );
-            await Future.delayed(_planRetryDelays[attempt]);
-            continue;
-          }
-          lastError = GeminiException(
-            'AI replan generation timed out. Please try again in a moment.',
-          );
-          if (emittedAnyChunk) {
-            throw lastError;
-          }
-          break;
-        } catch (e) {
-          debugPrint('[Gemini] replanStream error: $e');
-          lastError = GeminiException('Failed to replan itinerary: $e');
-          if (emittedAnyChunk) {
-            throw lastError;
-          }
-          break;
-        }
+    var lastDay = currentDay;
+    final timeline = existingItinerary['timeline'];
+    if (timeline is List) {
+      for (final e in timeline.whereType<Map>()) {
+        final raw = e['day'];
+        final day = raw is num ? raw.toInt() : int.tryParse('$raw') ?? 0;
+        if (day > lastDay) lastDay = day;
       }
     }
+    final tokenLimit = _planTokenLimit(
+      placeCount: remainingPlaces.length,
+      days: lastDay - currentDay + 1,
+    );
 
-    throw lastError ?? GeminiException('Replan generation failed.');
+    debugPrint(
+      '[Gemini] replanStream: ${promptStr.length} chars, ${remainingPlaces.length} places, day=$currentDay/$lastDay, tokenLimit=$tokenLimit',
+    );
+
+    yield* _streamPlanJson(
+      label: 'replanStream',
+      prompt: promptStr,
+      tokenLimit: tokenLimit,
+      firstChunkTimeout: _firstChunkTimeout(remainingPlaces.length),
+      temperature: 0.7,
+      deadline: deadline,
+    );
   }
+
+  /// Streams one JSON plan response as text chunks.
+  ///
+  /// Retries (rotating between the primary and backup plan model) happen
+  /// only BEFORE any text was emitted, so a consumer never receives two
+  /// responses glued together. Once text was emitted, any failure is thrown
+  /// and the consumer must discard what it buffered. Throws a
+  /// [GeminiException] with `isTruncated` when the model stopped at
+  /// maxOutputTokens, so a cut-off plan is never mistaken for a full one.
+  /// Transient server and network errors before the first chunk fail over
+  /// to the next model. Past [deadline] it throws an `isTimeout`
+  /// [GeminiException] ([kPlanDeadlineMessage]).
+  Stream<String> _streamPlanJson({
+    required String label,
+    required String prompt,
+    required int tokenLimit,
+    required Duration firstChunkTimeout,
+    required double temperature,
+    DateTime? deadline,
+  }) async* {
+    final candidates = _planCandidates;
+    var timedOut = false;
+
+    for (var attempt = 0; ; attempt++) {
+      final candidate = candidates[attempt % candidates.length];
+      final canRetry = attempt < _planRetryDelays.length;
+      _throwIfPastDeadline(deadline, margin: _minPlanAttemptTime);
+      debugPrint('[Gemini] $label using model=${candidate.id}');
+
+      final chunks = StreamIterator(
+        candidate.model.generateContentStream(
+          [Content.text(prompt)],
+          generationConfig: GenerationConfig(
+            responseMimeType: 'application/json',
+            maxOutputTokens: tokenLimit,
+            temperature: temperature,
+          ),
+        ),
+      );
+      var emittedAnyChunk = false;
+      try {
+        FinishReason? finishReason;
+        // Thinking models send nothing until they finish reasoning, so the
+        // first chunk gets a longer allowance than the gaps between chunks.
+        while (await chunks.moveNext().timeout(
+          _capToDeadline(
+            emittedAnyChunk ? _streamIdleTimeout : firstChunkTimeout,
+            deadline,
+          ),
+        )) {
+          final chunk = chunks.current;
+          finishReason =
+              chunk.candidates.firstOrNull?.finishReason ?? finishReason;
+          final text = chunk.text;
+          if (text != null && text.isNotEmpty) {
+            emittedAnyChunk = true;
+            yield text;
+          }
+        }
+        _throwIfUnfinished(finishReason);
+        return;
+      } on GeminiException {
+        rethrow;
+      } on TimeoutException {
+        _throwIfPastDeadline(deadline);
+        if (emittedAnyChunk || timedOut || !canRetry) {
+          throw GeminiException(
+            emittedAnyChunk
+                ? 'The AI stopped responding mid-plan. Please try again.'
+                : 'AI generation timed out. Please try again in a moment.',
+            isTimeout: true,
+          );
+        }
+        timedOut = true;
+        debugPrint(
+          '[Gemini] $label model=${candidate.id} timed out before first chunk',
+        );
+      } on GenerativeAIException catch (e) {
+        if (emittedAnyChunk || !canRetry || !_isTransientPlanError(e.message)) {
+          throw GeminiException(_friendlyPlanFailureMessage(e.message));
+        }
+        debugPrint(
+          '[Gemini] $label model=${candidate.id} transient error: ${e.message}',
+        );
+      } on GenerativeAISdkException catch (e) {
+        if (_isThinkingExhausted(e)) {
+          // Same as MAX_TOKENS: the caller's fallback gets a larger cap.
+          throw GeminiException(_cutOffMessage('plan'), isTruncated: true);
+        }
+        throw GeminiException('AI generation failed: ${e.message}');
+      } catch (e) {
+        final network = _isTransientNetworkError(e);
+        if (emittedAnyChunk || !canRetry || !network) {
+          throw GeminiException(
+            network
+                ? 'The connection to the AI was lost. Check your connection and try again.'
+                : 'AI generation failed: $e',
+          );
+        }
+        debugPrint(
+          '[Gemini] $label model=${candidate.id} network error before first chunk: $e',
+        );
+      } finally {
+        // Releases the response if we bailed out early (timeout, error, or
+        // the consumer cancelled). The SDK closes the connection when its
+        // next chunk arrives; a timed-out attempt is never read again.
+        chunks.cancel().ignore();
+      }
+
+      debugPrint(
+        '[Gemini] $label retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 2})',
+      );
+      await Future.delayed(_planRetryDelays[attempt]);
+    }
+  }
+
+  /// Throws when a response did not end naturally — MAX_TOKENS means the JSON
+  /// was cut off. Safety/recitation blocks already throw from `text`. [task]
+  /// names what was being generated in the user-facing message.
+  void _throwIfUnfinished(FinishReason? reason, {String task = 'plan'}) {
+    if (reason == FinishReason.maxTokens) {
+      throw GeminiException(_cutOffMessage(task), isTruncated: true);
+    }
+    if (reason == FinishReason.other) {
+      throw GeminiException(
+        'The AI could not finish this $task. Please try again.',
+      );
+    }
+  }
+
+  static String _cutOffMessage(String task) =>
+      'The AI response was cut off before the $task was complete. Please try again.';
+
+  /// google_generative_ai 0.4.7 cannot parse a candidate whose content has
+  /// no parts, which is what a thinking model returns when its reasoning
+  /// used up the whole output cap. That is a MAX_TOKENS cut-off.
+  static bool _isThinkingExhausted(GenerativeAISdkException e) =>
+      e.message.startsWith('Unhandled format for Content');
+
+  /// Dropped connections, socket/DNS and TLS failures: worth another attempt
+  /// when nothing was received yet. package:http's ClientException (it wraps
+  /// e.g. "Connection closed before full header was received") is matched by
+  /// its message, since `http` is not a direct dependency.
+  static bool _isTransientNetworkError(Object e) =>
+      e is SocketException ||
+      e is HttpException ||
+      e is TlsException ||
+      e.toString().startsWith('ClientException');
+
+  /// [timeout], shortened so it ends no later than [deadline].
+  static Duration _capToDeadline(Duration timeout, DateTime? deadline) {
+    if (deadline == null) return timeout;
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) return Duration.zero;
+    return remaining < timeout ? remaining : timeout;
+  }
+
+  /// Throws [kPlanDeadlineMessage] once less than [margin] is left before
+  /// [deadline].
+  static void _throwIfPastDeadline(
+    DateTime? deadline, {
+    Duration margin = Duration.zero,
+  }) {
+    if (deadline == null) return;
+    if (deadline.difference(DateTime.now()) <= margin) {
+      throw GeminiException(kPlanDeadlineMessage, isTimeout: true);
+    }
+  }
+
+  static Duration _firstChunkTimeout(int placeCount) =>
+      Duration(seconds: 45 + placeCount.clamp(0, 45));
+
+  /// Total time allowed for a non-streaming plan response of [tokenLimit].
+  static Duration _planResponseTimeout(int tokenLimit) =>
+      Duration(seconds: (30 + tokenLimit ~/ 150).clamp(60, 240));
 
   void _addCurrencyRules(StringBuffer prompt, String code, String symbol) {
     prompt.writeln(
@@ -196,16 +401,7 @@ class GeminiService {
     String? departureTimeText,
   ) {
     if (travelDate != null) {
-      const days = [
-        'Monday',
-        'Tuesday',
-        'Wednesday',
-        'Thursday',
-        'Friday',
-        'Saturday',
-        'Sunday',
-      ];
-      final dayName = days[travelDate.weekday - 1];
+      final dayName = _weekdayNames[travelDate.weekday - 1];
       final isWeekend = travelDate.weekday >= 6;
       prompt.writeln(
         'CROWD AWARENESS: Trip starts on $dayName ${travelDate.day}/${travelDate.month}/${travelDate.year}.'
@@ -217,10 +413,12 @@ class GeminiService {
   }
 
   void _addScheduleRules(StringBuffer prompt) {
+    // Opening hours are deliberately NOT sent (fetching them costs a paid
+    // Place Details call per place); the model uses its own knowledge.
     prompt.writeln(
-      '  - SCHEDULE AWARENESS: You are provided with the operating hours ("operating_hours") for the selected places. '
-      'Ensure the arrival and departure times for each attraction fall strictly within these hours for the scheduled day of the week. '
-      'If a place is entirely closed on the day of travel, or closed during the only available time window, you MUST still include the place in the timeline, but add a clear warning to the "subtitle" or "tip" field indicating that it is expected to be closed at this time.',
+      '  - SCHEDULE AWARENESS: Opening hours are not provided. Use your knowledge of each selected place\'s typical opening hours for the scheduled day of the week, and schedule visits inside them. '
+      'If you are unsure of a place\'s hours, schedule it during normal daytime hours and do not state specific hours as fact. '
+      'If a place is likely closed on the day of travel, or during the only available time window, you MUST still include the place in the timeline, but add a clear warning to the "subtitle" or "tip" field that it may be closed at this time and hours should be checked locally.',
     );
   }
 
@@ -242,9 +440,10 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
   ) {
     prompt.writeln(
-      'Selected places (name|lat|lng|category|rating|review_count):',
+      'Selected places (place_id|name|lat|lng|category|rating|review_count):',
     );
     for (final p in selectedPlaces) {
+      final placeId = p['place_id'] ?? '';
       final name = p['name'] ?? '';
       final lat = p['lat'];
       final lng = p['lng'];
@@ -253,7 +452,7 @@ class GeminiService {
       final reviews = p['review_count'] != null
           ? p['review_count'].toString()
           : '';
-      prompt.writeln('$name|$lat|$lng|$category|$rating|$reviews');
+      prompt.writeln('$placeId|$name|$lat|$lng|$category|$rating|$reviews');
     }
 
     if (vehicle != null) {
@@ -262,6 +461,18 @@ class GeminiService {
       );
     }
   }
+
+  /// Lets plan application resolve each visit back to the place it was
+  /// generated from (place_id, coordinates, photo) even when the model
+  /// renames it. Ids it echoes are only trusted when they match a known place.
+  static const _placeIdRule =
+      'PLACE IDS (mandatory): every timeline event has a "place_id". For every '
+      'attraction, viewpoint, hidden_gem, photo_op, hotel or meal/snack event '
+      'that visits one of the provided places, copy that place\'s place_id '
+      'EXACTLY as given (including ids that start with "existing_") and use '
+      'that place\'s lat/lng. Never invent or alter a place_id. Use null for '
+      'every other event (drives, fuel, rest breaks, depart/arrive, and meals '
+      'or hotels at places that are not in the list).';
 
   void _addJsonSchemaRule(StringBuffer prompt, int placeCount) {
     prompt.writeln();
@@ -274,9 +485,10 @@ class GeminiService {
     prompt.writeln(
       'TIMING (mandatory): the schedule must be physically continuous. Every event\'s "time" MUST equal the previous event\'s "end_time", and "end_time" MUST equal "time" + "duration_minutes". Insert "drive" events so travel between places is ALWAYS on the clock — two places with distance between them can never share the same start/end time.',
     );
+    prompt.writeln(_placeIdRule);
     prompt.writeln('Respond ONLY with valid JSON, no markdown fences.');
     prompt.writeln(
-      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
+      'JSON schema: {"route_label":"string","route_summary":"string","total_distance_km":0,"total_driving_hours":0,"total_trip_hours":0,"fuel_cost_estimate":null,"total_cost_estimate":0,"recommended_days":1,"timeline":[{"day":1,"time":"HH:MM","end_time":"HH:MM","title":"string","subtitle":"string","type":"depart|drive|breakfast|lunch|dinner|snack|fuel|rest_break|attraction|viewpoint|hidden_gem|photo_op|hotel|arrive","duration_minutes":0,"distance_km":null,"cost_estimate":null,"place_id":null,"lat":null,"lng":null,"road_info":null,"tip":null,"is_hidden_gem":false}],"budget_breakdown":{"fuel":null,"food":0,"entry_fees":0,"tolls":0,"total":0},"pros_cons":{"pros":["str"],"cons":["str"]},"warnings":["str"],"pro_tips":["str"]}',
     );
   }
 
@@ -548,9 +760,12 @@ class GeminiService {
     required double currentLat,
     required double currentLng,
     required DateTime currentTime,
+    required int currentDay,
   }) {
-    final currentTimeStr =
-        '${currentTime.hour.toString().padLeft(2, '0')}:${currentTime.minute.toString().padLeft(2, '0')}';
+    String two(int v) => v.toString().padLeft(2, '0');
+    final currentTimeStr = '${two(currentTime.hour)}:${two(currentTime.minute)}';
+    final currentDateStr =
+        '${_weekdayNames[currentTime.weekday - 1]} ${currentTime.year}-${two(currentTime.month)}-${two(currentTime.day)}';
 
     final prompt = StringBuffer()
       ..writeln('You are an elite, state-aware AI travel coordinator.')
@@ -559,7 +774,11 @@ class GeminiService {
       )
       ..writeln()
       ..writeln('CURRENT STATE:')
-      ..writeln('- Current Time: $currentTimeStr')
+      ..writeln('- Current Date: $currentDateStr')
+      ..writeln('- Current Time: $currentTimeStr (local)')
+      ..writeln(
+        '- Current Trip Day: $currentDay (itinerary events carry a "day" number; today is day $currentDay)',
+      )
       ..writeln(
         '- Current Location: Latitude $currentLat, Longitude $currentLng',
       )
@@ -575,19 +794,22 @@ class GeminiService {
         '1. Do NOT build a new plan from scratch. You must output a JSON object that perfectly matches the existing schema (timeline, budget_breakdown, fuel_cost_estimate, etc.).',
       )
       ..writeln(
-        '2. Drop any timeline events from the existing itinerary that have already occurred or finished *before* the Current Time ($currentTimeStr).',
+        '2. Drop every event with "day" lower than $currentDay, and every day-$currentDay event whose "end_time" is at or before $currentTimeStr. Events on later days (day > $currentDay) are still in the future whatever their clock time — keep them.',
       )
       ..writeln(
-        '3. Shift the upcoming timeline events forward. The very next event should ideally start near the Current Time.',
+        '3. Shift the upcoming day-$currentDay events forward so the very next event starts near $currentTimeStr. Keep the original "day" numbers (today stays day $currentDay); only re-time later days if today\'s changes spill over.',
       )
       ..writeln(
-        '4. If the new times conflict with the operating hours ("operating_hours") of the remaining places, or if daylight runs out, drop the lowest-priority place (based on review_count/rating) so the schedule remains realistic.',
+        '4. If the new times conflict with a remaining place\'s opening hours ("opening_hours" when provided, otherwise its typical hours), or if daylight runs out, drop the lowest-priority place (based on review_count/rating) so the schedule remains realistic.',
       )
       ..writeln(
         '5. Ensure the sequence of places mostly respects the original logic, unless rerouting from the current location drastically saves time.',
       )
       ..writeln(
         '6. Keep the existing hotel/stay events intact unless they must be shifted later into the evening.',
+      )
+      ..writeln(
+        '7. Every timeline event has a "place_id". Keep an existing event\'s place_id unchanged. An event that visits one of the REMAINING PLACES uses that place\'s place_id EXACTLY as given (including ids that start with "existing_") and its lat/lng. Never invent or alter a place_id; use null for drives, fuel, rest breaks and anything not in the lists.',
       )
       ..writeln()
       ..writeln(
@@ -597,15 +819,20 @@ class GeminiService {
     return prompt.toString();
   }
 
-  int _tokenLimitForPlaceCount(int count) {
-    // Tightly sized to avoid over-generation and reduce TTFT.
-    if (count > 15) return 8192;
-    if (count > 8) return 5120;
-    if (count > 4) return 3072;
-    return 2048; // 2–4 places need ~1000–1500 tokens; 2048 gives safe headroom
+  /// Output-token cap for a full itinerary, sized from what the prompt asks
+  /// for: ~2 events per place (the visit + its drive leg) and ~7 logistics
+  /// events per day (depart, meals, rest/fuel, hotel/arrive) at ~130 tokens
+  /// each (incl. the echoed place_id), ~1500 for the summary blocks (budget,
+  /// pros/cons, warnings, tips), plus thinking headroom. Too small a cap
+  /// silently cuts the JSON off.
+  static int _planTokenLimit({required int placeCount, int? days}) {
+    final d = (days ?? 1).clamp(1, 30);
+    final visible = 1500 + 130 * (2 * placeCount + 7 * d);
+    return (visible + _planThinkingHeadroom).clamp(8192, _maxPlanOutputTokens);
   }
 
-  /// Streaming plan generation — yields raw text chunks as they arrive.
+  /// Streaming plan generation — yields raw text chunks as they arrive. Past
+  /// [deadline] it throws an `isTimeout` [GeminiException].
   Stream<String> generatePlanStream({
     required String startLocation,
     required String endLocation,
@@ -619,6 +846,7 @@ class GeminiService {
     DateTime? travelDate,
     String currencyCode = 'USD',
     String currencySymbol = '\$',
+    DateTime? deadline,
   }) async* {
     final isSingleDestination = startLocation == endLocation;
     final promptStr = isSingleDestination
@@ -648,76 +876,32 @@ class GeminiService {
             currencySymbol: currencySymbol,
           );
 
-    final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
+    final tokenLimit = _planTokenLimit(
+      placeCount: selectedPlaces.length,
+      days: durationDays,
+    );
     debugPrint(
       '[Gemini] generatePlanStream: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit',
     );
 
-    GeminiException? lastError;
-
-    for (final candidate in _planCandidates) {
-      debugPrint('[Gemini] generatePlanStream using model=${candidate.id}');
-
-      for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
-        var emittedAnyChunk = false;
-        try {
-          final stream = candidate.model.generateContentStream(
-            [Content.text(promptStr)],
-            generationConfig: GenerationConfig(
-              responseMimeType: 'application/json',
-              maxOutputTokens: tokenLimit,
-              temperature: 0.8,
-            ),
-          );
-
-          await for (final chunk in stream) {
-            final text = chunk.text;
-            if (text != null && text.isNotEmpty) {
-              emittedAnyChunk = true;
-              yield text;
-            }
-          }
-          return;
-        } on GenerativeAIException catch (e) {
-          final shouldRetry = _isTransientPlanError(e.message);
-          final hasRetryLeft = attempt < _planRetryDelays.length;
-          if (shouldRetry && hasRetryLeft && !emittedAnyChunk) {
-            debugPrint(
-              '[Gemini] generatePlanStream model=${candidate.id} transient error; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1}): ${e.message}',
-            );
-            await Future.delayed(_planRetryDelays[attempt]);
-            continue;
-          }
-          lastError = GeminiException(_friendlyPlanFailureMessage(e.message));
-          if (emittedAnyChunk || !shouldRetry) {
-            throw lastError;
-          }
-          break;
-        } on TimeoutException catch (_) {
-          final hasRetryLeft = attempt < _planRetryDelays.length;
-          if (hasRetryLeft && !emittedAnyChunk) {
-            debugPrint(
-              '[Gemini] generatePlanStream model=${candidate.id} timeout; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1})',
-            );
-            await Future.delayed(_planRetryDelays[attempt]);
-            continue;
-          }
-          lastError = GeminiException(
-            'AI generation timed out. Please try again in a moment.',
-          );
-          if (emittedAnyChunk) {
-            throw lastError;
-          }
-          break;
-        }
-      }
-    }
-
-    throw lastError ??
-        GeminiException('Plan generation failed. Please try again.');
+    yield* _streamPlanJson(
+      label: 'generatePlanStream',
+      prompt: promptStr,
+      tokenLimit: tokenLimit,
+      firstChunkTimeout: _firstChunkTimeout(selectedPlaces.length),
+      temperature: 0.8,
+      deadline: deadline,
+    );
   }
 
-  /// Non-streaming fallback — used if streaming fails.
+  /// Non-streaming plan generation — used for very large place counts and as
+  /// the fallback when streaming did not produce a complete plan.
+  ///
+  /// [maxRetries] (capped at 2) bounds the retries of this call; a caller that
+  /// already spent attempts on a stream passes a lower value. With
+  /// [expandOutputBudget] the output cap starts doubled (the previous attempt
+  /// was cut off at maxOutputTokens). No attempt runs past [deadline]; it
+  /// then throws an `isTimeout` [GeminiException] ([kPlanDeadlineMessage]).
   Future<Map<String, dynamic>> generatePlan({
     required String startLocation,
     required String endLocation,
@@ -731,6 +915,9 @@ class GeminiService {
     DateTime? travelDate,
     String currencyCode = 'USD',
     String currencySymbol = '\$',
+    int? maxRetries,
+    bool expandOutputBudget = false,
+    DateTime? deadline,
   }) async {
     final isSingleDestination = startLocation == endLocation;
     final promptStr = isSingleDestination
@@ -760,95 +947,143 @@ class GeminiService {
             currencySymbol: currencySymbol,
           );
 
-    final tokenLimit = _tokenLimitForPlaceCount(selectedPlaces.length);
-    final timeoutSecs = 60 + (selectedPlaces.length * 3).clamp(0, 60);
+    var tokenLimit = _planTokenLimit(
+      placeCount: selectedPlaces.length,
+      days: durationDays,
+    );
+    if (expandOutputBudget) {
+      tokenLimit = (tokenLimit * 2).clamp(8192, _maxPlanOutputTokens);
+    }
+    final retries = (maxRetries ?? _planRetryDelays.length).clamp(
+      0,
+      _planRetryDelays.length,
+    );
     debugPrint(
-      '[Gemini] generatePlan (fallback): ${promptStr.length} chars, ${selectedPlaces.length} places',
+      '[Gemini] generatePlan: ${promptStr.length} chars, ${selectedPlaces.length} places, tokenLimit=$tokenLimit',
     );
 
-    GeminiException? lastError;
+    final candidates = _planCandidates;
+    var timedOut = false;
 
-    for (final candidate in _planCandidates) {
+    for (var attempt = 0; ; attempt++) {
+      final candidate = candidates[attempt % candidates.length];
+      final canRetry = attempt < retries;
+      _throwIfPastDeadline(deadline, margin: _minPlanAttemptTime);
       debugPrint('[Gemini] generatePlan using model=${candidate.id}');
-
-      for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
-        try {
-          final stopwatch = Stopwatch()..start();
-          final response = await candidate.model
-              .generateContent(
-                [Content.text(promptStr)],
-                generationConfig: GenerationConfig(
-                  responseMimeType: 'application/json',
-                  maxOutputTokens: tokenLimit,
-                  temperature: 0.8,
-                ),
-              )
-              .timeout(Duration(seconds: timeoutSecs));
-          stopwatch.stop();
-          debugPrint(
-            '[Gemini] generatePlan model=${candidate.id}: response in ${stopwatch.elapsedMilliseconds}ms',
-          );
-
-          final text = _extractResponseText(response);
-          final cleaned = _extractJson(text);
-          final result = jsonDecode(cleaned) as Map<String, dynamic>;
-          debugPrint(
-            '[Gemini] generatePlan model=${candidate.id}: OK, ${(result['timeline'] as List?)?.length ?? 0} events',
-          );
-          return result;
-        } on TimeoutException {
-          final hasRetryLeft = attempt < _planRetryDelays.length;
-          if (hasRetryLeft) {
-            debugPrint(
-              '[Gemini] generatePlan model=${candidate.id} timeout; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1})',
+      try {
+        final stopwatch = Stopwatch()..start();
+        // Future.timeout cannot abort the SDK's HTTP request — hence at most
+        // one retry after a timeout.
+        final response = await candidate.model
+            .generateContent(
+              [Content.text(promptStr)],
+              generationConfig: GenerationConfig(
+                responseMimeType: 'application/json',
+                maxOutputTokens: tokenLimit,
+                temperature: 0.8,
+              ),
+            )
+            .timeout(
+              _capToDeadline(_planResponseTimeout(tokenLimit), deadline),
             );
-            await Future.delayed(_planRetryDelays[attempt]);
-            continue;
-          }
-          lastError = GeminiException(
-            'AI generation timed out. Please try again in a moment.',
+        stopwatch.stop();
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id}: response in ${stopwatch.elapsedMilliseconds}ms',
+        );
+
+        final finishReason = response.candidates.firstOrNull?.finishReason;
+        if (finishReason == FinishReason.maxTokens && canRetry) {
+          tokenLimit = (tokenLimit * 2).clamp(8192, _maxPlanOutputTokens);
+          debugPrint(
+            '[Gemini] generatePlan model=${candidate.id} hit MAX_TOKENS; retrying with tokenLimit=$tokenLimit',
           );
-          break;
-        } on GenerativeAIException catch (e) {
-          final hasRetryLeft = attempt < _planRetryDelays.length;
-          final shouldRetry = _isTransientPlanError(e.message);
-          if (hasRetryLeft && shouldRetry) {
-            debugPrint(
-              '[Gemini] generatePlan model=${candidate.id} transient error; retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 1}): ${e.message}',
-            );
-            await Future.delayed(_planRetryDelays[attempt]);
-            continue;
-          }
-          lastError = GeminiException(_friendlyPlanFailureMessage(e.message));
-          if (!shouldRetry) {
-            throw lastError;
-          }
-          break;
-        } on FormatException {
-          throw GeminiException(
-            'AI returned an invalid plan format. Please try again.',
-          );
-        } catch (e) {
-          throw GeminiException('Plan generation failed: $e');
+          continue;
         }
-      }
-    }
+        _throwIfUnfinished(finishReason);
 
-    throw lastError ??
-        GeminiException('Plan generation failed. Please try again.');
+        final text = _extractResponseText(response);
+        final decoded = jsonDecode(_extractJson(text));
+        if (decoded is! Map) {
+          throw const FormatException('Plan is not a JSON object');
+        }
+        final result = decoded.map((k, v) => MapEntry(k.toString(), v));
+        final timeline = result['timeline'];
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id}: OK, ${timeline is List ? timeline.length : 0} events',
+        );
+        return result;
+      } on GeminiException {
+        rethrow;
+      } on TimeoutException {
+        _throwIfPastDeadline(deadline);
+        if (timedOut || !canRetry) {
+          throw GeminiException(
+            'AI generation timed out. Please try again in a moment.',
+            isTimeout: true,
+          );
+        }
+        timedOut = true;
+        debugPrint('[Gemini] generatePlan model=${candidate.id} timed out');
+      } on GenerativeAIException catch (e) {
+        if (!canRetry || !_isTransientPlanError(e.message)) {
+          throw GeminiException(_friendlyPlanFailureMessage(e.message));
+        }
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id} transient error: ${e.message}',
+        );
+      } on GenerativeAISdkException catch (e) {
+        if (!_isThinkingExhausted(e)) {
+          throw GeminiException('Plan generation failed: ${e.message}');
+        }
+        // Thinking used up the whole cap: same as MAX_TOKENS above.
+        if (!canRetry) {
+          throw GeminiException(_cutOffMessage('plan'), isTruncated: true);
+        }
+        tokenLimit = (tokenLimit * 2).clamp(8192, _maxPlanOutputTokens);
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id} returned no content (thinking used the cap); retrying with tokenLimit=$tokenLimit',
+        );
+        continue;
+      } on FormatException {
+        throw GeminiException(
+          'AI returned an invalid plan format. Please try again.',
+        );
+      } catch (e) {
+        final network = _isTransientNetworkError(e);
+        if (!canRetry || !network) {
+          throw GeminiException(
+            network
+                ? 'The connection to the AI was lost. Check your connection and try again.'
+                : 'Plan generation failed: $e',
+          );
+        }
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id} network error: $e',
+        );
+      }
+
+      debugPrint(
+        '[Gemini] generatePlan retrying in ${_planRetryDelays[attempt].inSeconds}s (attempt ${attempt + 2})',
+      );
+      await Future.delayed(_planRetryDelays[attempt]);
+    }
   }
 
-  /// Repairs ONLY the SCHEDULE of an existing itinerary so the clock accounts
-  /// for travel between places. The model stays authoritative over opening
-  /// hours — a deterministic re-time cannot reconcile travel time against
-  /// open/closed windows, so we ask the model to re-time instead.
-  Future<Map<String, dynamic>> repairItineraryTimings(
-    Map<String, dynamic> itinerary, {
-    String placesHoursContext = '',
-  }) async {
+  /// Repairs ONLY the SCHEDULE of an itinerary timeline so the clock accounts
+  /// for travel between places, and returns the re-timed timeline. The model
+  /// stays authoritative over opening hours — a deterministic re-time cannot
+  /// reconcile travel time against open/closed windows.
+  ///
+  /// Runs on the budget (Flash-Lite) model with JSON output, an output cap and
+  /// a timeout, never retried. Only the timeline is sent and returned; the
+  /// caller must validate the result and keep its original on any failure.
+  Future<List<Map<String, dynamic>>> repairTimelineTimings(
+    List<Map<String, dynamic>> timeline,
+  ) async {
+    final timelineJson = jsonEncode({'timeline': timeline});
     final prompt = StringBuffer()
       ..writeln(
-        'You are fixing ONLY the SCHEDULE of an existing travel itinerary JSON.',
+        'You are fixing ONLY the SCHEDULE of an existing travel itinerary timeline.',
       )
       ..writeln(
         'PROBLEM: some consecutive places are scheduled with little or no travel time between them, which is physically impossible.',
@@ -867,29 +1102,42 @@ class GeminiService {
         '- Insert a "drive" event (with distance_km, duration_minutes, road_info) between consecutive distinct places unless they are walking-adjacent.',
       )
       ..writeln(
-        '- Every place MUST remain WITHIN its operating hours after re-timing. If travel time would push a place past closing, shift that whole DAY to start earlier (keep the same day numbers/boundaries). NEVER move a place to a time it is closed.',
+        '- Every place MUST remain WITHIN its typical opening hours after re-timing. If travel time would push a place past closing, shift that whole DAY to start earlier (keep the same day numbers/boundaries). NEVER move a place to a time it is closed.',
       )
-      ..writeln('- Do not change the JSON schema or any non-timing fields.');
-    if (placesHoursContext.isNotEmpty) {
-      prompt
-        ..writeln()
-        ..writeln('Operating hours (keep each place within these):')
-        ..writeln(placesHoursContext);
-    }
-    prompt
+      ..writeln('- Do not change the event schema or any non-timing fields.')
       ..writeln()
       ..writeln(
-        'Return the FULL corrected itinerary JSON, exact same schema, no markdown.',
+        'Return ONLY {"timeline":[...]} with the FULL corrected timeline, same event schema, no markdown.',
       )
-      ..writeln('Itinerary to fix:')
-      ..writeln(jsonEncode(itinerary));
+      ..writeln('Timeline to fix:')
+      ..writeln(timelineJson);
 
-    final response = await workhorse.generateContent([
-      Content.text(prompt.toString()),
-    ]);
-    final text = _extractResponseText(response);
-    final cleaned = _extractJson(text);
-    return jsonDecode(cleaned) as Map<String, dynamic>;
+    // Output is about the size of the input (plus a few drive events).
+    final tokenLimit = (timelineJson.length ~/ 3 + 2048 + _answerThinkingHeadroom)
+        .clamp(4096, 32768);
+    final response = await budget
+        .generateContent(
+          [Content.text(prompt.toString())],
+          generationConfig: GenerationConfig(
+            responseMimeType: 'application/json',
+            maxOutputTokens: tokenLimit,
+            temperature: 0.2,
+          ),
+        )
+        .timeout(_repairTimeout);
+    _throwIfUnfinished(
+      response.candidates.firstOrNull?.finishReason,
+      task: 'schedule',
+    );
+    final decoded = jsonDecode(_extractJson(_extractResponseText(response)));
+    final repaired = decoded is Map ? decoded['timeline'] : decoded;
+    if (repaired is! List) {
+      throw const FormatException('Repair returned no timeline');
+    }
+    return repaired
+        .whereType<Map>()
+        .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+        .toList();
   }
 
   Future<List<Map<String, dynamic>>> matchVibe({
@@ -917,14 +1165,37 @@ class GeminiService {
       );
 
     try {
-      final response = await workhorse.generateContent([
-        Content.text(prompt.toString()),
-      ]);
+      final response = await workhorse
+          .generateContent(
+            [Content.text(prompt.toString())],
+            generationConfig: GenerationConfig(
+              responseMimeType: 'application/json',
+              // ~60 visible tokens per scored place.
+              maxOutputTokens:
+                  (600 + 60 * places.length + _answerThinkingHeadroom).clamp(
+                    2048,
+                    16384,
+                  ),
+            ),
+          )
+          .timeout(_assistTimeout);
+      _throwIfUnfinished(
+        response.candidates.firstOrNull?.finishReason,
+        task: 'vibe match',
+      );
 
       final text = _extractResponseText(response);
       final cleaned = _extractJson(text);
-      final decoded = jsonDecode(cleaned) as List;
-      return decoded.cast<Map<String, dynamic>>();
+      final decoded = jsonDecode(cleaned);
+      if (decoded is! List) {
+        throw const FormatException('Expected a JSON array');
+      }
+      return decoded
+          .whereType<Map>()
+          .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+          .toList();
+    } on TimeoutException {
+      throw GeminiException('Vibe matching timed out. Please try again.');
     } on GenerativeAIException catch (e) {
       throw GeminiException('Vibe matching failed: ${e.message}');
     } on FormatException {
@@ -960,10 +1231,14 @@ class GeminiService {
       );
 
     try {
-      final response = await workhorse.generateContent([
-        Content.text(prompt.toString()),
-      ]);
-      return _extractResponseText(response);
+      final answer = await _generateShortAnswer(
+        workhorse,
+        prompt.toString(),
+        visibleTokens: 1024,
+      );
+      return answer.text;
+    } on TimeoutException {
+      throw GeminiException('Reroute suggestion timed out. Please try again.');
     } catch (e) {
       throw GeminiException('Reroute suggestion failed: $e');
     }
@@ -991,12 +1266,15 @@ class GeminiService {
       );
 
     try {
-      final response = await budget.generateContent([
-        Content.text(prompt.toString()),
-      ]);
-      final text = _extractResponseText(response);
-      _putCache(key, text);
-      return text;
+      final answer = await _generateShortAnswer(
+        budget,
+        prompt.toString(),
+        visibleTokens: 1024,
+      );
+      if (answer.complete) _putCache(key, answer.text);
+      return answer.text;
+    } on TimeoutException {
+      throw GeminiException('Journal summary timed out. Please try again.');
     } catch (e) {
       throw GeminiException('Journal summary failed: $e');
     }
@@ -1006,7 +1284,15 @@ class GeminiService {
     required String question,
     required Map<String, dynamic> placeContext,
   }) async {
-    final key = _cacheKey('qa', '${placeContext['name']}_$question');
+    // Location is part of the key: same-named places in different cities
+    // (e.g. two "Jama Masjid"s) must not share answers.
+    String? coord(Object? v) => v is num ? v.toStringAsFixed(4) : null;
+    final lat = coord(placeContext['lat']);
+    final lng = coord(placeContext['lng']);
+    final key = _cacheKey(
+      'qa',
+      '${placeContext['name']}@$lat,$lng|${question.trim().toLowerCase()}',
+    );
     final cached = _getCache(key);
     if (cached != null) return cached;
 
@@ -1024,12 +1310,15 @@ class GeminiService {
       );
 
     try {
-      final response = await workhorse.generateContent([
-        Content.text(prompt.toString()),
-      ]);
-      final text = _extractResponseText(response);
-      _putCache(key, text);
-      return text;
+      final answer = await _generateShortAnswer(
+        workhorse,
+        prompt.toString(),
+        visibleTokens: 768,
+      );
+      if (answer.complete) _putCache(key, answer.text);
+      return answer.text;
+    } on TimeoutException {
+      throw GeminiException('Landmark Q&A timed out. Please try again.');
     } catch (e) {
       throw GeminiException('Landmark Q&A failed: $e');
     }
@@ -1106,8 +1395,7 @@ class GeminiService {
         'Respond ONLY with a valid JSON array of exactly $n objects, no markdown.',
       );
 
-    GeminiException? lastError;
-    for (var attempt = 0; attempt <= _planRetryDelays.length; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       try {
         final response = await budget
             .generateContent(
@@ -1119,6 +1407,10 @@ class GeminiService {
               ),
             )
             .timeout(const Duration(seconds: 20));
+        _throwIfUnfinished(
+          response.candidates.firstOrNull?.finishReason,
+          task: 'set of trip ideas',
+        );
         final text = _extractResponseText(response);
         final cleaned = _extractJson(text);
         final decoded = jsonDecode(cleaned);
@@ -1131,24 +1423,61 @@ class GeminiService {
             .take(n)
             .toList();
       } on TimeoutException {
-        lastError = GeminiException('Teaser generation timed out.');
-        if (attempt < _planRetryDelays.length) {
-          await Future.delayed(_planRetryDelays[attempt]);
-          continue;
-        }
+        // Not retried: the abandoned request is still billed, and the caller
+        // gives up after 30 s anyway.
+        throw GeminiException('Teaser generation timed out.', isTimeout: true);
       } on GenerativeAIException catch (e) {
-        lastError = GeminiException(e.message);
-        if (_isTransientPlanError(e.message) &&
-            attempt < _planRetryDelays.length) {
-          await Future.delayed(_planRetryDelays[attempt]);
-          continue;
+        if (!_isTransientPlanError(e.message) ||
+            attempt >= _planRetryDelays.length) {
+          throw GeminiException(e.message);
         }
-        rethrow;
+        await Future.delayed(_planRetryDelays[attempt]);
       } on FormatException catch (e) {
         throw GeminiException('Teaser parse failed: $e');
       }
     }
-    throw lastError ?? GeminiException('Teaser generation failed.');
+  }
+
+  /// A short prose answer of about [visibleTokens]. A thinking model can
+  /// spend the whole output cap on reasoning and return nothing (or a
+  /// cut-off answer); that is retried once with four times the thinking
+  /// room. `complete` is false when even the retry was cut off: such text
+  /// may be shown but must not be cached. Throws instead of returning ''
+  /// when the model produced nothing, so an empty answer is never shown.
+  Future<({String text, bool complete})> _generateShortAnswer(
+    GenerativeModel model,
+    String prompt, {
+    required int visibleTokens,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      final cap =
+          visibleTokens + _answerThinkingHeadroom * (attempt == 0 ? 1 : 4);
+      var text = '';
+      FinishReason? finishReason;
+      try {
+        final response = await model
+            .generateContent(
+              [Content.text(prompt)],
+              generationConfig: GenerationConfig(maxOutputTokens: cap),
+            )
+            .timeout(_assistTimeout);
+        finishReason = response.candidates.firstOrNull?.finishReason;
+        text = _extractResponseText(response).trim();
+      } on GenerativeAISdkException catch (e) {
+        if (!_isThinkingExhausted(e)) rethrow;
+        finishReason = FinishReason.maxTokens;
+      }
+      final cutOff = finishReason == FinishReason.maxTokens;
+      if (text.isNotEmpty && !cutOff) return (text: text, complete: true);
+      if (attempt == 0) {
+        debugPrint(
+          '[Gemini] short answer hit its output cap ($cap tokens); retrying with more room',
+        );
+        continue;
+      }
+      if (text.isNotEmpty) return (text: text, complete: false);
+      throw GeminiException('The AI returned an empty answer. Please try again.');
+    }
   }
 
   String _extractResponseText(GenerateContentResponse response) {
@@ -1175,16 +1504,19 @@ class GeminiService {
     return trimmed;
   }
 
-  String _cacheKey(String prefix, String input) {
-    return '${prefix}_${input.hashCode}';
-  }
+  // The full input is the key (no hashCode), so two inputs can never collide.
+  String _cacheKey(String prefix, String input) => '${prefix}_$input';
 
+  /// Streaming errors carry only the server's message (no HTTP status), e.g.
+  /// "The model is overloaded. Please try again later." — match those too.
   bool _isTransientPlanError(String message) {
     final m = message.toLowerCase();
     return m.contains('503') ||
         m.contains('unavailable') ||
         m.contains('high demand') ||
-        m.contains('resource_exhausted') ||
+        m.contains('overloaded') ||
+        m.contains('try again later') ||
+        m.contains('exhausted') ||
         m.contains('429') ||
         m.contains('deadline exceeded') ||
         m.contains('timed out') ||

@@ -5,11 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/services/analytics.dart';
-import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
+import 'package:travelino/features/ai/presentation/widgets/ai_content_report.dart';
 import 'package:travelino/features/ai/presentation/widgets/ai_loading_indicator.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
@@ -18,6 +18,20 @@ import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
+
+// Gemini output is untrusted: timeline fields may arrive as strings ("1",
+// "45", "false") or floats (1.0). Read them tolerantly instead of hard casts
+// that throw inside build.
+num? _evNum(Object? v) {
+  final n = v is num ? v : (v is String ? num.tryParse(v.trim()) : null);
+  return n != null && n.isFinite ? n : null;
+}
+int? _evInt(Object? v) => _evNum(v)?.toInt();
+String? _evStr(Object? v) => v?.toString();
+bool _evBool(Object? v) =>
+    v == true || (v is String && v.trim().toLowerCase() == 'true');
+List<String> _evStrList(Object? v) =>
+    v is List ? v.where((e) => e != null).map((e) => e.toString()).toList() : const [];
 
 class PlanGeneratorScreen extends ConsumerStatefulWidget {
   const PlanGeneratorScreen({
@@ -48,6 +62,9 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
   final _stickyDayNotifier = ValueNotifier<int?>(null);
   final _scrollTriggerNotifier = ValueNotifier<int>(0);
   bool _isApplying = false;
+  // True after the user cancels, so the empty state offers "Generate again"
+  // instead of a blank page.
+  bool _cancelled = false;
   DateTime? _generateStartTime;
   int _estimatedSeconds = 25;
 
@@ -111,11 +128,14 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     );
 
     setState(() {
+      _cancelled = false;
       _generateStartTime = DateTime.now();
       _estimatedSeconds = estimated;
     });
 
-    await ref
+    // Returns the final plan only if this run completed (not cancelled,
+    // superseded by Regenerate, or abandoned by leaving the screen).
+    final plan = await ref
         .read(planGeneratorProvider(widget.trip.id).notifier)
         .generatePlan(
           trip: widget.trip,
@@ -127,8 +147,8 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
         );
 
     stopwatch.stop();
-    final plan = ref.read(planGeneratorProvider(widget.trip.id)).valueOrNull;
-    final timelineLen = (plan?['timeline'] as List?)?.length ?? 0;
+    final rawTimeline = plan?['timeline'];
+    final timelineLen = rawTimeline is List ? rawTimeline.length : 0;
     debugPrint(
       '[Perf][PlanGenerate] done trip=${widget.trip.id} elapsedMs=${stopwatch.elapsedMilliseconds} timelineEvents=$timelineLen',
     );
@@ -145,62 +165,68 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     }
   }
 
+  /// Stops the in-flight generation (the notifier cancels the Gemini stream
+  /// and ignores anything it still emits) and shows the "Generate again"
+  /// state.
+  void _cancelGeneration() {
+    ref.read(planGeneratorProvider(widget.trip.id).notifier).clearPlan();
+    setState(() => _cancelled = true);
+  }
+
   Future<void> _applyToTrip(Map<String, dynamic> plan) async {
     if (_isApplying) return;
     setState(() => _isApplying = true);
     final totalStopwatch = Stopwatch()..start();
+    // Captured up front: the cache invalidations below must still run if the
+    // user backs out while the stops are being written (ref would throw).
+    final container = ProviderScope.containerOf(context, listen: false);
+    final tripId = widget.trip.id;
 
     try {
-      final placesService = ref.read(placesServiceProvider);
-      final photoLookup = <String, String>{};
-      final placeIdLookup = <String, String>{};
-      for (final dp in (widget.selectedPlaces ?? <DiscoveredPlace>[])) {
-        final key = dp.name
-            .toLowerCase()
-            .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim();
-        if (dp.photoReference != null) {
-          photoLookup[key] = placesService.getPlacePhotoUrl(
-            photoReference: dp.photoReference!,
-            maxWidth: 800,
-          );
-        }
-        placeIdLookup[key] = dp.placeId;
-      }
-
       final applyStopwatch = Stopwatch()..start();
-      final result = await ref.read(planApplicationServiceProvider).applyItinerary(
+      final result = await container.read(planApplicationServiceProvider).applyItinerary(
             trip: widget.trip,
             itinerary: plan,
-            placeIdLookup: placeIdLookup,
-            photoUrlLookup: photoLookup,
+            // A newly generated plan replaces the route.
+            deselectUnplanned: true,
+            // The places the plan was generated from: events resolve to them
+            // by echoed place_id, name or coordinates, and new stops get
+            // their place_id (never a local `existing_` key), key-less photo
+            // and rating.
+            knownPlaces: [
+              for (final p in widget.selectedPlaces ?? const <DiscoveredPlace>[])
+                PlanPlaceRef.fromDiscoveredPlace(p),
+            ],
           );
       applyStopwatch.stop();
-      ref.invalidate(recentTripsProvider);
+      // The itinerary itself was saved before the generator stream closed
+      // (Start Trip is only enabled after that), so refetching the trip now
+      // picks up the new ai_itinerary rather than the cached old one.
+      container.invalidate(recentTripsProvider);
+      container.invalidate(tripDetailProvider(tripId));
+      container.invalidate(tripStopsProvider(tripId));
+      container.invalidate(tripPlanningProvider(tripId));
       debugPrint(
-        '[Perf][PlanApply] applyItinerary trip=${widget.trip.id} added=${result.addedStops} reused=${result.reusedStops} total=${result.totalPlannedStops} elapsedMs=${applyStopwatch.elapsedMilliseconds}',
+        '[Perf][PlanApply] applyItinerary trip=$tripId added=${result.addedStops} reused=${result.reusedStops} total=${result.totalPlannedStops} elapsedMs=${applyStopwatch.elapsedMilliseconds}',
       );
 
       if (mounted) {
-        ref.invalidate(tripStopsProvider(widget.trip.id));
-        ref.invalidate(tripPlanningProvider(widget.trip.id));
         final message = result.alreadySaved
             ? 'Route already saved. Review it below.'
-            : 'Route saved and optimized.';
+            : 'Route saved.';
         ScaffoldMessenger.of(context).clearSnackBars();
         context.showSuccessToast(message);
 
-        context.go('/trip/${widget.trip.id}');
+        context.go('/trip/$tripId');
       }
       totalStopwatch.stop();
       debugPrint(
-        '[Perf][PlanApply] done trip=${widget.trip.id} elapsedMs=${totalStopwatch.elapsedMilliseconds}',
+        '[Perf][PlanApply] done trip=$tripId elapsedMs=${totalStopwatch.elapsedMilliseconds}',
       );
     } catch (e) {
       totalStopwatch.stop();
       debugPrint(
-        '[Perf][PlanApply] failed trip=${widget.trip.id} elapsedMs=${totalStopwatch.elapsedMilliseconds} error=$e',
+        '[Perf][PlanApply] failed trip=$tripId elapsedMs=${totalStopwatch.elapsedMilliseconds} error=$e',
       );
       if (mounted) {
         context.showErrorToast('Could not save this route. Please try again.');
@@ -208,6 +234,21 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
     } finally {
       if (mounted) setState(() => _isApplying = false);
     }
+  }
+
+  /// Reports the generated itinerary for moderation, with a snapshot of what
+  /// the user sees (the saved plan can change afterwards).
+  Future<void> _reportPlan(Map<String, dynamic> plan) async {
+    await AiContentReport.start(
+      context: context,
+      ref: ref,
+      kind: 'itinerary',
+      subject: widget.trip.id,
+      content: AiContentReport.itinerarySnapshot(plan),
+      title: 'Report this plan',
+      description: 'This itinerary was generated by AI. Our team will review '
+          'it.',
+    );
   }
 
   @override
@@ -264,6 +305,25 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                   ],
                 ),
               ),
+              // Play's AI-generated content policy: AI output must be
+              // reportable from where it is shown. Only the finished plan
+              // (what gets saved), not a streaming partial.
+              if (planState.valueOrNull case final plan?
+                  when !ref.watch(isPlanStreamingProvider(widget.trip.id)))
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  onSelected: (_) => _reportPlan(plan),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'report',
+                      child: ListTile(
+                        leading: Icon(Icons.flag_outlined),
+                        title: Text('Report AI content'),
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
           SliverToBoxAdapter(
@@ -274,7 +334,11 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                 children: [
                   planState.when(
                     data: (plan) {
-                      if (plan == null) return const SizedBox.shrink();
+                      if (plan == null) {
+                        return _cancelled
+                            ? _CancelledState(onGenerate: _generate)
+                            : const SizedBox.shrink();
+                      }
 
                       final isStreaming = ref.watch(isPlanStreamingProvider(widget.trip.id));
 
@@ -298,12 +362,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                             _StreamingIndicator(
                               estimatedSeconds: _estimatedSeconds,
                               startTime: _generateStartTime,
-                              onCancel: () {
-                                ref
-                                    .read(planGeneratorProvider(widget.trip.id).notifier)
-                                    .clearPlan();
-                                setState(() {});
-                              },
+                              onCancel: _cancelGeneration,
                             ),
                           ],
                         ],
@@ -336,12 +395,7 @@ class _PlanGeneratorScreenState extends ConsumerState<PlanGeneratorScreen> {
                               ],
                               const SizedBox(height: 20),
                               TextButton(
-                                onPressed: () {
-                                  ref
-                                      .read(planGeneratorProvider(widget.trip.id).notifier)
-                                      .clearPlan();
-                                  setState(() {});
-                                },
+                                onPressed: _cancelGeneration,
                                 child: Text(
                                   'Cancel',
                                   style: Theme.of(context).textTheme.bodySmall
@@ -414,32 +468,37 @@ class _PlanResult extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    final summary = plan['route_summary'] as String? ?? '';
-    final totalDist = plan['total_distance_km'] as num? ?? 0;
-    final totalDrivingHrs = plan['total_driving_hours'] as num? ?? 0;
-    final totalTripHrs = plan['total_trip_hours'] as num? ?? 0;
-    final fuelCost = plan['fuel_cost_estimate'] as num?;
-    final budgetBreakdown = plan['budget_breakdown'] as Map<String, dynamic>?;
+    final summary = _evStr(plan['route_summary']) ?? '';
+    final totalDist = _evNum(plan['total_distance_km']) ?? 0;
+    final totalDrivingHrs = _evNum(plan['total_driving_hours']) ?? 0;
+    final totalTripHrs = _evNum(plan['total_trip_hours']) ?? 0;
+    final fuelCost = _evNum(plan['fuel_cost_estimate']);
+    final rawBreakdown = plan['budget_breakdown'];
+    final budgetBreakdown = rawBreakdown is Map
+        ? rawBreakdown.map((k, v) => MapEntry(k.toString(), v))
+        : null;
     // Derive the canonical total by summing breakdown components so the top
     // stat and the breakdown card always agree, regardless of what the model
     // returns in total_cost_estimate vs budget_breakdown.total.
     final num totalCost;
     if (budgetBreakdown != null) {
-      final bdFuel = (budgetBreakdown['fuel'] as num?) ?? 0;
-      final bdFood = (budgetBreakdown['food'] as num?) ?? 0;
-      final bdEntry = (budgetBreakdown['entry_fees'] as num?) ?? 0;
-      final bdTolls = (budgetBreakdown['tolls'] as num?) ?? 0;
+      final bdFuel = _evNum(budgetBreakdown['fuel']) ?? 0;
+      final bdFood = _evNum(budgetBreakdown['food']) ?? 0;
+      final bdEntry = _evNum(budgetBreakdown['entry_fees']) ?? 0;
+      final bdTolls = _evNum(budgetBreakdown['tolls']) ?? 0;
       totalCost = bdFuel + bdFood + bdEntry + bdTolls;
     } else {
-      totalCost = plan['total_cost_estimate'] as num? ?? 0;
+      totalCost = _evNum(plan['total_cost_estimate']) ?? 0;
     }
-    final timeline = ((plan['timeline'] as List<dynamic>?) ?? const [])
+    final rawTimeline = plan['timeline'];
+    final timeline = (rawTimeline is List ? rawTimeline : const [])
         .whereType<Map>()
         .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
         .toList();
-    final warnings = (plan['warnings'] as List<dynamic>?) ?? [];
-    final proTips = (plan['pro_tips'] as List<dynamic>?) ?? [];
-    final prosCons = plan['pros_cons'] as Map<String, dynamic>?;
+    final warnings = _evStrList(plan['warnings']);
+    final proTips = _evStrList(plan['pro_tips']);
+    final rawProsCons = plan['pros_cons'];
+    final prosCons = rawProsCons is Map ? rawProsCons : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -477,8 +536,8 @@ class _PlanResult extends StatelessWidget {
 
         if (prosCons != null) ...[
           _ProsConsCard(
-            pros: (prosCons['pros'] as List<dynamic>?)?.cast<String>() ?? [],
-            cons: (prosCons['cons'] as List<dynamic>?)?.cast<String>() ?? [],
+            pros: _evStrList(prosCons['pros']),
+            cons: _evStrList(prosCons['cons']),
           ),
           const SizedBox(height: 20),
         ],
@@ -908,9 +967,9 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
 
     int? currentDay;
     for (var i = 0; i < _items.length; i++) {
-      final day = _items[i]['day'] as int?;
+      final day = _evInt(_items[i]['day']);
       if (day == null) continue;
-      final isFirstInDay = i == 0 || day != (_items[i - 1]['day'] as int?);
+      final isFirstInDay = i == 0 || day != _evInt(_items[i - 1]['day']);
       if (!isFirstInDay) continue;
 
       final key = _dayStartKeys[i];
@@ -957,8 +1016,9 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
       itemCount: _items.length,
       itemBuilder: (context, index) {
         final event = _items[index];
-        final isFirstInDay = index == 0 ||
-            (event['day'] as int?) != (_items[index - 1]['day'] as int?);
+        final day = _evInt(event['day']);
+        final isFirstInDay =
+            index == 0 || day != _evInt(_items[index - 1]['day']);
         if (isFirstInDay && !_dayStartKeys.containsKey(index)) {
           _dayStartKeys[index] = GlobalKey();
         }
@@ -967,20 +1027,20 @@ class _AnimatedTimelineListState extends State<_AnimatedTimelineList> {
         return KeyedSubtree(
           key: rowKey,
           child: PlanTimelineCard(
-            time: event['time'] as String? ?? '',
-            endTime: event['end_time'] as String?,
-            title: event['title'] as String? ?? '',
-            subtitle: event['subtitle'] as String?,
-            type: event['type'] as String? ?? '',
-            durationMinutes: event['duration_minutes'] as num?,
-            distanceKm: event['distance_km'] as num?,
-            costEstimate: event['cost_estimate'] as num?,
-            roadInfo: event['road_info'] as String?,
-            tip: event['tip'] as String?,
-            isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+            time: _evStr(event['time']) ?? '',
+            endTime: _evStr(event['end_time']),
+            title: _evStr(event['title']) ?? '',
+            subtitle: _evStr(event['subtitle']),
+            type: _evStr(event['type']) ?? '',
+            durationMinutes: _evNum(event['duration_minutes']),
+            distanceKm: _evNum(event['distance_km']),
+            costEstimate: _evNum(event['cost_estimate']),
+            roadInfo: _evStr(event['road_info']),
+            tip: _evStr(event['tip']),
+            isHiddenGem: _evBool(event['is_hidden_gem']),
             isFirst: index == 0,
             isLast: index == _items.length - 1,
-            day: event['day'] as int?,
+            day: day,
             isFirstInDay: isFirstInDay,
             currencyCode: widget.currencyCode,
             profileCurrencyCode: widget.profileCurrencyCode,
@@ -1093,10 +1153,10 @@ class _BudgetBreakdownCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    final fuel = (breakdown['fuel'] as num?)?.toDouble() ?? 0;
-    final food = (breakdown['food'] as num?)?.toDouble() ?? 0;
-    final entryFees = (breakdown['entry_fees'] as num?)?.toDouble() ?? 0;
-    final tolls = (breakdown['tolls'] as num?)?.toDouble() ?? 0;
+    final fuel = _evNum(breakdown['fuel'])?.toDouble() ?? 0;
+    final food = _evNum(breakdown['food'])?.toDouble() ?? 0;
+    final entryFees = _evNum(breakdown['entry_fees'])?.toDouble() ?? 0;
+    final tolls = _evNum(breakdown['tolls'])?.toDouble() ?? 0;
     final total = fuel + food + entryFees + tolls;
 
     return Container(
@@ -1348,6 +1408,46 @@ class _ErrorState extends StatelessWidget {
     return message.length > 220
         ? '${message.substring(0, 220)}...'
         : message;
+  }
+}
+
+class _CancelledState extends StatelessWidget {
+  const _CancelledState({required this.onGenerate});
+
+  final VoidCallback onGenerate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Column(
+          children: [
+            Icon(
+              Icons.pause_circle_outline_rounded,
+              size: 56,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Generation cancelled',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: onGenerate,
+              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+              label: const Text('Generate again'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

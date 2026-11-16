@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/constants/app_constants.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/data/hidden_gem_service.dart';
 import 'package:travelino/features/map/presentation/providers/discovery_providers.dart';
+import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 
 class NearbyPlacesSheet extends ConsumerStatefulWidget {
   const NearbyPlacesSheet({
@@ -23,9 +25,14 @@ class NearbyPlacesSheet extends ConsumerStatefulWidget {
     this.onClose,
   });
 
+  /// Search centre. Pass a fixed point (not the live GPS fix): a new value
+  /// starts a new search and resets the list.
   final double lat;
   final double lng;
-  final void Function(Map<String, dynamic> place) onAddPlace;
+
+  /// Saves the place; resolves to false if it failed (the caller reports the
+  /// error), which reverts the row's "Added" state.
+  final Future<bool> Function(Map<String, dynamic> place) onAddPlace;
   final double userLat;
   final double userLng;
 
@@ -58,11 +65,15 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
       (_sessionAdded.contains(placeId) ||
           widget.addedPlaceIds.contains(placeId));
 
-  void _handleAdd(Map<String, dynamic> place) {
+  Future<void> _handleAdd(Map<String, dynamic> place) async {
     HapticFeedback.mediumImpact();
     final id = place['place_id'] as String?;
+    // Optimistic "Added" (also blocks a double tap), reverted on failure.
     if (id != null) setState(() => _sessionAdded.add(id));
-    widget.onAddPlace(place);
+    final saved = await widget.onAddPlace(place);
+    if (!saved && id != null && mounted) {
+      setState(() => _sessionAdded.remove(id));
+    }
   }
 
   /// Builds a [DiscoveredPlace] from a raw Google Places result so the rich
@@ -154,7 +165,7 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    final query = (
+    final query = nearbyQueryFor(
       lat: widget.lat,
       lng: widget.lng,
       category: _selectedCategory,
@@ -433,8 +444,10 @@ class _NearbyPlaceItem extends StatelessWidget {
     if (photos != null && photos.isNotEmpty) {
       final ref = photos.first['photo_reference'] as String?;
       if (ref != null) {
-        photoUrl =
-            placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 600);
+        photoUrl = placesService.getPlacePhotoUrl(
+          photoReference: ref,
+          maxWidth: PlacePhotoUrls.large,
+        );
       }
     }
 

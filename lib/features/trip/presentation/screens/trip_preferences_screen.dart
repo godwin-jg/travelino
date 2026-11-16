@@ -33,9 +33,12 @@ class TripPreferencesScreen extends ConsumerStatefulWidget {
 
 class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
   late DateTime _startDate;
-  late List<TimeOfDay> _dailyTimes;
+
+  /// Departure time, used for every day of a multi-day trip: it is stored as
+  /// the time of day of the trip's planned start, and the arrival estimates
+  /// restart from it each morning.
+  late TimeOfDay _departureTime;
   bool _pickedCustomDate = false;
-  bool _customizePerDay = false;
 
   final _selectedVibes = <String>{};
   String _selectedPace = 'Moderate';
@@ -66,14 +69,9 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     super.initState();
     _startDate = DateTime.now().add(const Duration(days: 1));
 
-    final days = widget.trip.durationDays ?? 1;
-    final initialTime = widget.trip.startedAt != null
+    _departureTime = widget.trip.startedAt != null
         ? TimeOfDay.fromDateTime(widget.trip.startedAt!)
         : const TimeOfDay(hour: 7, minute: 0);
-    // Start with a uniform schedule across every day. Per-day overrides are
-    // opt-in via the "Customize per day" toggle so the default view stays
-    // calm even for a 10-day trip.
-    _dailyTimes = List.generate(days, (_) => initialTime);
 
     // Pre-fill from trip if vibes were already set (e.g. re-visiting prefs)
     _selectedVibes.addAll(widget.trip.vibeTags.where(
@@ -106,37 +104,14 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     }
   }
 
-  Future<void> _pickDayTime(int dayIndex) async {
+  Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: _dailyTimes[dayIndex],
+      initialTime: _departureTime,
     );
     if (picked != null && mounted) {
-      setState(() => _dailyTimes[dayIndex] = picked);
+      setState(() => _departureTime = picked);
     }
-  }
-
-  Future<void> _pickUniformTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _dailyTimes[0],
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _dailyTimes = List.filled(_dailyTimes.length, picked);
-      });
-    }
-  }
-
-  void _toggleCustomizePerDay() {
-    setState(() {
-      if (_customizePerDay) {
-        // Collapsing back to uniform — flatten every day to Day 1's time so
-        // the collapsed row has a single, unambiguous value to display.
-        _dailyTimes = List.filled(_dailyTimes.length, _dailyTimes[0]);
-      }
-      _customizePerDay = !_customizePerDay;
-    });
   }
 
   bool _isSaving = false;
@@ -153,13 +128,12 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
     //   • Gemini's crowd-awareness prompt uses the actual travel date
     //   • estimatedArrivalTimesProvider uses the correct departure time
     //     to stamp marker "ETA" labels in the map view
-    final day1Time = _dailyTimes[0];
     final plannedDeparture = DateTime(
       _startDate.year,
       _startDate.month,
       _startDate.day,
-      day1Time.hour,
-      day1Time.minute,
+      _departureTime.hour,
+      _departureTime.minute,
     );
 
     final updatedTrip = widget.trip.copyWith(
@@ -193,7 +167,6 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
       'trip': updatedTrip,
       'stops': widget.stops,
       'vehicle': widget.vehicle,
-      'dailyTimes': _dailyTimes,
     });
   }
 
@@ -260,17 +233,17 @@ class _TripPreferencesScreenState extends ConsumerState<TripPreferencesScreen> {
                 if ((widget.trip.durationDays ?? 1) == 1)
                   _DateTimeCard(
                     icon: Icons.schedule_rounded,
-                    label: _dailyTimes[0].format(context),
+                    label: _departureTime.format(context),
                     sublabel: 'Departure time',
-                    onTap: () => _pickDayTime(0),
+                    onTap: _pickTime,
                   )
                 else
-                  _DailyTimesEditor(
-                    dailyTimes: _dailyTimes,
-                    customizePerDay: _customizePerDay,
-                    onPickUniformTime: _pickUniformTime,
-                    onPickDayTime: _pickDayTime,
-                    onToggleCustomize: _toggleCustomizePerDay,
+                  _DateTimeCard(
+                    icon: Icons.schedule_rounded,
+                    label: '${_departureTime.format(context)}  ·  '
+                        'all ${widget.trip.durationDays} days',
+                    sublabel: 'Daily start time',
+                    onTap: _pickTime,
                   ),
                 const SizedBox(height: AppSpacing.xxxl),
 
@@ -721,170 +694,6 @@ class _DateShortcutChip extends StatelessWidget {
                 ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _DailyTimesEditor extends StatelessWidget {
-  const _DailyTimesEditor({
-    required this.dailyTimes,
-    required this.customizePerDay,
-    required this.onPickUniformTime,
-    required this.onPickDayTime,
-    required this.onToggleCustomize,
-  });
-
-  final List<TimeOfDay> dailyTimes;
-  final bool customizePerDay;
-  final VoidCallback onPickUniformTime;
-  final void Function(int dayIndex) onPickDayTime;
-  final VoidCallback onToggleCustomize;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final dayCount = dailyTimes.length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AnimatedSize(
-          duration: AppDurations.fast,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: customizePerDay
-              ? _PerDayList(
-                  dailyTimes: dailyTimes,
-                  onPickTime: onPickDayTime,
-                )
-              : _DateTimeCard(
-                  icon: Icons.schedule_rounded,
-                  label:
-                      '${dailyTimes[0].format(context)}  ·  all $dayCount days',
-                  sublabel: 'Daily start time',
-                  onTap: onPickUniformTime,
-                ),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: onToggleCustomize,
-            icon: Icon(
-              customizePerDay
-                  ? Icons.unfold_less_rounded
-                  : Icons.tune_rounded,
-              size: 16,
-            ),
-            label: Text(
-              customizePerDay
-                  ? 'Use same time every day'
-                  : 'Customize per day',
-            ),
-            style: TextButton.styleFrom(
-              foregroundColor: cs.primary,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: 4,
-              ),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              textStyle: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PerDayList extends StatelessWidget {
-  const _PerDayList({
-    required this.dailyTimes,
-    required this.onPickTime,
-  });
-
-  final List<TimeOfDay> dailyTimes;
-  final void Function(int dayIndex) onPickTime;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: AppRadii.brLg,
-        border: Border.all(color: cs.outline),
-      ),
-      child: Column(
-        children: [
-          for (var i = 0; i < dailyTimes.length; i++) ...[
-            if (i > 0)
-              Divider(height: 1, thickness: 1, color: cs.outlineVariant),
-            InkWell(
-              onTap: () => onPickTime(i),
-              borderRadius: BorderRadius.vertical(
-                top: i == 0 ? const Radius.circular(16) : Radius.zero,
-                bottom: i == dailyTimes.length - 1
-                    ? const Radius.circular(16)
-                    : Radius.zero,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                  vertical: AppSpacing.md,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: cs.primary.withAlpha(20),
-                        shape: BoxShape.circle,
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '${i + 1}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.primary,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Text(
-                      'Day ${i + 1}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      dailyTimes[i].format(context),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Icon(
-                      Icons.edit_rounded,
-                      size: 14,
-                      color: cs.onSurfaceVariant.withAlpha(120),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }

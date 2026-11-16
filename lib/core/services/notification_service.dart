@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -36,14 +38,42 @@ const kMealSlots = <MealSlot>[
 /// we add later (replan alerts, arrival pings, etc.).
 class NotificationIds {
   static const mealsBase = 1000;
+
+  /// Meal reminders are scheduled at most this many days ahead (a rolling
+  /// window, refreshed whenever the trip map opens), which keeps every meal
+  /// ID inside the 1000-1999 range.
+  static const maxMealDays = 30;
+
   /// Deterministic ID per (day offset, slot index) so rescheduling
   /// upserts the same alarms instead of duplicating them.
   static int mealId({required int dayOffset, required int slotIndex}) =>
       mealsBase + dayOffset * 10 + slotIndex;
 
+  static bool isMealId(int id) => id >= mealsBase && id < reengageBase;
+
   /// Re-engagement "plan your next trip" nudges (2000-2099 range).
   static const reengageBase = 2000;
+  static const reengageCount = 2;
 }
+
+const _optOutKey = 'notif_opt_out_at';
+
+/// Tie-breakers when several IANA zones match the device clock, in order of
+/// preference (home market first).
+const _preferredZones = <String>[
+  'Asia/Kolkata', 'UTC', 'Asia/Kathmandu', 'Asia/Colombo', 'Asia/Dhaka',
+  'Asia/Karachi', 'Asia/Dubai', 'Asia/Bangkok', 'Asia/Singapore',
+  'Asia/Kuala_Lumpur', 'Asia/Jakarta', 'Asia/Shanghai', 'Asia/Hong_Kong',
+  'Asia/Tokyo', 'Asia/Seoul', 'Asia/Riyadh', 'Asia/Jerusalem',
+  'Europe/London', 'Europe/Dublin', 'Europe/Lisbon', 'Europe/Paris',
+  'Europe/Berlin', 'Europe/Athens', 'Europe/Istanbul', 'Europe/Moscow',
+  'Africa/Johannesburg', 'Africa/Nairobi', 'Africa/Cairo',
+  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix',
+  'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu',
+  'America/Toronto', 'America/Mexico_City', 'America/Sao_Paulo',
+  'Australia/Sydney', 'Australia/Brisbane', 'Australia/Adelaide',
+  'Australia/Perth', 'Pacific/Auckland',
+];
 
 class NotificationService {
   NotificationService._();
@@ -52,6 +82,7 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  DateTime? _lastReconcile;
 
   /// Emits a notification's [payload] whenever the user taps one while the app
   /// is running. The app listens and deep-links to the relevant screen.
@@ -82,17 +113,7 @@ class NotificationService {
 
     tzdata.initializeTimeZones();
     // Use the device's local zone so 13:00 means 1pm wherever the user is.
-    // A more robust setup would sync with flutter_timezone, but the default
-    // local offset works fine for meal reminders which are hour-of-day
-    // scheduled regardless of timezone name.
-    try {
-      final localName = DateTime.now().timeZoneName;
-      // Many Android devices report short names like "IST" — fall back to
-      // the system default on lookup failure.
-      tz.setLocalLocation(tz.getLocation(_mapTimeZoneName(localName)));
-    } catch (_) {
-      tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
-    }
+    _syncLocalTimezone();
 
     const androidInit = AndroidInitializationSettings('@mipmap/launcher_icon');
     const darwinInit = DarwinInitializationSettings(
@@ -118,27 +139,13 @@ class NotificationService {
   }
 
   /// Maps a notification [payload] to an in-app route. Payloads follow
-  /// `type:arg[:arg…]`. Unknown types fall back to home.
+  /// `type:arg[:arg…]` (see [_tripIdOf]). Unknown types fall back to home.
   static String routeForPayload(String payload) {
-    final parts = payload.split(':');
-    final type = parts.isNotEmpty ? parts.first : '';
-    switch (type) {
-      // meal:slot:tripId
-      case 'meal':
-        final tripId = parts.length >= 3 ? parts[2] : null;
-        return tripId != null ? '/trip/$tripId' : '/home';
-      // trip-tomorrow:tripId  /  trip-start:tripId
-      case 'trip-tomorrow':
-      case 'trip-start':
-        final tripId = parts.length >= 2 ? parts[1] : null;
-        return tripId != null ? '/trip/$tripId' : '/home';
-      // time-to-leave:tripId → straight to the live map
-      case 'time-to-leave':
-        final tripId = parts.length >= 2 ? parts[1] : null;
-        return tripId != null ? '/trip/$tripId/map' : '/home';
-      default:
-        return '/home';
-    }
+    final tripId = _tripIdOf(payload);
+    if (tripId == null || tripId.isEmpty) return '/home';
+    // time-to-leave:tripId → straight to the live map
+    if (payload.startsWith('time-to-leave:')) return '/trip/$tripId/map';
+    return '/trip/$tripId';
   }
 
   /// Asks the OS for permission to post notifications. Must be called at a
@@ -154,14 +161,11 @@ class NotificationService {
 
     var granted = true;
     if (androidImpl != null) {
+      // Reminders use inexact alarms, so no exact-alarm permission is needed
+      // (or declared). Only the Android 13+ notification prompt.
       final notifGranted =
           await androidImpl.requestNotificationsPermission() ?? false;
       granted = granted && notifGranted;
-      // Exact alarms: required for zonedSchedule with AndroidScheduleMode
-      // .exactAllowWhileIdle. The USE_EXACT_ALARM manifest permission
-      // covers most users automatically; this call handles the edge case
-      // where the user has to grant it manually in system settings.
-      await androidImpl.requestExactAlarmsPermission();
     }
     if (iosImpl != null) {
       final iosGranted = await iosImpl.requestPermissions(
@@ -175,9 +179,48 @@ class NotificationService {
     return granted;
   }
 
-  /// Schedules the four daily meal reminders for every day of the trip.
+  /// Records whether the user declined reminders ("Not now" in the priming
+  /// dialog, or a settings toggle). Opting out cancels everything already
+  /// scheduled; opting back in lets the next schedule call through.
+  Future<void> setOptedOut(bool optedOut) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (optedOut) {
+      await prefs.setInt(_optOutKey, DateTime.now().millisecondsSinceEpoch);
+      await initialize();
+      await cancelMealReminders();
+      await _cancelReengagementNudges();
+    } else {
+      await prefs.remove(_optOutKey);
+    }
+  }
+
+  Future<bool> isOptedOut() async => (await optedOutSince()) != null;
+
+  /// When the user last declined reminders, or null if they haven't.
+  Future<DateTime?> optedOutSince() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ms = prefs.getInt(_optOutKey);
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  /// False when the user opted out, or when Android reports notifications
+  /// disabled for the app (permission denied on 13+, or switched off in
+  /// system settings on any version).
+  Future<bool> _canNotify() async {
+    if (await isOptedOut()) return false;
+    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (androidImpl != null) {
+      return await androidImpl.areNotificationsEnabled() ?? true;
+    }
+    return true;
+  }
+
+  /// Schedules the four daily meal reminders for the remaining days of the
+  /// trip, up to [NotificationIds.maxMealDays] ahead.
   /// Past meal slots (e.g. scheduling at 3pm on the trip-start day means
-  /// breakfast + lunch have already passed) are skipped silently.
+  /// breakfast + lunch have already passed) are skipped silently. Does
+  /// nothing when the user opted out or notifications are disabled.
   Future<void> scheduleMealReminders({
     required String tripId,
     required DateTime startDate,
@@ -185,10 +228,29 @@ class NotificationService {
   }) async {
     await initialize();
     await cancelMealReminders();
+    if (!await _canNotify()) return;
+    _syncLocalTimezone();
 
+    // A rolling window: from today (or the trip start, if that's later) to
+    // the trip end, at most maxMealDays long. A trip longer than the window
+    // gets its remaining days the next time this runs (the trip map calls it
+    // on open). IDs count from the window start; everything was cancelled
+    // above, so they can't clash with an earlier window.
+    final localStart = startDate.toLocal();
+    final today = DateTime.now();
+    final tripStartDay =
+        DateTime(localStart.year, localStart.month, localStart.day);
+    final todayDay = DateTime(today.year, today.month, today.day);
+    final windowStart =
+        todayDay.isAfter(tripStartDay) ? todayDay : tripStartDay;
+    // Calendar-day arithmetic (not +24h) so DST changes can't skip a day.
+    final tripEndDay = DateTime(tripStartDay.year, tripStartDay.month,
+        tripStartDay.day + (durationDays < 1 ? 1 : durationDays));
     final now = tz.TZDateTime.now(tz.local);
-    for (var day = 0; day < durationDays; day++) {
-      final baseDate = startDate.add(Duration(days: day));
+    for (var day = 0; day < NotificationIds.maxMealDays; day++) {
+      final baseDate =
+          DateTime(windowStart.year, windowStart.month, windowStart.day + day);
+      if (!baseDate.isBefore(tripEndDay)) break;
       for (var i = 0; i < kMealSlots.length; i++) {
         final slot = kMealSlots[i];
         final when = tz.TZDateTime(
@@ -208,7 +270,9 @@ class NotificationService {
             body: _bodyFor(slot),
             scheduledDate: when,
             notificationDetails: _androidDetails(),
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            // Inexact: a meal nudge a few minutes late is fine, and exact
+            // alarms need a Play-restricted permission.
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
             payload: 'meal:${slot.id}:$tripId',
           );
         } catch (e) {
@@ -218,15 +282,122 @@ class NotificationService {
     }
   }
 
-  /// Cancel all meal reminders — call when the trip ends or is replanned
-  /// with a new date, so the old schedule doesn't fire stale alerts.
+  /// Cancel all meal reminders, whichever trip they belong to.
   Future<void> cancelMealReminders() async {
-    for (var day = 0; day < 30; day++) {
-      for (var i = 0; i < kMealSlots.length; i++) {
-        await _plugin.cancel(
-          id: NotificationIds.mealId(dayOffset: day, slotIndex: i),
-        );
+    await initialize();
+    final pending = await _pendingOrNull();
+    if (pending == null) {
+      // Couldn't list them: cancel the whole reserved ID range instead.
+      for (var day = 0; day < NotificationIds.maxMealDays; day++) {
+        for (var i = 0; i < kMealSlots.length; i++) {
+          await _plugin.cancel(
+            id: NotificationIds.mealId(dayOffset: day, slotIndex: i),
+          );
+        }
       }
+      return;
+    }
+    for (final p in pending) {
+      if (NotificationIds.isMealId(p.id)) await _plugin.cancel(id: p.id);
+    }
+  }
+
+  /// Cancel every reminder scheduled for [tripId]. Call when that trip is
+  /// completed, deleted, or replanned with new dates, so stale alerts don't
+  /// keep firing (and deep-linking to a trip that no longer exists).
+  Future<void> cancelTripReminders(String tripId) async {
+    await initialize();
+    final pending = await _pendingOrNull();
+    if (pending == null) {
+      await cancelMealReminders();
+      return;
+    }
+    for (final p in pending) {
+      if (_tripIdOf(p.payload) == tripId) await _plugin.cancel(id: p.id);
+    }
+  }
+
+  /// Drops reminders whose trip was completed or deleted (or that this user
+  /// can no longer see) while the app wasn't the one doing it, e.g. on
+  /// another device or by a collaborator. Safe to call often: it runs at
+  /// most every few minutes, only hits the network when trip reminders are
+  /// pending, and never cancels on a network error.
+  Future<void> reconcileTripReminders() async {
+    final last = _lastReconcile;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) {
+      return;
+    }
+    try {
+      await initialize();
+      final auth = Supabase.instance.client.auth;
+      if (auth.currentSession == null) return;
+      _lastReconcile = DateTime.now();
+      final pending = await _pendingOrNull();
+      if (pending == null) return;
+      final tripIds = {
+        for (final p in pending) ?_tripIdOf(p.payload),
+      };
+      if (tripIds.isEmpty) return;
+
+      final rows = await Supabase.instance.client
+          .from('trips')
+          .select('id, status, completed_at')
+          .inFilter('id', tripIds.toList());
+      final live = <String>{
+        for (final row in rows)
+          if (row['status'] != 'completed' && row['completed_at'] == null)
+            row['id'].toString(),
+      };
+      for (final id in tripIds.difference(live)) {
+        await cancelTripReminders(id);
+      }
+    } catch (e) {
+      debugPrint('[NotificationService] reconcile failed: $e');
+    }
+  }
+
+  /// Cancel everything this service scheduled. Called on sign-out so the
+  /// next person to use the device doesn't get the previous user's alerts.
+  Future<void> cancelAll() async {
+    try {
+      await initialize();
+      await cancelMealReminders();
+      await _cancelReengagementNudges();
+    } catch (e) {
+      debugPrint('[NotificationService] cancelAll failed: $e');
+    }
+  }
+
+  Future<List<PendingNotificationRequest>?> _pendingOrNull() async {
+    try {
+      return await _plugin.pendingNotificationRequests();
+    } catch (e) {
+      debugPrint('[NotificationService] pendingNotificationRequests failed: $e');
+      return null;
+    }
+  }
+
+  /// Trip id carried by a trip-specific payload: `meal:slot:tripId`,
+  /// `trip-tomorrow:tripId`, `trip-start:tripId` or `time-to-leave:tripId`.
+  static String? _tripIdOf(String? payload) {
+    if (payload == null) return null;
+    final parts = payload.split(':');
+    switch (parts.first) {
+      case 'meal':
+        return parts.length >= 3 ? parts[2] : null;
+      case 'trip-tomorrow':
+      case 'trip-start':
+      case 'time-to-leave':
+        return parts.length >= 2 ? parts[1] : null;
+      default:
+        return null;
+    }
+  }
+
+  Future<void> _cancelReengagementNudges() async {
+    for (var i = 0; i < NotificationIds.reengageCount; i++) {
+      await _plugin.cancel(id: NotificationIds.reengageBase + i);
     }
   }
 
@@ -237,6 +408,10 @@ class NotificationService {
   /// friendly and avoids needing the exact-alarm permission.
   Future<void> scheduleReengagementNudges() async {
     await initialize();
+    // Cancel the prior set first so re-scheduling moves them out, never stacks.
+    await _cancelReengagementNudges();
+    if (!await _canNotify()) return;
+    _syncLocalTimezone();
 
     const nudges = [
       (
@@ -250,11 +425,7 @@ class NotificationService {
         body: 'Let\'s turn it into a plan. Tap to start exploring.',
       ),
     ];
-
-    // Cancel the prior set first so re-scheduling moves them out, never stacks.
-    for (var i = 0; i < nudges.length; i++) {
-      await _plugin.cancel(id: NotificationIds.reengageBase + i);
-    }
+    assert(nudges.length == NotificationIds.reengageCount);
 
     final now = tz.TZDateTime.now(tz.local);
     for (var i = 0; i < nudges.length; i++) {
@@ -352,24 +523,73 @@ class NotificationService {
     }
   }
 
-  /// Map short time-zone names (e.g. "IST") to full IANA zone names that
-  /// the `timezone` package can look up. Keep this tiny — we only need the
-  /// zones our users actually fly through.
-  String _mapTimeZoneName(String name) {
-    const map = <String, String>{
-      'IST': 'Asia/Kolkata',
-      'UTC': 'UTC',
-      'GMT': 'UTC',
-      'PST': 'America/Los_Angeles',
-      'PDT': 'America/Los_Angeles',
-      'EST': 'America/New_York',
-      'EDT': 'America/New_York',
-      'CET': 'Europe/Berlin',
-      'CEST': 'Europe/Berlin',
-      'JST': 'Asia/Tokyo',
-      'AEST': 'Australia/Sydney',
-      'AEDT': 'Australia/Sydney',
-    };
-    return map[name] ?? name;
+  /// Fingerprint of the device zone [tz.local] was last resolved for.
+  String? _tzFingerprint;
+
+  /// Points [tz.local] at an IANA zone that matches the device clock. Dart
+  /// only exposes an abbreviation ("IST", "BST", "+04", "GMT+05:30"), which is
+  /// ambiguous or not an IANA name, so match zones by UTC offset now and twice
+  /// a month across the year (which captures DST rules and transition dates),
+  /// then prefer a zone whose abbreviation matches. Cheap when nothing
+  /// changed, and re-run before each schedule because travellers cross zones.
+  void _syncLocalTimezone() {
+    final now = DateTime.now();
+    final probes = [
+      now,
+      for (var month = 1; month <= 12; month++) ...[
+        DateTime(now.year, month, 1, 12),
+        DateTime(now.year, month, 15, 12),
+      ],
+    ];
+    final offsets = [for (final p in probes) p.timeZoneOffset];
+    final abbreviation = now.timeZoneName;
+    final fingerprint =
+        '$abbreviation|${offsets.map((o) => o.inMinutes).join(',')}';
+    if (fingerprint == _tzFingerprint) return;
+
+    // Ranking among zones with matching offsets: same abbreviation first, then
+    // a well-known zone (stable rules that the native scheduler's tzdata
+    // agrees on), then any regional zone over Etc/ and Antarctic ones.
+    int rank(tz.Location loc) {
+      final preferred = _preferredZones.indexOf(loc.name);
+      return (loc.currentTimeZone.abbreviation == abbreviation ? 4000 : 0) +
+          (preferred >= 0 ? 2000 - preferred : 0) +
+          (loc.name.contains('/') &&
+                  !loc.name.startsWith('Etc/') &&
+                  !loc.name.startsWith('Antarctica/')
+              ? 1
+              : 0);
+    }
+
+    tz.Location? pick(int probeCount) {
+      tz.Location? best;
+      var bestRank = -1;
+      for (final loc in tz.timeZoneDatabase.locations.values) {
+        var matches = true;
+        for (var i = 0; i < probeCount; i++) {
+          if (loc.timeZone(probes[i].millisecondsSinceEpoch).offset !=
+              offsets[i]) {
+            matches = false;
+            break;
+          }
+        }
+        if (!matches) continue;
+        final r = rank(loc);
+        if (r > bestRank ||
+            (r == bestRank && loc.name.compareTo(best!.name) < 0)) {
+          best = loc;
+          bestRank = r;
+        }
+      }
+      return best;
+    }
+
+    // All probes first; if the device's DST rules match no zone, settle for
+    // one with the right offset today.
+    final location = pick(probes.length) ?? pick(1) ?? tz.UTC;
+    tz.setLocalLocation(location);
+    _tzFingerprint = fingerprint;
+    debugPrint('[NotificationService] local zone: ${location.name} '
+        '($abbreviation, ${offsets.first})');
   }
 }

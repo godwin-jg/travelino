@@ -8,12 +8,10 @@ class BudgetTracker extends StatelessWidget {
     required this.spent,
     required this.currencyCode,
     required this.profileCurrencyCode,
-    this.burnRate,
   });
 
   final double budget;
   final double spent;
-  final double? burnRate;
   final String currencyCode;
   final String profileCurrencyCode;
 
@@ -23,7 +21,9 @@ class BudgetTracker extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     final progress = budget > 0 ? (spent / budget).clamp(0.0, 1.0) : 0.0;
-    final percentage = (progress * 100).toStringAsFixed(0);
+    // Unclamped, so an over-budget plan reads e.g. 120% rather than 100%.
+    final percentage =
+        (budget > 0 ? spent / budget * 100 : 0.0).toStringAsFixed(0);
     final remaining = (budget - spent).clamp(0.0, double.infinity);
 
     final progressColor = _colorForProgress(progress, colorScheme);
@@ -102,22 +102,6 @@ class BudgetTracker extends StatelessWidget {
                 ),
               ),
             ),
-            if (burnRate != null) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Icon(Icons.local_fire_department,
-                      size: 16, color: colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Entry fee burn rate: ${burnRate!.toStringAsFixed(1)}%',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
       ),

@@ -104,13 +104,17 @@ class DiscoveredPlace {
       lng: ((json['lng'] ?? 0.0) as num).toDouble(),
       category: json['category'] as String?,
       rating: (json['rating'] as num?)?.toDouble(),
-      userRatingsTotal: (json['userRatingsTotal'] ?? json['review_count']) as int?,
+      userRatingsTotal:
+          ((json['userRatingsTotal'] ?? json['review_count']) as num?)?.toInt(),
       photoReference: (json['photoReference'] ?? json['photo_reference']) as String?,
-      onRouteIndices: (json['onRouteIndices'] as List<dynamic>?)?.map((e) => e as int).toList() ?? [],
+      onRouteIndices: (json['onRouteIndices'] as List<dynamic>?)
+              ?.map((e) => (e as num).toInt())
+              .toList() ??
+          [],
       distanceFromRouteKm: (json['distanceFromRouteKm'] as num?)?.toDouble() ?? 0.0,
       isSelected: (json['isSelected'] as bool?) ?? false,
       openNow: json['openNow'] as bool?,
-      priceLevel: json['priceLevel'] as int?,
+      priceLevel: (json['priceLevel'] as num?)?.toInt(),
       openingHoursText: (json['openingHoursText'] as List?)?.cast<String>(),
     );
   }
@@ -132,7 +136,11 @@ class DiscoveredPlace {
         'openingHoursText': openingHoursText,
       };
 
+  /// `place_id` lets the model echo the id on the timeline events that visit
+  /// this place, so plan application can resolve them back to it even when
+  /// the event title differs from [name].
   Map<String, dynamic> toPromptJson() => {
+        'place_id': placeId,
         'name': name,
         'lat': lat,
         'lng': lng,
@@ -164,7 +172,7 @@ class RouteOption {
 
   factory RouteOption.fromJson(Map<String, dynamic> json) {
     return RouteOption(
-      index: (json['index'] ?? json['route_index'] ?? 0) as int,
+      index: ((json['index'] ?? json['route_index'] ?? 0) as num).toInt(),
       polylinePoints: (json['polylinePoints'] as List<dynamic>?)
               ?.map((e) => LatLng(
                     ((e['lat'] ?? 0.0) as num).toDouble(),
@@ -175,8 +183,11 @@ class RouteOption {
       distance: (json['distance'] ?? '') as String,
       duration: (json['duration'] ?? '') as String,
       summary: (json['summary'] ?? '') as String,
-      distanceKm: (json['distanceKm'] ?? json['distance_km'] ?? 0.0) as double,
-      durationMinutes: (json['durationMinutes'] ?? json['duration_minutes'] ?? 0) as int,
+      distanceKm:
+          ((json['distanceKm'] ?? json['distance_km'] ?? 0) as num).toDouble(),
+      durationMinutes:
+          ((json['durationMinutes'] ?? json['duration_minutes'] ?? 0) as num)
+              .toInt(),
     );
   }
 

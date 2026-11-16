@@ -1,12 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
 import 'package:travelino/features/ai/presentation/providers/ai_providers.dart';
@@ -17,6 +21,8 @@ import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.da
 import 'package:travelino/features/ai/presentation/widgets/stop_photo_gallery.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/features/map/data/stop_repository.dart';
+import 'package:travelino/features/plans/data/plan_template_repository.dart';
 import 'package:travelino/features/plans/presentation/widgets/publish_to_trending_sheet.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
@@ -24,6 +30,62 @@ import 'package:travelino/features/trip/presentation/providers/trip_providers.da
 import 'package:travelino/shared/models/vehicle.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/stop.dart';
+
+// Lenient readers for the saved itinerary, which is model output (or a
+// community template) and may carry 2.0 or "2" where an int is expected. A
+// hard cast there would throw in build and break this trip's plan screen.
+
+num? _jsonNum(Object? v) =>
+    v is num ? v : (v == null ? null : num.tryParse(v.toString().trim()));
+
+int? _jsonInt(Object? v) => _jsonNum(v)?.toInt();
+
+List<String> _jsonStrings(Object? v) =>
+    v is List ? [for (final e in v) if (e != null) e.toString()] : const [];
+
+List<dynamic> _jsonList(Object? v) => v is List ? v : const [];
+
+bool _jsonBool(Object? v) =>
+    v == true || (v is String && v.trim().toLowerCase() == 'true');
+
+/// Photo references a photos-only Place Details lookup returned this
+/// session, per place id. A lookup that finds nothing new leaves nothing to
+/// save on the stop, so without this every open of that stop's gallery
+/// would repeat the billed request.
+final _sessionPlacePhotoRefs = <String, List<String>>{};
+
+/// Saved stops (ids) whose photos-only lookup already ran on this device and
+/// whose result is on the stop — saved, or nothing new to save — so later
+/// sessions don't repeat the billed request either. Per stop rather than
+/// per place: another trip's stop for the same place has its own photos.
+const _photoLookupDoneKey = 'stop_photo_lookup_done';
+const _photoLookupDoneCap = 500;
+
+Future<bool> _photoLookupDone(String stopId) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList(_photoLookupDoneKey)?.contains(stopId) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<void> _markPhotoLookupDone(String stopId) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final done = [...?prefs.getStringList(_photoLookupDoneKey)]
+      ..remove(stopId)
+      ..add(stopId);
+    await prefs.setStringList(
+      _photoLookupDoneKey,
+      done.length > _photoLookupDoneCap
+          ? done.sublist(done.length - _photoLookupDoneCap)
+          : done,
+    );
+  } catch (e) {
+    debugPrint('Could not record photo lookup for stop $stopId: $e');
+  }
+}
 
 class PlanViewScreen extends ConsumerStatefulWidget {
   const PlanViewScreen({super.key, required this.tripId});
@@ -37,16 +99,41 @@ class PlanViewScreen extends ConsumerStatefulWidget {
 class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
   bool _isApplying = false;
 
+  /// Unicode-aware (letters, combining marks and digits of every script), so
+  /// non-Latin names don't all normalize to ''.
+  static final _nonWordChars =
+      RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true);
+
   String _normalize(String value) => value
       .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+      .replaceAll(_nonWordChars, ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
   /// Returns stored photos + placeId for a place-type timeline event.
+  ///
+  /// Matches the event's echoed `place_id` first (a Google id, or
+  /// `existing_<stopId>` for the trip's own stops), so a meal event such as
+  /// "Lunch at Bademiya" finds the restaurant stop named "Bademiya"; then
+  /// falls back to the event title.
   ({List<String> photos, String? placeId, String? stopId}) _stopDataForEvent(
       Map<String, dynamic> event, List<Stop> stops) {
-    final title = (event['title'] as String? ?? '').trim();
+    final eventPlaceId = event['place_id']?.toString().trim();
+    if (eventPlaceId != null &&
+        eventPlaceId.isNotEmpty &&
+        eventPlaceId != 'null') {
+      for (final stop in stops) {
+        if (stop.placeId == eventPlaceId ||
+            'existing_${stop.id}' == eventPlaceId) {
+          return (
+            photos: stop.photoUrls,
+            placeId: stop.placeId,
+            stopId: stop.id,
+          );
+        }
+      }
+    }
+    final title = (event['title']?.toString() ?? '').trim();
     if (title.isEmpty) return (photos: const [], placeId: null, stopId: null);
     final key = _normalize(title);
     for (final stop in stops) {
@@ -64,55 +151,109 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     return (photos: const [], placeId: null, stopId: null);
   }
 
-  /// Opens the photo gallery for a stop. If the stop has a placeId, fetches
-  /// up to 5 photo references from the Places API (already cached from
-  /// discovery — no extra cost) and merges them with any stored URLs.
+  /// Most photos the gallery shows for one stop.
+  static const _galleryPhotoLimit = 5;
+
+  /// Opens the photo gallery for a stop. Photos already stored on the stop
+  /// are free to show. Only a stop with at most one stored photo triggers a
+  /// photos-only Place Details lookup. What it finds is saved on the stop, so
+  /// the lookup (and its cost) happens once per stop rather than on every
+  /// open; a lookup that finds nothing new is remembered too (on the device).
   Future<void> _openPhotoGallery(
     String title,
     List<String> storedPhotos,
     String? placeId,
+    String? stopId,
   ) async {
-    if (placeId == null) {
-      if (mounted && storedPhotos.isNotEmpty) {
-        await showStopPhotoGallery(context,
-            title: title, imageUrls: storedPhotos);
-      }
-      return;
+    var urls = storedPhotos;
+    if (placeId != null && storedPhotos.length <= 1) {
+      urls = await _lookUpStopPhotos(placeId, stopId, storedPhotos);
     }
-
-    final placesService = ref.read(placesServiceProvider);
-    try {
-      final details =
-          await placesService.getPlaceDetails(placeId: placeId);
-      final rawPhotos = details['photos'] as List<dynamic>? ?? [];
-      final urls = rawPhotos
-          .take(5)
-          .map((p) =>
-              (p as Map<String, dynamic>)['photo_reference'] as String?)
-          .whereType<String>()
-          .map((ref) => placesService.getPlacePhotoUrl(
-              photoReference: ref, maxWidth: 800))
-          .toList();
-
-      // Prepend Places API photos, then append any stored URLs not already in the list
-      for (final u in storedPhotos) {
-        if (!urls.contains(u)) urls.add(u);
-      }
-
-      if (mounted && urls.isNotEmpty) {
-        await showStopPhotoGallery(context,
-            title: title, imageUrls: urls);
-      } else if (mounted && storedPhotos.isNotEmpty) {
-        await showStopPhotoGallery(context,
-            title: title, imageUrls: storedPhotos);
-      }
-    } catch (_) {
-      if (mounted && storedPhotos.isNotEmpty) {
-        await showStopPhotoGallery(context,
-            title: title, imageUrls: storedPhotos);
-      }
+    if (mounted && urls.isNotEmpty) {
+      await showStopPhotoGallery(context, title: title, imageUrls: urls);
     }
   }
+
+  Future<List<String>> _lookUpStopPhotos(
+    String placeId,
+    String? stopId,
+    List<String> storedPhotos,
+  ) async {
+    final placesService = ref.read(placesServiceProvider);
+    final stopRepo = ref.read(stopRepositoryProvider);
+    // Outlives this State, so the saved photos still reach the stop list if
+    // the user leaves while they're being saved.
+    final container = ProviderScope.containerOf(context, listen: false);
+
+    var refs = _sessionPlacePhotoRefs[placeId];
+    final fetched = refs == null;
+    if (refs == null) {
+      // Looked up in an earlier session: its result is already on the stop.
+      if (stopId != null && await _photoLookupDone(stopId)) {
+        return storedPhotos;
+      }
+      try {
+        final details = await placesService.getPlaceDetails(
+          placeId: placeId,
+          fields: PlaceFields.photos,
+        );
+        refs = (details['photos'] as List<dynamic>? ?? const [])
+            .whereType<Map<dynamic, dynamic>>()
+            .map((p) => p['photo_reference'])
+            .whereType<String>()
+            .take(_galleryPhotoLimit)
+            .toList();
+        _sessionPlacePhotoRefs[placeId] = refs;
+      } catch (e) {
+        debugPrint('Stop photo lookup failed for $placeId: $e');
+        return storedPhotos;
+      }
+    }
+
+    // The same photo keeps its photo_reference whatever width it was
+    // stored at, so compare references rather than whole URLs.
+    final seen = storedPhotos.map(_photoReferenceOf).whereType<String>().toSet();
+    final merged = [...storedPhotos];
+    for (final photoRef in refs) {
+      if (merged.length >= _galleryPhotoLimit) break;
+      if (seen.add(photoRef)) {
+        merged.add(placesService.getPlacePhotoUrl(
+          photoReference: photoRef,
+          maxWidth: PlacePhotoUrls.large,
+        ));
+      }
+    }
+
+    // Saved once, right after the lookup. A save that failed (e.g. a
+    // view-only collaborator, whom RLS doesn't let update stops) isn't
+    // retried on every open; the session cache above covers this session.
+    // Once the stop holds the result (saved, or nothing new found), later
+    // sessions skip the lookup too.
+    if (fetched && stopId != null) {
+      if (merged.length > storedPhotos.length) {
+        try {
+          await stopRepo.setPhotoUrls(
+            stopId,
+            merged.map(PlacePhotoUrls.stripKey).toList(),
+          );
+          await _markPhotoLookupDone(stopId);
+          container.invalidate(tripStopsProvider(widget.tripId));
+        } catch (e) {
+          debugPrint('Could not save photos for stop $stopId: $e');
+        }
+      } else {
+        await _markPhotoLookupDone(stopId);
+      }
+    }
+    return merged;
+  }
+
+  /// canonicalize also maps the legacy `photoreference` spelling.
+  static String? _photoReferenceOf(String url) =>
+      PlacePhotoUrls.isPlacePhoto(url)
+          ? Uri.tryParse(PlacePhotoUrls.canonicalize(url))
+              ?.queryParameters['photo_reference']
+          : null;
 
   Future<void> _addNoteForStop(String title, String? stopId) async {
     final controller = TextEditingController();
@@ -164,20 +305,18 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     );
     controller.dispose();
 
-    if (result != null && result.isNotEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Note added to journal'),
-            behavior: SnackBarBehavior.floating,
-            action: SnackBarAction(
-              label: 'View',
-              onPressed: () =>
-                  context.push('/trip/${widget.tripId}/journal'),
-            ),
+    if (result != null && result.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Note added to journal'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () =>
+                context.push('/trip/${widget.tripId}/journal'),
           ),
-        );
-      }
+        ),
+      );
       ref.read(journalNotifierProvider.notifier).addNote(
             tripId: widget.tripId,
             content: result,
@@ -226,9 +365,17 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
       maxWidth: 1920,
       maxHeight: 1920,
       imageQuality: 85,
+      // Skips the photo-library metadata request on iOS. It does NOT strip
+      // EXIF (image_picker_android ignores it and copies GPS tags into the
+      // resized file): JournalRepository.uploadPhoto removes the metadata
+      // before the photo goes to the public bucket.
+      requestFullMetadata: false,
     );
 
-    if (image == null) return;
+    if (image == null || !mounted) return;
+    // Read before the await (this State's ref throws once it's disposed),
+    // so the upload still happens if the user leaves while it's read.
+    final journal = ref.read(journalNotifierProvider.notifier);
 
     try {
       final bytes = await image.readAsBytes();
@@ -249,7 +396,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
         );
       }
 
-      ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+      journal.addPhotoEntry(
             tripId: widget.tripId,
             bytes: bytes,
             fileName: fileName,
@@ -287,7 +434,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     String? stopId,
     bool removable,
   ) {
-    final title = (event['title'] as String? ?? 'Stop').trim();
+    final title = (event['title']?.toString() ?? 'Stop').trim();
     final canViewPhotos = photos.isNotEmpty || placeId != null;
     // Journal entries key off the saved stop's UUID. A timeline event with no
     // matching saved stop (stopId == null) logs a trip-level note instead.
@@ -326,7 +473,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                 title: const Text('View place photos'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  _openPhotoGallery(title, photos, placeId);
+                  _openPhotoGallery(title, photos, placeId, stopId);
                 },
               ),
             if (myEntryCount > 0)
@@ -358,55 +505,125 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     );
   }
 
-  /// Removes one event from the saved itinerary's timeline and persists it,
-  /// with an undo affordance. Used by swipe-to-remove on place cards.
+  /// Timeline event types that are places the trip visits (and can remove).
+  static const _placeTypes = {
+    'attraction',
+    'viewpoint',
+    'hidden_gem',
+    'photo_op',
+    'hotel',
+  };
+
+  /// Removes a place from the plan, with an undo affordance: drops its event
+  /// and the "Drive to" leg leading to it from the saved timeline, and
+  /// deselects its saved stop, which is what the map, drive mode, ETAs and
+  /// fee totals read.
   Future<void> _removeEvent(Trip trip, Map<String, dynamic> target) async {
     final itinerary = trip.aiItinerary;
     if (itinerary == null) return;
-    final timeline = (itinerary['timeline'] as List<dynamic>? ?? []);
+    final timeline = _jsonList(itinerary['timeline']);
+    final idx = timeline.indexWhere((e) => identical(e, target));
+    if (idx < 0) return;
 
-    final updatedTimeline =
-        timeline.where((e) => !identical(e, target)).toList();
-    if (updatedTimeline.length == timeline.length) return;
-
+    final previous = idx > 0 ? timeline[idx - 1] : null;
+    final removeFrom =
+        previous is Map && previous['type'] == 'drive' ? idx - 1 : idx;
+    final updatedTimeline = [...timeline]..removeRange(removeFrom, idx + 1);
     final updatedItinerary = {...itinerary, 'timeline': updatedTimeline};
-    final original = trip;
+
+    // Deselect the matching stop unless another place event left in the
+    // plan (e.g. the same hotel on another night) still visits it.
+    final stops = ref.read(tripStopsProvider(widget.tripId)).valueOrNull ??
+        const <Stop>[];
+    final stopId = _stopDataForEvent(target, stops).stopId;
+    final stillPlanned = stopId != null &&
+        updatedTimeline.whereType<Map<String, dynamic>>().any((e) =>
+            // A meal that echoes the stop's place_id also visits it (plan
+            // apply turns such meals into restaurant stops).
+            (_placeTypes.contains(e['type']) ||
+                (e['place_id']?.toString().trim() ?? '').isNotEmpty) &&
+            _stopDataForEvent(e, stops).stopId == stopId);
+    final deselectId = stopId != null &&
+            !stillPlanned &&
+            stops.any((s) => s.id == stopId && s.isSelected)
+        ? stopId
+        : null;
+
+    // The Undo action can run after this screen is gone, so it uses
+    // objects captured now instead of this State's ref.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final tripRepo = ref.read(tripDetailRepositoryProvider);
+    final stopRepo = ref.read(stopRepositoryProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    final errorColor = Theme.of(context).colorScheme.error;
+    void refreshPlan() {
+      container.invalidate(tripDetailProvider(widget.tripId));
+      container.invalidate(tripStopsProvider(widget.tripId));
+    }
 
     try {
-      await ref
-          .read(tripDetailRepositoryProvider)
-          .updateTrip(trip.copyWith(aiItinerary: updatedItinerary));
-      ref.invalidate(tripDetailProvider(widget.tripId));
-      if (!mounted) return;
-      final title = (target['title'] as String? ?? 'Stop');
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('Removed "$title" from your plan'),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () async {
-                await ref
-                    .read(tripDetailRepositoryProvider)
-                    .updateTrip(original);
-                ref.invalidate(tripDetailProvider(widget.tripId));
-              },
-            ),
-          ),
-        );
+      if (deselectId != null) {
+        await stopRepo.toggleStopSelection(deselectId, false);
+      }
+      try {
+        await tripRepo.updateItinerary(trip.id, updatedItinerary);
+      } catch (_) {
+        // Keep the stop and the plan in agreement.
+        if (deselectId != null) {
+          await stopRepo
+              .toggleStopSelection(deselectId, true)
+              .catchError((_) {});
+        }
+        rethrow;
+      }
     } catch (e) {
       debugPrint('Failed to remove plan event: $e');
+      refreshPlan();
       if (mounted) {
         context.showErrorToast('Could not update the plan. Please try again.');
       }
+      return;
     }
+    refreshPlan();
+
+    final title = target['title']?.toString() ?? 'Stop';
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed "$title" from your plan'),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              try {
+                await tripRepo.updateItinerary(trip.id, itinerary);
+                if (deselectId != null) {
+                  await stopRepo.toggleStopSelection(deselectId, true);
+                }
+              } catch (e) {
+                debugPrint('Failed to restore plan event: $e');
+                messenger.showSnackBar(SnackBar(
+                  content: Text('Could not restore "$title". Please try again.'),
+                  backgroundColor: errorColor,
+                ));
+              } finally {
+                refreshPlan();
+              }
+            },
+          ),
+        ),
+      );
   }
 
   Future<void> _applyPlan(Trip trip) async {
     final itinerary = trip.aiItinerary;
     if (itinerary == null) return;
 
+    // The save can take seconds and the user may leave meanwhile. The
+    // container outlives this State, so the stops it writes still reach the
+    // trip detail, map, drive mode and home (this State's ref would throw).
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _isApplying = true);
 
     try {
@@ -414,18 +631,15 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             trip: trip,
             itinerary: itinerary,
           );
-      ref.invalidate(tripStopsProvider(widget.tripId));
-      ref.invalidate(tripPlanningProvider(widget.tripId));
-      ref.invalidate(recentTripsProvider);
+      container.invalidate(tripStopsProvider(widget.tripId));
+      container.invalidate(tripPlanningProvider(widget.tripId));
+      container.invalidate(recentTripsProvider);
 
-      if (mounted) {
-        if (!result.alreadySaved) {
-          context.push('/trip/${widget.tripId}/map');
-        } else {
-          context.showInfoToast('Route already saved — opening map.');
-          context.push('/trip/${widget.tripId}/map');
-        }
+      if (!mounted) return;
+      if (result.alreadySaved) {
+        context.showInfoToast('Route already saved — opening map.');
       }
+      context.push('/trip/${widget.tripId}/map');
     } catch (e) {
       debugPrint('Failed to apply saved plan for trip ${widget.tripId}: $e');
       if (mounted) {
@@ -434,6 +648,108 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     } finally {
       if (mounted) setState(() => _isApplying = false);
     }
+  }
+
+  /// Reports this AI-generated itinerary for moderation, with a snapshot of
+  /// what the user saw (the saved plan can change afterwards).
+  Future<void> _reportItinerary(Trip trip) async {
+    final itinerary = trip.aiItinerary;
+    if (itinerary == null) return;
+    const reasons = [
+      'Inappropriate or offensive',
+      'Inaccurate or misleading',
+      'Unsafe or dangerous advice',
+      'Other',
+    ];
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+              child: Text(
+                'Report this plan',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                'This itinerary was generated by AI. Our team will review '
+                'it.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ),
+            for (final r in reasons)
+              ListTile(title: Text(r), onTap: () => Navigator.pop(ctx, r)),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (reason == null || !mounted) return;
+    try {
+      await ref.read(planTemplateRepositoryProvider).reportAiContent(
+            kind: 'itinerary',
+            subject: trip.id,
+            content: _reportSnapshot(itinerary),
+            reason: reason,
+          );
+      if (mounted) {
+        context.showSuccessToast('Thanks — our team will take a look');
+      }
+    } catch (e) {
+      debugPrint('Itinerary report failed for trip ${trip.id}: $e');
+      if (mounted) {
+        context.showErrorToast("Couldn't send your report. Please try again.");
+      }
+    }
+  }
+
+  /// Compact-JSON budget for a report. report_ai_content rejects content
+  /// whose `jsonb::text` exceeds 65,536 bytes, and Postgres prints jsonb with
+  /// a space after every `:` and `,` (one extra byte each), so the stored
+  /// text is larger than the compact JSON measured here. 45,000 compact bytes
+  /// leaves ~45% headroom for that.
+  static const _reportMaxBytes = 45000;
+
+  /// What the report stores: the plan's label, summary and events, trimmed
+  /// to stay under report_ai_content's 64 KB limit.
+  static Map<String, dynamic> _reportSnapshot(Map<String, dynamic> itinerary) {
+    final timeline = _jsonList(itinerary['timeline']);
+    final eventsKey = timeline.isNotEmpty ? 'timeline' : 'stops';
+    var events = timeline.isNotEmpty ? timeline : _jsonList(itinerary['stops']);
+    String? capped(Object? value, int maxChars) {
+      final s = value?.toString();
+      if (s == null || s.length <= maxChars) return s;
+      // Don't split a surrogate pair.
+      final end = (s.codeUnitAt(maxChars - 1) & 0xFC00) == 0xD800
+          ? maxChars - 1
+          : maxChars;
+      return s.substring(0, end);
+    }
+
+    // Capped so an oversized model string can't push the report over the
+    // limit on its own (the loop below only trims events).
+    final label = capped(itinerary['route_label'], 300);
+    final summary = capped(itinerary['route_summary'], 4000);
+    Map<String, dynamic> snapshot() => {
+          'route_label': label,
+          'route_summary': summary,
+          eventsKey: events,
+        };
+    while (events.isNotEmpty &&
+        utf8.encode(jsonEncode(snapshot())).length > _reportMaxBytes) {
+      events = events.sublist(0, events.length * 3 ~/ 4);
+    }
+    return snapshot();
   }
 
   @override
@@ -498,6 +814,22 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               icon: const Icon(Icons.campaign_outlined),
               tooltip: 'Share to Trending',
             ),
+            // Play's AI-generated content policy: AI output must be
+            // reportable from where it is shown.
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (_) => _reportItinerary(tripAsync.value!),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'report',
+                  child: ListTile(
+                    leading: Icon(Icons.flag_outlined),
+                    title: Text('Report AI content'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ],
+            ),
           ],
         ],
       ),
@@ -514,50 +846,47 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             return _EmptyState(tripId: widget.tripId);
           }
 
-          final timeline = itinerary['timeline'] as List<dynamic>? ?? [];
-          final summary = itinerary['route_summary'] as String?;
-          final totalDist = itinerary['total_distance_km'] as num?;
-          final totalTripHrs = itinerary['total_trip_hours'] as num?;
-          final totalCost = itinerary['total_cost_estimate'] as num?;
+          final timeline = _jsonList(itinerary['timeline']);
+          final summary = itinerary['route_summary']?.toString();
+          final totalDist = _jsonNum(itinerary['total_distance_km']);
+          final totalTripHrs = _jsonNum(itinerary['total_trip_hours']);
+          final totalCost = _jsonNum(itinerary['total_cost_estimate']);
           final isPlanSaved = ref.watch(planApplicationServiceProvider).isItineraryApplied(
                 itinerary: itinerary,
                 stops: allStops,
               );
 
           // Fallback for old-format plans
-          final legacyStops = itinerary['stops'] as List<dynamic>? ?? [];
+          final legacyStops = _jsonList(itinerary['stops'])
+              .whereType<Map<String, dynamic>>()
+              .toList();
           if (timeline.isEmpty && legacyStops.isEmpty) {
             return _EmptyState(tripId: widget.tripId);
           }
 
           final tripCurrency = trip.currency ?? profileCurrency;
 
-          const placeTypes = {
-            'attraction',
-            'viewpoint',
-            'hidden_gem',
-            'photo_op',
-            'hotel',
-          };
           final points = <PlanMapPoint>[];
           for (final raw in timeline) {
             if (raw is! Map) continue;
-            if (!placeTypes.contains(raw['type'])) continue;
-            final lat = (raw['lat'] as num?)?.toDouble();
-            final lng = (raw['lng'] as num?)?.toDouble();
+            if (!_placeTypes.contains(raw['type'])) continue;
+            final lat = _jsonNum(raw['lat'])?.toDouble();
+            final lng = _jsonNum(raw['lng'])?.toDouble();
             if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
             points.add(PlanMapPoint(
               lat: lat,
               lng: lng,
-              isHiddenGem: raw['is_hidden_gem'] as bool? ?? false,
+              isHiddenGem: _jsonBool(raw['is_hidden_gem']),
             ));
           }
 
-          final prosCons = itinerary['pros_cons'] as Map<String, dynamic>?;
-          final pros = (prosCons?['pros'] as List<dynamic>?)?.cast<String>() ?? const [];
-          final cons = (prosCons?['cons'] as List<dynamic>?)?.cast<String>() ?? const [];
-          final warnings = (itinerary['warnings'] as List<dynamic>?)?.cast<String>() ?? const [];
-          final proTips = (itinerary['pro_tips'] as List<dynamic>?)?.cast<String>() ?? const [];
+          final prosCons = itinerary['pros_cons'];
+          final pros =
+              _jsonStrings(prosCons is Map ? prosCons['pros'] : null);
+          final cons =
+              _jsonStrings(prosCons is Map ? prosCons['cons'] : null);
+          final warnings = _jsonStrings(itinerary['warnings']);
+          final proTips = _jsonStrings(itinerary['pro_tips']);
 
           final overview = _PlanOverviewHeader(
             totalDist: totalDist,
@@ -611,9 +940,15 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
             onReplanFromHere: () {
               final selected = allStops.where((s) => s.isSelected).toList();
               if (userPos == null || selected.isEmpty) return;
-              final vehicle = ref.read(vehiclesProvider).valueOrNull?.isNotEmpty == true
-                  ? ref.read(vehiclesProvider).value!.first
-                  : null;
+              // The trip's own vehicle (mileage, tank size), not whichever
+              // vehicle happens to be first in the garage.
+              final vehicle = trip.vehicleId == null
+                  ? null
+                  : ref
+                      .read(vehiclesProvider)
+                      .valueOrNull
+                      ?.where((v) => v.id == trip.vehicleId)
+                      .firstOrNull;
               ref.read(replanProvider(widget.tripId).notifier).replan(
                     trip: trip,
                     remainingStops: selected,
@@ -625,8 +960,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
 
           if (timeline.isNotEmpty) {
             return _DayGroupedTimeline(
-              timeline: timeline.cast<Map<String, dynamic>>(),
-              recommendedDays: itinerary['recommended_days'] as int? ?? 1,
+              timeline: timeline.whereType<Map<String, dynamic>>().toList(),
+              recommendedDays: _jsonInt(itinerary['recommended_days']) ?? 1,
               topContent: overview,
               bottomContent: cautions,
               footer: actions,
@@ -634,7 +969,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               profileCurrencyCode: profileCurrency,
               onMoreFor: (event) {
                 final data = _stopDataForEvent(event, allStops);
-                final removable = placeTypes.contains(event['type']);
+                final removable = _placeTypes.contains(event['type']);
                 final hasPhotos =
                     data.photos.isNotEmpty || data.placeId != null;
                 if (!hasPhotos && !removable) return null;
@@ -664,7 +999,7 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
                   ),
                 );
               }
-              final stop = legacyStops[index - 1] as Map<String, dynamic>;
+              final stop = legacyStops[index - 1];
               return _LegacyTimelineItem(
                 stop: stop,
                 index: index - 1,
@@ -1124,12 +1459,12 @@ class _LegacyTimelineItem extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    final name = stop['name'] as String? ?? 'Stop ${index + 1}';
-    final duration = stop['duration_minutes'] as int?;
-    final fee = (stop['entry_fee'] as num?)?.toDouble() ?? 0;
-    final time = stop['time'] as String?;
-    final notes = stop['notes'] as String?;
-    final category = stop['category'] as String?;
+    final name = stop['name']?.toString() ?? 'Stop ${index + 1}';
+    final duration = _jsonInt(stop['duration_minutes']);
+    final fee = _jsonNum(stop['entry_fee'])?.toDouble() ?? 0;
+    final time = stop['time']?.toString();
+    final notes = stop['notes']?.toString();
+    final category = stop['category']?.toString();
 
     return IntrinsicHeight(
       child: Row(
@@ -1541,7 +1876,8 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
     final grouped = <int, List<_DayEvent>>{};
     for (var i = 0; i < widget.timeline.length; i++) {
       final event = widget.timeline[i];
-      final day = event['day'] as int? ?? 1;
+      // Model output: "day" may arrive as 2.0 or "2".
+      final day = _jsonInt(event['day']) ?? 1;
       grouped.putIfAbsent(day, () => []).add(_DayEvent(event: event, globalIndex: i));
     }
 
@@ -1600,17 +1936,17 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
             final globalIdx = item.globalIndex;
             final event = item.event;
             final card = PlanTimelineCard(
-              time: event['time'] as String? ?? '',
-              endTime: event['end_time'] as String?,
-              title: event['title'] as String? ?? '',
-              subtitle: event['subtitle'] as String?,
-              type: event['type'] as String? ?? '',
-              durationMinutes: event['duration_minutes'] as num?,
-              distanceKm: event['distance_km'] as num?,
-              costEstimate: event['cost_estimate'] as num?,
-              roadInfo: event['road_info'] as String?,
-              tip: event['tip'] as String?,
-              isHiddenGem: event['is_hidden_gem'] as bool? ?? false,
+              time: event['time']?.toString() ?? '',
+              endTime: event['end_time']?.toString(),
+              title: event['title']?.toString() ?? '',
+              subtitle: event['subtitle']?.toString(),
+              type: event['type']?.toString() ?? '',
+              durationMinutes: _jsonNum(event['duration_minutes']),
+              distanceKm: _jsonNum(event['distance_km']),
+              costEstimate: _jsonNum(event['cost_estimate']),
+              roadInfo: event['road_info']?.toString(),
+              tip: event['tip']?.toString(),
+              isHiddenGem: _jsonBool(event['is_hidden_gem']),
               onMore: widget.onMoreFor(event),
               moreIcon: widget.moreIconFor(event),
               isFirst: globalIdx == 0,

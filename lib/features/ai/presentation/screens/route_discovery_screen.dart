@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:travelino/core/services/palette_cache_service.dart';
@@ -11,12 +12,14 @@ import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/constants/map_styles.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
-import 'package:travelino/features/trip/data/trip_detail_repository.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
@@ -45,9 +48,19 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   final _sheetController = DraggableScrollableController();
   final _showScrollToTop = ValueNotifier<bool>(false);
   GoogleMapController? _mapController;
+  // What the camera was last fitted to (result instance, route, radius).
+  // Rebuilds from search/toggles/radius drags must not re-fit and throw
+  // away the user's zoom.
+  Object? _lastFitKey;
   // Local mutable copy of the trip — lets the capacity-warning sheet bump
   // the duration in place without bouncing the user back to preferences.
   late Trip _trip = widget.trip;
+  // Last trip length known to be stored; the stepper only edits [_trip]
+  // locally and the new value is written once when the sheet closes.
+  late int? _savedDurationDays = widget.trip.durationDays;
+  // The trip-length write in flight and the value it writes. Closing the
+  // sheet and "Proceed" both commit, at nearly the same moment.
+  ({int days, Future<bool> result})? _tripDaysWrite;
 
   // Radius for the discovery circle (single-destination trips only).
   // _pendingRadiusKm is what the circle visually shows; _activeRadiusKm is
@@ -77,14 +90,18 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startDiscovery());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startDiscovery();
+    });
   }
 
   @override
   void dispose() {
-    ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
-    ref.read(routeDiscoveryProvider(widget.trip.id).notifier).clear();
+    // No `ref` here (it throws once the element is unmounted). The discovery
+    // providers are autoDispose, so they reset — and any in-flight run is
+    // cancelled — as soon as this screen stops listening.
     _mapController?.dispose();
+    _sheetController.dispose();
     _showScrollToTop.dispose();
     super.dispose();
   }
@@ -107,9 +124,21 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     return r * 2 * math.atan2(math.sqrt(x), math.sqrt(1 - x));
   }
 
-  void _fitBounds(RouteDiscoveryResult result, int index) {
-    if (_mapController == null || result.routes.isEmpty) return;
+  /// Fits the camera only when what it should frame changed: a new result,
+  /// another route, or a new active radius.
+  void _maybeFitBounds(RouteDiscoveryResult result, int index) {
+    if (_mapController == null) return;
+    final key = (result, index, _activeRadiusKm);
+    if (key == _lastFitKey) return;
+    _lastFitKey = key;
+    _fitBounds(result, index);
+  }
 
+  Future<void> _fitBounds(RouteDiscoveryResult result, int index) async {
+    final controller = _mapController;
+    if (controller == null || result.routes.isEmpty) return;
+
+    CameraUpdate? update;
     if (_isSingleDestination) {
       final center = LatLng(widget.trip.startLat, widget.trip.startLng);
       final double span = _activeRadiusKm * 1.25; // 25 % margin beyond circle
@@ -117,44 +146,48 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
       final double latRad = center.latitude * math.pi / 180.0;
       final double lngDelta = span / (111.0 * math.cos(latRad));
 
-      _mapController!.animateCamera(
-        CameraUpdate.newLatLngBounds(
-          LatLngBounds(
-            southwest: LatLng(center.latitude - latDelta, center.longitude - lngDelta),
-            northeast: LatLng(center.latitude + latDelta, center.longitude + lngDelta),
-          ),
-          40, // padding
+      update = CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(center.latitude - latDelta, center.longitude - lngDelta),
+          northeast: LatLng(center.latitude + latDelta, center.longitude + lngDelta),
         ),
+        40, // padding
       );
-      return;
+    } else {
+      final idx = index.clamp(0, result.routes.length - 1);
+      final route = result.routes[idx];
+      if (route.polylinePoints.isEmpty) return;
+
+      double? n, s, e, w;
+      for (final p in route.polylinePoints) {
+        if (n == null || p.latitude > n) n = p.latitude;
+        if (s == null || p.latitude < s) s = p.latitude;
+        if (e == null || p.longitude > e) e = p.longitude;
+        if (w == null || p.longitude < w) w = p.longitude;
+      }
+      if (n == null || s == null || e == null || w == null) return;
+      update = CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(s, w),
+          northeast: LatLng(n, e),
+        ),
+        80,
+      );
     }
 
-    final idx = index.clamp(0, result.routes.length - 1);
-    final route = result.routes[idx];
-    if (route.polylinePoints.isEmpty) return;
-
-    double? n, s, e, w;
-    for (final p in route.polylinePoints) {
-      if (n == null || p.latitude > n) n = p.latitude;
-      if (s == null || p.latitude < s) s = p.latitude;
-      if (e == null || p.longitude > e) e = p.longitude;
-      if (w == null || p.longitude < w) w = p.longitude;
-    }
-
-    if (n != null && s != null && e != null && w != null) {
-      _mapController!.animateCamera(
-        CameraUpdate.newLatLngBounds(
-          LatLngBounds(
-            southwest: LatLng(s, w),
-            northeast: LatLng(n, e),
-          ),
-          80,
-        ),
-      );
+    try {
+      await controller.animateCamera(update);
+    } catch (e) {
+      // The map may have been torn down (e.g. Rediscover swapped in the
+      // loading view) before this ran.
+      debugPrint('[RouteDiscovery] fitBounds skipped: $e');
     }
   }
 
   void _startDiscovery() {
+    // The loading view replaces the map, which disposes its controller.
+    _mapController = null;
+    _lastFitKey = null;
     setState(() => _activeRadiusKm = _pendingRadiusKm);
     ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces([]);
     ref.read(selectedRouteIndexProvider(widget.trip.id).notifier).state = 0;
@@ -175,23 +208,64 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   List<DiscoveredPlace> _existingStopsAsPlaces() {
     // Waypoints the user already added on the previous screen are pre-selected
     // — they explicitly chose those. Discovered suggestions start deselected.
+    // They carry their real Google place_id (so details, photos and plan
+    // apply work) and the hours / photo already stored on the stop; stops
+    // without a Google id get a local key that is never sent to Places.
+    final seenPlaceIds = <String>{};
     return widget.stops
         .where((s) => s.isSelected)
+        // The same place added twice would share a selection key / Hero tag.
+        .where((s) => !isGooglePlaceId(s.placeId) || seenPlaceIds.add(s.placeId!))
         .map(
           (s) => DiscoveredPlace(
-            placeId: 'existing_${s.id}',
+            placeId: isGooglePlaceId(s.placeId)
+                ? s.placeId!
+                : '$existingStopPlaceIdPrefix${s.id}',
             name: s.name,
             lat: s.lat,
             lng: s.lng,
             category: s.category,
             rating: s.averageRating,
             userRatingsTotal: s.reviewCount,
+            photoReference: _photoReferenceOf(s),
+            openingHoursText: _weekdayTextOf(s),
             onRouteIndices: [0, 1, 2],
             distanceFromRouteKm: 0,
             isSelected: true,
           ),
         )
         .toList();
+  }
+
+  /// The photo_reference inside a stop's stored Place Photo URL, if any.
+  /// Canonicalized first: older rows may spell it `photoreference`.
+  static String? _photoReferenceOf(Stop s) {
+    for (final url in s.photoUrls) {
+      if (!PlacePhotoUrls.isPlacePhoto(url)) continue;
+      final ref = Uri.tryParse(PlacePhotoUrls.canonicalize(url))
+          ?.queryParameters['photo_reference'];
+      if (ref != null && ref.isNotEmpty) return ref;
+    }
+    return null;
+  }
+
+  static List<String>? _weekdayTextOf(Stop s) {
+    final text = s.openingHours?['weekday_text'];
+    if (text is! List || text.isEmpty) return null;
+    return text.map((e) => e.toString()).toList();
+  }
+
+  /// Selection list for a fresh result: the user's own stops first, then
+  /// the discovered places (minus any that duplicate one of those stops).
+  /// Seeded even when discovery found nothing, so existing stops stay
+  /// visible and selectable.
+  List<DiscoveredPlace> _seedPlaces(RouteDiscoveryResult result) {
+    final existing = _existingStopsAsPlaces();
+    final existingIds = existing.map((p) => p.placeId).toSet();
+    return [
+      ...existing,
+      ...result.places.where((p) => !existingIds.contains(p.placeId)),
+    ];
   }
 
   Set<Polyline> _buildPolylines(RouteDiscoveryResult result, int selectedIdx) {
@@ -292,6 +366,7 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     return hues[index % hues.length];
   }
 
+  /// [places] must already be filtered to the selected route.
   int _estimateDays(List<DiscoveredPlace> places, RouteOption route) {
     final selectedCount = places.where((p) => p.isSelected).length;
     const avgStopMinutes = 45;
@@ -326,7 +401,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
         onProceed: onProceed,
         onDaysChange: _updateTripDays,
       ),
-    );
+    // One write per sheet session (however it is closed), not one per tap.
+    ).whenComplete(_commitTripDays);
   }
 
   void _navigateToGenerator(
@@ -347,17 +423,83 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     }
   }
 
-  Future<void> _updateTripDays(int newDays) async {
+  /// Stepper callback: updates the local trip only. The value is persisted
+  /// by [_commitTripDays] when the capacity sheet closes.
+  void _updateTripDays(int newDays) {
     final clamped = newDays.clamp(1, 30);
     if (clamped == _trip.durationDays) return;
-    final updated = _trip.copyWith(durationDays: clamped);
-    setState(() => _trip = updated);
-    try {
-      await ref.read(tripDetailRepositoryProvider).updateTrip(updated);
-    } catch (e) {
-      if (!mounted) return;
-      context.showErrorToast('Couldn\'t save the new trip length. Try again.');
+    setState(() => _trip = _trip.copyWith(durationDays: clamped));
+  }
+
+  /// Stores a changed trip length. Returns false if it could not be saved
+  /// (the local value is then rolled back). A call made while a write is in
+  /// flight waits for it and shares its result, unless the length changed
+  /// again meanwhile, so two writes never race.
+  Future<bool> _commitTripDays() async {
+    final inflight = _tripDaysWrite;
+    if (inflight != null) {
+      final ok = await inflight.result;
+      if (!ok || _trip.durationDays == inflight.days) return ok;
+      // It has completed: don't wait on it again.
+      if (identical(_tripDaysWrite, inflight)) _tripDaysWrite = null;
+      return _commitTripDays();
     }
+    final days = _trip.durationDays;
+    if (days == null || days == _savedDurationDays) return true;
+    if (!mounted) return false;
+    final result = _writeTripDays(days);
+    _tripDaysWrite = (days: days, result: result);
+    try {
+      return await result;
+    } finally {
+      if (identical(_tripDaysWrite?.result, result)) _tripDaysWrite = null;
+    }
+  }
+
+  /// Writes ONLY `duration_days`. Saving the whole [_trip] snapshot (taken
+  /// from the router extra) would revert ai_itinerary, status, budget and
+  /// collaborator edits made since it was taken. [_savedDurationDays] moves
+  /// only once the row was actually updated.
+  Future<bool> _writeTripDays(int days) async {
+    final saved = _savedDurationDays;
+    final tripId = _trip.id;
+    // Captured up front so the invalidations still run if the user has
+    // navigated away by the time the write lands.
+    final container = ProviderScope.containerOf(context, listen: false);
+    var noRow = false;
+    try {
+      final rows = await container
+          .read(supabaseClientProvider)
+          .from('trips')
+          .update({
+            'duration_days': days,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', tripId)
+          .select('id');
+      // No row: RLS (a viewer collaborator) or a deleted trip.
+      noRow = rows.isEmpty;
+      if (!noRow) {
+        _savedDurationDays = days;
+        container.invalidate(tripDetailProvider(tripId));
+        container.invalidate(recentTripsProvider);
+        return true;
+      }
+      debugPrint('[RouteDiscovery] trip length not saved: no row updated');
+    } catch (e) {
+      debugPrint('[RouteDiscovery] saving trip length failed: $e');
+    }
+    if (!mounted) return false;
+    // Roll back unless the user has changed it again meanwhile.
+    if (saved != null && _trip.durationDays == days) {
+      setState(() => _trip = _trip.copyWith(durationDays: saved));
+    }
+    context.showErrorToast(
+      noRow
+          ? 'You can\'t change the length of this trip.'
+          : 'Couldn\'t save the new trip length. Try again.',
+    );
+    return false;
   }
 
   @override
@@ -368,6 +510,17 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
     final discoveryState = ref.watch(routeDiscoveryProvider(widget.trip.id));
     final selectedRouteIdx = ref.watch(selectedRouteIndexProvider(widget.trip.id));
     final places = ref.watch(selectedPlacesProvider(widget.trip.id));
+
+    // Reseed the selection whenever a NEW result lands (including an empty
+    // one), so the list, markers and generator input always come from the
+    // same run as the polylines. Stale runs never emit (see the notifier).
+    ref.listen(routeDiscoveryProvider(widget.trip.id), (prev, next) {
+      final result = next.valueOrNull;
+      if (result == null || identical(result, prev?.valueOrNull)) return;
+      ref
+          .read(selectedPlacesProvider(widget.trip.id).notifier)
+          .setPlaces(_seedPlaces(result));
+    });
 
     return Scaffold(
       body: discoveryState.when(
@@ -388,21 +541,28 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          // Auto-zoom to route when data arrives or route changes
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _fitBounds(result, selectedRouteIdx);
-          });
-
-          if (places.isEmpty && result.places.isNotEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              final existingPlaces = _existingStopsAsPlaces();
-              final combined = [...existingPlaces, ...result.places];
-              ref.read(selectedPlacesProvider(widget.trip.id).notifier).setPlaces(combined);
-            });
+          // Directions found no route at all: nothing to show on the map or
+          // fit to, so offer a retry instead of an empty sheet.
+          if (result.routes.isEmpty) {
+            return _ErrorView(
+              theme: theme,
+              colorScheme: colorScheme,
+              error: 'We couldn\'t find a route between your start and end '
+                  'points. Check your connection and try again.',
+              onRetry: _startDiscovery,
+              onBack: () => context.pop(),
+            );
           }
 
-          final displayPlaces = places.isNotEmpty ? places : result.places;
+          // Auto-zoom when the result, route or active radius changes —
+          // not on every rebuild (search, toggles, radius drag).
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _maybeFitBounds(result, selectedRouteIdx);
+          });
+
+          // Seeded by the ref.listen above as soon as the result arrives.
+          final displayPlaces = places;
+          final nothingDiscovered = result.places.isEmpty;
 
           final filteredPlaces = displayPlaces.where((p) {
             if (_showLocalSpots && !p.isLocal) return false;
@@ -448,8 +608,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   result.routes.length - 1,
                 )]
               : null;
+          // Count only selections on the selected route — the same set the
+          // header count and the generator use.
           final estDays = selectedRoute != null
-              ? _estimateDays(displayPlaces, selectedRoute)
+              ? _estimateDays(unifiedOnRoute, selectedRoute)
               : 1;
           final exceedsTrip =
               _trip.durationDays != null &&
@@ -471,7 +633,8 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                   ),
                   onMapCreated: (ctl) {
                     _mapController = ctl;
-                    _fitBounds(result, selectedRouteIdx);
+                    _lastFitKey = null;
+                    _maybeFitBounds(result, selectedRouteIdx);
                   },
                   style: MapStyles.retroPaper,
                   polylines: _buildPolylines(result, selectedRouteIdx),
@@ -757,12 +920,25 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Try a different route or filter',
+                                    nothingDiscovered
+                                        ? 'We couldn\'t find suggestions this time'
+                                        : 'Try a different route or filter',
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: colorScheme.onSurfaceVariant
                                           .withAlpha(120),
                                     ),
                                   ),
+                                  // Discovery came back empty (e.g. every
+                                  // search failed): give road trips a way to
+                                  // retry instead of a dead end.
+                                  if (nothingDiscovered) ...[
+                                    const SizedBox(height: 12),
+                                    TextButton.icon(
+                                      onPressed: _startDiscovery,
+                                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                                      label: const Text('Search again'),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -886,8 +1062,12 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                               estDays: estDays,
                               tripDays: _trip.durationDays!,
                               selectedCount: selected.length,
-                              onProceed: () {
+                              onProceed: () async {
                                 Navigator.of(context).pop();
+                                // Store a changed trip length first, so the
+                                // plan is never generated for a length that
+                                // was not saved.
+                                if (!await _commitTripDays()) return;
                                 _navigateToGenerator(result, selected, selectedRouteIdx);
                               },
                             );
@@ -1116,11 +1296,14 @@ class _DiscoveryBackdropState extends ConsumerState<_DiscoveryBackdrop> {
         .where((p) => p.photoReference != null)
         .toList()
       ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+    // The same canonical URL the rail and the result cards use, so it costs
+    // no extra (billed) Place Photo request. Decoded small: it's a
+    // 16 %-opacity backdrop.
     final urls = ranked
         .take(12)
         .map((p) => service.getPlacePhotoUrl(
               photoReference: p.photoReference!,
-              maxWidth: 800,
+              maxWidth: PlacePhotoUrls.small,
             ))
         .toList();
     for (final url in urls) {
@@ -1157,6 +1340,7 @@ class _DiscoveryBackdropState extends ConsumerState<_DiscoveryBackdrop> {
                     child: CachedNetworkImage(
                       imageUrl: url,
                       fit: BoxFit.cover,
+                      memCacheWidth: PlacePhotoUrls.small,
                       fadeInDuration: _fade,
                       errorWidget: (_, _, _) => const SizedBox.shrink(),
                     ),
@@ -1743,7 +1927,9 @@ class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
     final photoUrl = p.photoReference != null
         ? widget.placesService.getPlacePhotoUrl(
             photoReference: p.photoReference!,
-            maxWidth: 280,
+            // Same canonical URL as the result cards → one download per
+            // photo; decoded at the card's size below.
+            maxWidth: PlacePhotoUrls.small,
           )
         : null;
     final categoryIcon = _iconForCategory(p.category);
@@ -1782,6 +1968,9 @@ class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
                       CachedNetworkImage(
                         imageUrl: photoUrl,
                         fit: BoxFit.cover,
+                        memCacheWidth:
+                            (152 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         placeholder: (_, _) => _PhotoFallback(
                           icon: categoryIcon,
                           color: cs.primary,
@@ -3018,17 +3207,25 @@ class _PlaceCardState extends State<_PlaceCard> {
     }
   }
 
-  Future<void> _updatePalette() async {
-    if (widget.place.photoReference == null) return;
+  /// The one photo URL this card uses — for the image AND the palette — the
+  /// canonical URL (same as the loading rail / detail sheet), so each place
+  /// photo is downloaded and billed once.
+  String? get _photoUrl {
+    final photoRef = widget.place.photoReference;
+    if (photoRef == null || photoRef.isEmpty) return null;
+    return PlacePhotoUrls.build(photoRef, maxWidth: PlacePhotoUrls.small);
+  }
 
-    final imageUrl = PlacesService().getPlacePhotoUrl(
-      photoReference: widget.place.photoReference!,
-      maxWidth: 100, // Small for fast processing
-    );
+  Future<void> _updatePalette() async {
+    final imageUrl = _photoUrl;
+    if (imageUrl == null) return;
 
     try {
+      // PaletteGenerator quantizes every pixel it is given, on the UI
+      // isolate; decode a 100 px copy instead of the full 800 px photo. Same
+      // URL, so still one download and one disk-cache entry.
       final palette = await PaletteCacheService().getPalette(
-        NetworkImage(imageUrl),
+        ResizeImage(CachedNetworkImageProvider(imageUrl), width: 100),
         widget.place.placeId,
       );
 
@@ -3083,14 +3280,10 @@ class _PlaceCardState extends State<_PlaceCard> {
                     child: SizedBox(
                       height: 125,
                       width: double.infinity,
-                      child: widget.place.photoReference != null
+                      child: _photoUrl != null
                           ? CachedNetworkImage(
-                              imageUrl: PlacesService().getPlacePhotoUrl(
-                                photoReference: widget.place.photoReference ?? '',
-                                maxWidth: 600,
-                              ),
+                              imageUrl: _photoUrl!,
                               fit: BoxFit.cover,
-                              memCacheWidth: 600,
                               placeholder: (_, _) => _HeroPlaceholder(cs: cs),
                               errorWidget: (_, _, _) => _HeroPlaceholder(cs: cs),
                             )

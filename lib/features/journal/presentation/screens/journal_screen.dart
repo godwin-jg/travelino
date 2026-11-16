@@ -4,12 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
+import 'package:travelino/features/collaboration/presentation/providers/collaboration_providers.dart';
+import 'package:travelino/features/journal/data/journal_ai_reports.dart';
+import 'package:travelino/features/journal/data/journal_repository.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/features/journal/presentation/widgets/report_ai_text.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/journal_entry.dart';
 import 'package:travelino/features/journal/presentation/widgets/journal_entry_tile.dart';
 import 'package:travelino/features/journal/presentation/widgets/photo_capture_button.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
-import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 
 class JournalScreen extends ConsumerStatefulWidget {
   const JournalScreen({super.key, required this.tripId, this.focusStopId});
@@ -26,6 +31,10 @@ class JournalScreen extends ConsumerStatefulWidget {
 
 class _JournalScreenState extends ConsumerState<JournalScreen> {
   Timer? _proximityTimer;
+
+  /// Entries with an AI summary request in flight, so repeated taps don't
+  /// fire parallel Gemini calls.
+  final Set<String> _summarizing = {};
 
   @override
   void initState() {
@@ -302,15 +311,44 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             );
       } catch (e) {
         if (mounted) {
+          final message = e is JournalEntryNotDeletedException ||
+                  e is JournalPhotoNotRemovedException
+              ? e.toString()
+              : 'Could not delete entry. Please try again.';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Could not delete entry: $e'),
+              content: Text(message),
               behavior: SnackBarBehavior.floating,
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
           );
         }
       }
+    }
+  }
+
+  Future<void> _generateSummary(JournalEntry entry) async {
+    if (!_summarizing.add(entry.id)) return;
+    setState(() {});
+    try {
+      await ref.read(journalNotifierProvider.notifier).generateSummaryForEntry(
+            tripId: widget.tripId,
+            entry: entry,
+          );
+    } catch (e) {
+      debugPrint('AI summary failed for entry ${entry.id}: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Could not generate a summary. Please try again.'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      _summarizing.remove(entry.id);
+      if (mounted) setState(() {});
     }
   }
 
@@ -341,6 +379,22 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   Widget build(BuildContext context) {
     final entriesAsync = ref.watch(journalEntriesProvider(widget.tripId));
     final journalState = ref.watch(journalNotifierProvider);
+    final currentUserId = ref.watch(currentUserProvider.select((u) => u?.id));
+    final tripOwnerId = ref.watch(
+      tripDetailProvider(widget.tripId).select((t) => t.valueOrNull?.userId),
+    );
+    final isTripOwner = currentUserId != null && tripOwnerId == currentUserId;
+    // The user's collaborator role (null for the owner, or while loading).
+    final myRole = isTripOwner || currentUserId == null
+        ? null
+        : ref.watch(
+            collaboratorsProvider(widget.tripId).select(
+              (c) => c.valueOrNull
+                  ?.where((m) => m.userId == currentUserId)
+                  .firstOrNull
+                  ?.role,
+            ),
+          );
     final theme = Theme.of(context);
     final isFiltered = widget.focusStopId != null;
 
@@ -443,23 +497,48 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                             .firstOrNull
                             ?.name;
 
+                    // Still saving: no server row to act on yet.
+                    final saved = !isUnsavedJournalEntry(entry);
+                    // Authors can delete their entries; the trip owner can
+                    // also moderate collaborators' entries.
+                    final isAuthor = currentUserId != null &&
+                        entry.userId == currentUserId;
+                    final canDelete = saved && (isAuthor || isTripOwner);
+                    // Mirrors journal_member_update (migration 024): the
+                    // owner edits any entry, editors only their own. Viewers
+                    // can't edit, so don't offer it (an AI summary would be
+                    // paid for, then rejected). Role unknown yet: let authors
+                    // try; the server still decides.
+                    final canEdit = saved &&
+                        (isTripOwner ||
+                            (isAuthor && (myRole == null || myRole == 'editor')));
+                    final summarizing = _summarizing.contains(entry.id);
+
                     return JournalEntryTile(
                       entry: entry,
                       stopName: stopName,
                       isLast: index == entries.length - 1,
-                      onGenerateSummary: entry.aiSummary == null
-                          ? () => ref
-                              .read(journalNotifierProvider.notifier)
-                              .generateSummaryForEntry(
-                                tripId: widget.tripId,
-                                entry: entry,
-                              )
-                          : null,
-                      onEditSummary: () => _editSummary(entry),
-                      onEdit: entry.entryType == 'note'
+                      generatingSummary: summarizing,
+                      onGenerateSummary:
+                          canEdit && entry.aiSummary == null && !summarizing
+                              ? () => _generateSummary(entry)
+                              : null,
+                      onEditSummary: canEdit ? () => _editSummary(entry) : null,
+                      onEdit: canEdit && entry.entryType == 'note'
                           ? () => _editNote(entry)
                           : null,
-                      onDelete: () => _deleteEntry(entry),
+                      onDelete: canDelete ? () => _deleteEntry(entry) : null,
+                      onReportSummary: saved &&
+                              (entry.aiSummary?.trim().isNotEmpty ?? false)
+                          ? () => reportJournalAiText(
+                                context,
+                                ref,
+                                kind: JournalAiText.entrySummary,
+                                tripId: widget.tripId,
+                                entryId: entry.id,
+                                text: entry.aiSummary!,
+                              )
+                          : null,
                     );
                   },
                 ),

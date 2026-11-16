@@ -1,7 +1,9 @@
+// Debug helper: prints the trips table columns.
+// ignore_for_file: avoid_print
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'dart:io';
+
+import 'support/live_tests.dart';
 
 class MockLocalStorage extends LocalStorage {
   const MockLocalStorage();
@@ -24,18 +26,21 @@ class MockLocalStorage extends LocalStorage {
 
 void main() {
   test('Check DB Schema', () async {
-    // Load .env
-    dotenv.testLoad(fileInput: File('.env').readAsStringSync());
+    loadLiveEnv();
 
-    final supabaseUrl = dotenv.env['SUPABASE_URL'];
-    final supabaseAnonKey = dotenv.env['SUPABASE_ANON_KEY'];
+    final supabaseUrl = requireLiveEnv('SUPABASE_URL');
+    final supabaseAnonKey = requireLiveEnv('SUPABASE_ANON_KEY');
 
     await Supabase.initialize(
-      url: supabaseUrl!,
-      anonKey: supabaseAnonKey!,
-      localStorage: const MockLocalStorage(),
+      url: supabaseUrl,
+      publishableKey: supabaseAnonKey,
+      authOptions: const FlutterAuthClientOptions(
+        localStorage: MockLocalStorage(),
+      ),
     );
 
+    // Signed out, so RLS may hide every row; that only means no columns can
+    // be inferred, not that the query failed.
     final response = await Supabase.instance.client
         .from('trips')
         .select('*')
@@ -46,5 +51,5 @@ void main() {
     } else {
       print('No trips found, cannot infer columns.');
     }
-  });
+  }, skip: skipUnlessLive);
 }

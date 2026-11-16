@@ -1,7 +1,6 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/data/route_discovery_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
@@ -45,12 +44,10 @@ class FakePlacesService extends PlacesService {
 }
 
 void main() {
-  setUpAll(() async {
-    try {
-      await dotenv.load(fileName: '.env');
-    } catch (_) {
-      // .env may be missing in CI; tests that use FakePlacesService may fail
-    }
+  setUpAll(() {
+    // The fakes' super constructors read the Maps key from dotenv; a stub
+    // keeps these offline tests independent of the real .env.
+    dotenv.testLoad(fileInput: 'GOOGLE_MAPS_API_KEY=test\n');
   });
 
   group('RouteDiscoveryService', () {

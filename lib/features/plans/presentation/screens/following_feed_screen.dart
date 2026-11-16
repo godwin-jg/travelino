@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
+import 'package:travelino/features/plans/presentation/widgets/load_more_button.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_template_card.dart';
 
 /// A feed of the newest plans from creators the user follows.
@@ -28,7 +29,8 @@ class FollowingFeedScreen extends ConsumerWidget {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (_, __) =>
               const Center(child: Text('Could not load your feed.')),
-          data: (plans) {
+          data: (paged) {
+            final plans = paged.items;
             if (plans.isEmpty) {
               return Center(
                 child: Padding(
@@ -59,14 +61,22 @@ class FollowingFeedScreen extends ConsumerWidget {
               onRefresh: () async => ref.invalidate(followingFeedProvider),
               child: ListView.separated(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                itemCount: plans.length,
+                itemCount: plans.length + (paged.hasMore ? 1 : 0),
                 separatorBuilder: (_, __) => Divider(
                   height: 1,
                   color:
                       theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
                 ),
-                itemBuilder: (context, i) =>
-                    CompactPlanTemplateTile(template: plans[i], showHub: true),
+                itemBuilder: (context, i) => i == plans.length
+                    ? LoadMoreButton(
+                        loading: paged.loadingMore,
+                        onLoadMore:
+                            ref.read(followingFeedProvider.notifier).loadMore,
+                      )
+                    : CompactPlanTemplateTile(
+                        template: plans[i],
+                        showHub: true,
+                      ),
               ),
             );
           },

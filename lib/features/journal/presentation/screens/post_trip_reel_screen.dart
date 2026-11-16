@@ -10,7 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:travelino/features/journal/data/journal_ai_reports.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
+import 'package:travelino/features/journal/presentation/widgets/report_ai_text.dart';
 import 'package:travelino/features/journal/presentation/widgets/trip_story_card.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/features/trip/data/trip_detail_repository.dart';
@@ -33,6 +35,9 @@ class PostTripReelScreen extends ConsumerStatefulWidget {
 
 class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
   final _storyCardKey = GlobalKey();
+
+  /// A requested AI story is being written.
+  bool _generatingStory = false;
 
   String _durationFor(Trip trip) {
     final start = trip.startedAt ?? trip.createdAt;
@@ -74,7 +79,11 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
 
   double _toRad(double deg) => deg * math.pi / 180;
 
-  Future<void> _shareStory(Trip trip, String narrative) async {
+  Future<void> _shareStory(
+    Trip trip,
+    String narrative, {
+    required double spent,
+  }) async {
     final dateFormat = DateFormat('MMM d, yyyy');
     final text = StringBuffer()
       ..writeln('${trip.title ?? "My Trip"} — Travel Story')
@@ -83,7 +92,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
       ..writeln(
           '${dateFormat.format(trip.startedAt ?? trip.createdAt)} – ${dateFormat.format(trip.completedAt ?? DateTime.now())}')
       ..writeln('Duration: ${_durationFor(trip)}')
-      ..writeln('Spent: ${formatPrice(trip.budgetSpent, currencyCode: trip.currency ?? 'USD')}')
+      ..writeln('Spent: ${formatPrice(spent, currencyCode: trip.currency ?? 'USD')}')
       ..writeln()
       ..writeln(narrative)
       ..writeln()
@@ -158,21 +167,38 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
     );
 
     if (result != null && mounted) {
-      await ref
-          .read(tripDetailRepositoryProvider)
-          .updateCustomNarrative(widget.trip.id, result);
+      try {
+        // Saving an empty story removes it, so the AI one shows again.
+        await ref
+            .read(tripDetailRepositoryProvider)
+            .updateCustomNarrative(widget.trip.id, result.isEmpty ? null : result);
+      } catch (e) {
+        debugPrint('Failed to save narrative for trip ${widget.trip.id}: $e');
+        _showError('Could not save your story. Please try again.');
+        return;
+      }
+      if (!mounted) return;
       ref.invalidate(tripDetailProvider(widget.trip.id));
       ref.invalidate(tripSummaryProvider(widget.trip.id));
     }
   }
 
-  Future<void> _regenerateNarrative() async {
+  Future<void> _regenerateNarrative({required bool hasCustom}) async {
+    final entries =
+        ref.read(journalEntriesProvider(widget.trip.id)).valueOrNull ?? const [];
+    if (entries.isEmpty) {
+      _showError('Add some notes or photos to your journal to generate a story.');
+      return;
+    }
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Regenerate with AI?'),
-        content: const Text(
-          'This will overwrite your manual edits and generate a new narrative from your notes and photos.',
+        content: Text(
+          hasCustom
+              ? 'This will overwrite your manual edits and generate a new narrative from your notes and photos.'
+              : 'This will replace the current story with a new one written from your notes and photos.',
         ),
         actions: [
           TextButton(
@@ -187,13 +213,34 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
       ),
     );
 
-    if (confirm == true && mounted) {
-      await ref
-          .read(tripDetailRepositoryProvider)
-          .updateCustomNarrative(widget.trip.id, null);
-      ref.invalidate(tripDetailProvider(widget.trip.id));
-      ref.invalidate(tripSummaryProvider(widget.trip.id));
+    if (confirm == true && mounted) await _generateStory();
+  }
+
+  /// Writes (and saves) a new AI story; the card shows progress meanwhile.
+  /// Tracked here because the provider's loading state keeps the previous
+  /// story, which the narrative card shows during ordinary reloads.
+  Future<void> _generateStory() async {
+    if (_generatingStory) return;
+    setState(() => _generatingStory = true);
+    try {
+      await ref.read(tripSummaryProvider(widget.trip.id).notifier).regenerate();
+    } catch (e) {
+      debugPrint('Failed to generate story for trip ${widget.trip.id}: $e');
+      _showError('Could not write your story. Please try again.');
+    } finally {
+      if (mounted) setState(() => _generatingStory = false);
     }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Theme.of(context).colorScheme.error,
+      ),
+    );
   }
 
   @override
@@ -203,7 +250,29 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
 
     final entriesAsync = ref.watch(journalEntriesProvider(currentTrip.id));
     final narrativeAsync = ref.watch(tripSummaryProvider(currentTrip.id));
+    // "Spent" is derived from the selected stops' entry fees; the stored
+    // trips.budget_spent is only a fallback until the stops load.
+    final stops = ref.watch(tripStopsProvider(currentTrip.id)).valueOrNull;
+    final spent =
+        stops == null ? currentTrip.budgetSpent : selectedEntryFees(stops);
     final theme = Theme.of(context);
+    final storyLoadingCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            const CircularProgressIndicator(strokeWidth: 2),
+            const SizedBox(height: 12),
+            Text(
+              'AI is crafting your travel story...',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
 
     return Scaffold(
       body: CustomScrollView(
@@ -265,6 +334,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                         entries: entries,
                         stopsVisited: stopsVisited,
                         totalDistanceKm: distance,
+                        spent: spent,
                         narrative: narrative,
                       ),
                     );
@@ -276,6 +346,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                   children: [
                     const _SectionHeader(title: 'Trip Narrative'),
                     narrativeAsync.maybeWhen(
+                      skipLoadingOnReload: true,
                       data: (narrative) {
                         if (narrative.isEmpty) return const SizedBox.shrink();
                         final hasCustom = currentTrip.aiItinerary?['custom_narrative'] != null;
@@ -284,20 +355,48 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                           children: [
                             IconButton(
                               icon: const Icon(Icons.edit_outlined, size: 20),
-                              onPressed: () => _editNarrative(narrative),
+                              onPressed: _generatingStory
+                                  ? null
+                                  : () => _editNarrative(narrative),
                               tooltip: 'Edit Narrative',
                               style: IconButton.styleFrom(
                                 foregroundColor: theme.colorScheme.primary,
                                 padding: const EdgeInsets.all(8),
                               ),
                             ),
-                            if (hasCustom)
+                            IconButton(
+                              icon: const Icon(Icons.auto_awesome_outlined, size: 20),
+                              onPressed: _generatingStory
+                                  ? null
+                                  : () => _regenerateNarrative(
+                                        hasCustom: hasCustom,
+                                      ),
+                              tooltip: hasCustom
+                                  ? 'Reset & Regenerate with AI'
+                                  : 'Regenerate with AI',
+                              style: IconButton.styleFrom(
+                                foregroundColor: theme.colorScheme.secondary,
+                                padding: const EdgeInsets.all(8),
+                              ),
+                            ),
+                            // The shown story is AI-written unless the user
+                            // wrote their own.
+                            if (!hasCustom)
                               IconButton(
-                                icon: const Icon(Icons.auto_awesome_outlined, size: 20),
-                                onPressed: _regenerateNarrative,
-                                tooltip: 'Reset & Regenerate with AI',
+                                icon: const Icon(Icons.flag_outlined, size: 20),
+                                onPressed: _generatingStory
+                                    ? null
+                                    : () => reportJournalAiText(
+                                          context,
+                                          ref,
+                                          kind: JournalAiText.tripStory,
+                                          tripId: currentTrip.id,
+                                          text: narrative,
+                                        ),
+                                tooltip: 'Report AI content',
                                 style: IconButton.styleFrom(
-                                  foregroundColor: theme.colorScheme.secondary,
+                                  foregroundColor:
+                                      theme.colorScheme.onSurfaceVariant,
                                   padding: const EdgeInsets.all(8),
                                 ),
                               ),
@@ -309,24 +408,13 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                narrativeAsync.when(
-                  loading: () => Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          const CircularProgressIndicator(strokeWidth: 2),
-                          const SizedBox(height: 12),
-                          Text(
-                            'AI is crafting your travel story...',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                if (_generatingStory)
+                  storyLoadingCard
+                else narrativeAsync.when(
+                  // A dependency refresh re-reads the saved story; keep
+                  // showing the current one meanwhile.
+                  skipLoadingOnReload: true,
+                  loading: () => storyLoadingCard,
                   error: (err, _) => GestureDetector(
                     onTap: () => ref.invalidate(tripSummaryProvider(currentTrip.id)),
                     child: Card(
@@ -387,7 +475,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                                           ),
                                         );
                                       } else {
-                                        ref.invalidate(tripSummaryProvider(currentTrip.id));
+                                        _generateStory();
                                       }
                                     },
                                     icon: const Icon(Icons.auto_awesome_outlined, size: 16),
@@ -478,7 +566,7 @@ class _PostTripReelScreenState extends ConsumerState<PostTripReelScreen> {
                       child: FilledButton.icon(
                         onPressed: () {
                           final narrative = narrativeAsync.valueOrNull ?? '';
-                          _shareStory(currentTrip, narrative);
+                          _shareStory(currentTrip, narrative, spent: spent);
                         },
                         icon: const Icon(Icons.share),
                         label: const Text('Share Story'),

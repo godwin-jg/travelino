@@ -58,6 +58,7 @@ class _PlanDiscoverScreenState extends ConsumerState<PlanDiscoverScreen> {
     if (sort == TemplateSort.nearby) {
       // Nearby ranks by distance from the user's current location.
       final loc = await ref.read(userLocationProvider.future);
+      if (!mounted) return;
       notifier.setFilters(filters.copyWith(
         sort: sort,
         lat: loc?.lat,

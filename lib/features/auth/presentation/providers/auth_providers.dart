@@ -140,47 +140,56 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Drops everything cached for the previous user so the next account on
+  /// this device starts fresh.
+  void _clearUserCaches() {
+    _ref.invalidate(recentTripsProvider);
+    _ref.invalidate(vehiclesProvider);
+    _ref.invalidate(currentProfileProvider);
+
+    // Static API caches
+    PlacesService.clearAllCaches();
+    DirectionsService.clearCache();
+    GeminiService.clearCache();
+
+    // In-memory trip cache
+    _ref.read(tripCacheServiceProvider).clear();
+  }
+
   Future<void> signOut() async {
     state = const AuthState(status: AuthStatus.loading);
     try {
       await _repository.signOut();
-
-      // Clear all keepAlive providers so next user starts fresh
-      _ref.invalidate(recentTripsProvider);
-      _ref.invalidate(vehiclesProvider);
-      _ref.invalidate(currentProfileProvider);
-
-      // Clear static API caches
-      PlacesService.clearAllCaches();
-      DirectionsService.clearCache();
-      GeminiService.clearCache();
-
-      // Clear in-memory trip cache
-      _ref.read(tripCacheServiceProvider).clear();
-
       state = const AuthState(status: AuthStatus.success);
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      // gotrue clears the local session before its network call, so a
+      // failure there (e.g. offline) still leaves the user signed out here.
+      state = _repository.getCurrentUser() == null
+          ? const AuthState(status: AuthStatus.success)
+          : const AuthState(
+              status: AuthStatus.error,
+              error: 'Could not sign out. Please try again.',
+            );
+    } finally {
+      if (_repository.getCurrentUser() == null) _clearUserCaches();
     }
   }
 
+  /// Deletes the account. Rethrows on failure so the caller can tell the
+  /// user; the account and session are untouched then.
   Future<void> deleteAccount() async {
     state = const AuthState(status: AuthStatus.loading);
     try {
       await _repository.deleteAccount();
-
-      _ref.invalidate(recentTripsProvider);
-      _ref.invalidate(vehiclesProvider);
-      _ref.invalidate(currentProfileProvider);
-
-      PlacesService.clearAllCaches();
-      DirectionsService.clearCache();
-      GeminiService.clearCache();
-      _ref.read(tripCacheServiceProvider).clear();
-
+      _clearUserCaches();
       state = const AuthState(status: AuthStatus.success);
     } catch (e) {
-      state = AuthState(status: AuthStatus.error, error: e.toString());
+      state = const AuthState(
+        status: AuthStatus.error,
+        error: 'Could not delete your account. Please check your connection '
+            'and try again.',
+      );
+      rethrow;
     }
   }
 

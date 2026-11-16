@@ -17,7 +17,11 @@ class PlanTeaser extends Equatable {
     required this.vibeCategory,
     this.highlights = const [],
     this.imageUrl,
+    this.imageCreditName,
+    this.imageCreditUrl,
+    this.imageUnsplashUrl,
     this.currency,
+    this.hubIsUserLocation = false,
   });
 
   /// Catchy headline, e.g. "Classic Paris: 3 Days of Romance".
@@ -45,6 +49,14 @@ class PlanTeaser extends Equatable {
   /// Dynamic image URL from Unsplash.
   final String? imageUrl;
 
+  /// Unsplash photographer credited wherever [imageUrl] is shown, and the
+  /// link to their profile (already carrying the referral UTM params).
+  final String? imageCreditName;
+  final String? imageCreditUrl;
+
+  /// The Unsplash link for the credit (with referral UTM params).
+  final String? imageUnsplashUrl;
+
   // --- Context, filled in by the provider (not the model from Gemini) ---
 
   /// The city this idea is for.
@@ -54,6 +66,12 @@ class PlanTeaser extends Equatable {
 
   /// Inferred from the city's country; may be null.
   final String? currency;
+
+  /// Whether [cityLat]/[cityLng] are the user's own (rounded) position rather
+  /// than a geocoded destination — e.g. Explore's "Plan a day" around the
+  /// current city. Such a point must never reach a shared, public row.
+  /// Device-local: never serialized into the shared teaser pool.
+  final bool hubIsUserLocation;
 
   /// Parses one item from the Gemini teaser JSON array. The model's
   /// `destination` seeds [cityName]; its coordinates/currency are resolved and
@@ -98,12 +116,19 @@ class PlanTeaser extends Equatable {
       cityLng: cityLng,
       vibeCategory: vibeCategory,
       imageUrl: imageUrl ?? this.imageUrl,
+      imageCreditName: imageCreditName,
+      imageCreditUrl: imageCreditUrl,
+      imageUnsplashUrl: imageUnsplashUrl,
       currency: currency ?? this.currency,
+      hubIsUserLocation: hubIsUserLocation,
     );
   }
 
   PlanTeaser copyWith({
     String? imageUrl,
+    String? imageCreditName,
+    String? imageCreditUrl,
+    String? imageUnsplashUrl,
   }) {
     return PlanTeaser(
       title: title,
@@ -117,29 +142,39 @@ class PlanTeaser extends Equatable {
       cityLng: cityLng,
       vibeCategory: vibeCategory,
       imageUrl: imageUrl ?? this.imageUrl,
+      imageCreditName: imageCreditName ?? this.imageCreditName,
+      imageCreditUrl: imageCreditUrl ?? this.imageCreditUrl,
+      imageUnsplashUrl: imageUnsplashUrl ?? this.imageUnsplashUrl,
       currency: currency,
+      hubIsUserLocation: hubIsUserLocation,
     );
   }
 
+  /// Parses one item of the shared `city_teasers` pool. Other clients write
+  /// that pool, so nothing here hard-casts: a wrong type falls back to a
+  /// default instead of throwing.
   factory PlanTeaser.fromJson(Map<String, dynamic> json) {
     return PlanTeaser(
       title: (json['title'] ?? '').toString(),
       emoji: (json['emoji'] ?? '✨').toString(),
       summary: (json['summary'] ?? '').toString(),
-      vibeTags: (json['vibe_tags'] as List<dynamic>? ?? const [])
-          .map((e) => e.toString())
-          .toList(),
-      highlights: (json['highlights'] as List<dynamic>? ?? const [])
+      vibeTags: _asList(json['vibe_tags']).map((e) => e.toString()).toList(),
+      highlights: _asList(json['highlights'])
           .map((e) => e.toString().trim())
           .where((e) => e.isNotEmpty)
           .toList(),
       durationDays: _asInt(json['duration_days']) ?? 2,
       cityName: (json['city_name'] ?? '').toString(),
-      cityLat: (json['city_lat'] as num?)?.toDouble() ?? 0,
-      cityLng: (json['city_lng'] as num?)?.toDouble() ?? 0,
+      cityLat: _asDouble(json['city_lat']) ?? 0,
+      cityLng: _asDouble(json['city_lng']) ?? 0,
       vibeCategory: (json['vibe_category'] ?? 'general').toString(),
-      imageUrl: json['image_url'] as String?,
-      currency: json['currency'] as String?,
+      imageUrl: _asText(json['image_url']),
+      imageCreditName: _asText(json['image_credit_name']),
+      // The shared pool is written by other clients: only Unsplash links
+      // are ever opened from the credit.
+      imageCreditUrl: _unsplashLink(json['image_credit_url']),
+      imageUnsplashUrl: _unsplashLink(json['image_unsplash_url']),
+      currency: _asText(json['currency']),
     );
   }
 
@@ -155,8 +190,36 @@ class PlanTeaser extends Equatable {
         'city_lng': cityLng,
         'vibe_category': vibeCategory,
         'image_url': imageUrl,
+        if (imageCreditName != null) 'image_credit_name': imageCreditName,
+        if (imageCreditUrl != null) 'image_credit_url': imageCreditUrl,
+        if (imageUnsplashUrl != null) 'image_unsplash_url': imageUnsplashUrl,
         'currency': currency,
       };
+
+  static String? _asText(Object? value) {
+    final text = value?.toString().trim();
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  /// [value] when it is an https link on unsplash.com, else null.
+  static String? _unsplashLink(Object? value) {
+    final url = _asText(value);
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https') return null;
+    final host = uri.host.toLowerCase();
+    return host == 'unsplash.com' || host.endsWith('.unsplash.com')
+        ? url
+        : null;
+  }
+
+  static List<Object?> _asList(Object? value) =>
+      value is List ? value : const [];
+
+  static double? _asDouble(Object? value) {
+    final n = value is num ? value : num.tryParse(value?.toString() ?? '');
+    if (n == null || n.isNaN || n.isInfinite) return null;
+    return n.toDouble();
+  }
 
   static int? _asInt(Object? value) {
     if (value == null) return null;
@@ -176,9 +239,13 @@ class PlanTeaser extends Equatable {
         durationDays,
         vibeCategory,
         imageUrl,
+        imageCreditName,
+        imageCreditUrl,
+        imageUnsplashUrl,
         cityName,
         cityLat,
         cityLng,
         currency,
+        hubIsUserLocation,
       ];
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -24,6 +25,7 @@ import 'package:travelino/features/map/presentation/widgets/nearby_places_sheet.
 import 'package:travelino/features/map/presentation/widgets/route_summary_card.dart';
 import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart';
 import 'package:travelino/features/map/presentation/utils/custom_marker_painter.dart';
+import 'package:travelino/features/navigation/data/stop_visits_repository.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/constants/map_styles.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
@@ -31,6 +33,7 @@ import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/stop.dart';
+import 'package:travelino/shared/models/vehicle.dart';
 
 class MapViewScreen extends ConsumerStatefulWidget {
   const MapViewScreen({super.key, required this.tripId});
@@ -46,7 +49,41 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   bool _hasAutoFitted = false;
   Stop? _selectedStop;
   bool _showNearbySheet = false;
+
+  /// Latest GPS fix. Updated on every stream tick WITHOUT setState (the map
+  /// draws the blue dot natively); the screen only rebuilds when the first
+  /// fix arrives or [_etaOrigin] moves.
   LatLng? _userLocation;
+
+  /// Throttled origin for the per-stop ETA hints. Each new value is a billed
+  /// Distance Matrix request, so it only advances after a real move (see
+  /// [_maybeAdvanceEtaOrigin]), never per 10 m GPS tick.
+  LatLng? _etaOrigin;
+  DateTime? _etaOriginAt;
+
+  /// Whether this screen's route was on top at the last build; the ETA
+  /// origin only advances while it is (see build).
+  bool _routeIsCurrent = true;
+  static const _etaRefreshDistanceKm = 1.5;
+  static const _etaRefreshInterval = Duration(minutes: 10);
+  static const _etaMinMoveKm = 0.25;
+
+  /// Nearby-sheet search centre, fixed when the sheet opens.
+  LatLng? _nearbyCenter;
+  bool _nearbyCenterIsGps = false;
+
+  /// Current camera target, tracked without rebuilding.
+  LatLng? _cameraTarget;
+
+  /// Serializes optimized-order writes; older pending ones are skipped.
+  Future<void> _persistQueue = Future.value();
+  int _persistSeq = 0;
+
+  /// Double-tap guards: the status write before drive mode, and the visit
+  /// lookup + confirmation dialog before a replan (both await the network
+  /// before anything on screen changes).
+  bool _startingNavigation = false;
+  bool _replanPrompting = false;
   // True once we've confirmed location is unavailable (services off or
   // permission permanently denied) so the origin picker can offer an
   // actionable "enable location" prompt instead of "waiting for GPS fix…".
@@ -86,6 +123,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
   @override
   void initState() {
     super.initState();
+    // Seed from a fix the shared stream may already hold; ref.listen in
+    // build only reports later changes.
+    final current = ref.read(userLocationProvider);
+    if (current != null) {
+      _userLocation = current;
+      _maybeAdvanceEtaOrigin(current);
+    }
   }
 
   @override
@@ -96,16 +140,55 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     super.dispose();
   }
 
+  /// Advances [_etaOrigin] only after the user moved > 1.5 km, or > 250 m
+  /// once 10 minutes have passed. Returns true when it changed.
+  bool _maybeAdvanceEtaOrigin(LatLng position) {
+    final anchor = _etaOrigin;
+    final anchoredAt = _etaOriginAt;
+    final now = DateTime.now();
+    if (anchor != null && anchoredAt != null) {
+      final movedKm = ref
+          .read(locationServiceProvider)
+          .calculateDistance(
+            anchor.latitude,
+            anchor.longitude,
+            position.latitude,
+            position.longitude,
+          );
+      final stale = now.difference(anchoredAt) > _etaRefreshInterval;
+      if (movedKm < _etaRefreshDistanceKm &&
+          !(stale && movedKm >= _etaMinMoveKm)) {
+        return false;
+      }
+    }
+    _etaOrigin = position;
+    _etaOriginAt = now;
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Keep local _userLocation in sync with the shared position stream.
-    // Using ref.listen rather than watch so the rebuild only happens when
-    // setState flips, keeping marker rebuild work off the GPS hot path.
+    // While another route covers the map (drive mode, journal, …) nobody sees
+    // the ETA hints, so the origin doesn't advance and no Distance Matrix
+    // request is made. ModalRoute.of rebuilds this screen when it becomes
+    // current again, and the origin catches up here.
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (isCurrent && !_routeIsCurrent && _userLocation != null) {
+      _maybeAdvanceEtaOrigin(_userLocation!);
+    }
+    _routeIsCurrent = isCurrent;
+
+    // Keep local _userLocation in sync with the shared position stream
+    // without rebuilding the map on every 10 m tick (see _userLocation).
     ref.listen(userPositionStreamProvider, (_, next) {
       next.whenData((position) {
+        if (!mounted) return;
         final latLng = LatLng(position.latitude, position.longitude);
-        if (_userLocation != latLng && mounted) {
-          setState(() => _userLocation = latLng);
+        final hadFix = _userLocation != null;
+        _userLocation = latLng;
+        final etaMoved = _routeIsCurrent && _maybeAdvanceEtaOrigin(latLng);
+        if (!hadFix || etaMoved) {
+          setState(() => _locationBlocked = false);
         }
       });
     });
@@ -117,8 +200,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     final travelEstimatesAsync = ref.watch(
       stopTravelEstimatesProvider((
         tripId: widget.tripId,
-        originLat: _userLocation?.latitude,
-        originLng: _userLocation?.longitude,
+        originLat: _etaOrigin?.latitude,
+        originLng: _etaOrigin?.longitude,
       )),
     );
 
@@ -245,6 +328,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
             compassEnabled: true,
             onTap: (_) => setState(() => _selectedStop = null),
             onCameraMove: (position) {
+              _cameraTarget = position.target;
               _currentZoom = position.zoom;
               final newZoomInt = _currentZoom.floor();
               if (newZoomInt != _lastBuiltZoomLevel &&
@@ -397,7 +481,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       ? Row(
                           key: const ValueKey('with_route'),
                           children: [
-                            _buildDiscoverNearbyButton(),
+                            _buildDiscoverNearbyButton(trip, stops),
                             const SizedBox(width: 8),
                             Expanded(
                               child: AnimatedSwitcher(
@@ -431,7 +515,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                       : SizedBox(
                           key: const ValueKey('only_nearby'),
                           width: double.infinity,
-                          child: _buildDiscoverNearbyButton(),
+                          child: _buildDiscoverNearbyButton(trip, stops),
                         ),
                 ),
               ),
@@ -481,19 +565,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
                   extra: {'stop': _selectedStop!},
                 );
               },
-              onToggleFavorite: () async {
-                final stop = _selectedStop!;
-                final newFav = !stop.isFavorite;
-                await ref
-                    .read(stopRepositoryProvider)
-                    .toggleStopFavorite(stop.id, newFav);
-                ref.invalidate(tripStopsProvider(widget.tripId));
-                if (mounted) {
-                  setState(() {
-                    _selectedStop = stop.copyWith(isFavorite: newFav);
-                  });
-                }
-              },
+              onToggleFavorite: () => _toggleStopFavorite(_selectedStop!),
               onDismiss: () => setState(() => _selectedStop = null),
             ),
           ),
@@ -502,23 +574,22 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         // covered by the banner when it is visible.
         MealReminderBanner(
           bottomOffset: _selectedStop != null ? 240 : 96,
-          onTap: () => setState(() {
-            _showNearbySheet = true;
-            _selectedStop = null;
-          }),
+          onTap: () => _openNearbySheet(trip, stops),
         ),
 
-        if (_showNearbySheet)
+        if (_showNearbySheet && _nearbyCenter != null)
           Positioned.fill(
             child: NearbyPlacesSheet(
-              lat:
-                  _userLocation?.latitude ??
-                  (stops.isNotEmpty ? stops.first.lat : trip.startLat),
-              lng:
-                  _userLocation?.longitude ??
-                  (stops.isNotEmpty ? stops.first.lng : trip.startLng),
-              userLat: _userLocation?.latitude ?? trip.startLat,
-              userLng: _userLocation?.longitude ?? trip.startLng,
+              lat: _nearbyCenter!.latitude,
+              lng: _nearbyCenter!.longitude,
+              // Distances from the user when searching around them,
+              // otherwise from the search centre.
+              userLat: _nearbyCenterIsGps && _userLocation != null
+                  ? _userLocation!.latitude
+                  : _nearbyCenter!.latitude,
+              userLng: _nearbyCenterIsGps && _userLocation != null
+                  ? _userLocation!.longitude
+                  : _nearbyCenter!.longitude,
               addedPlaceIds: stops
                   .map((s) => s.placeId)
                   .whereType<String>()
@@ -712,7 +783,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       final showLabel = _shouldShowMarkerLabel(isSelected);
       final scale = _getMarkerScale(_currentZoom);
       final estimate = travelEstimates[stop.id];
-      final key = _markerCacheKey(stop, isSelected, estimate, scale);
+      // Same currencies as _buildCustomMarkers, or paid stops' keys never
+      // match and fall back to the default pin.
+      final key = _markerCacheKey(
+        stop,
+        isSelected,
+        estimate,
+        scale,
+        tripCurrency: tripCurrency,
+        profileCurrency: profileCurrency,
+      );
       final icon = _customMarkerIcons[key];
 
       return Marker(
@@ -889,9 +969,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       try {
         final position = await service.getCurrentLocation();
         if (!mounted) return;
+        final latLng = LatLng(position.latitude, position.longitude);
         setState(() {
-          _userLocation = LatLng(position.latitude, position.longitude);
+          _userLocation = latLng;
           _locationBlocked = false;
+          _maybeAdvanceEtaOrigin(latLng);
         });
       } catch (_) {
         // Couldn't get a fix. Work out whether it's a transient miss or a
@@ -923,16 +1005,71 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     }
   }
 
+  /// Adds the stop card's stop to the route or removes it.
+  ///
+  /// This and [_toggleStopFavorite] run from fire-and-forget taps, so they
+  /// handle their own errors. The container outlives this State: a write
+  /// that lands after the user left the map still refreshes the stop list
+  /// that drive mode, trip detail and home read.
   Future<void> _toggleStopRoute(Stop stop) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     final repo = ref.read(stopRepositoryProvider);
     final newSelected = !stop.isSelected;
-    await repo.toggleStopSelection(stop.id, newSelected);
-    ref.invalidate(tripStopsProvider(widget.tripId));
+    try {
+      await repo.toggleStopSelection(stop.id, newSelected);
+    } catch (e) {
+      debugPrint('[MapViewScreen] route toggle for ${stop.id} failed: $e');
+      if (mounted) {
+        context.showErrorToast(
+          newSelected
+              ? "Couldn't add ${stop.name} to the route. Check your "
+                  'connection and try again.'
+              : "Couldn't remove ${stop.name} from the route. Check your "
+                  'connection and try again.',
+        );
+      }
+      return;
+    }
+    container.invalidate(tripStopsProvider(widget.tripId));
+    if (!mounted) return;
     setState(() {
-      _selectedStop = stop.copyWith(isSelected: newSelected);
+      // The card may show another stop (or none) by now.
+      final current = _selectedStop;
+      if (current != null && current.id == stop.id) {
+        _selectedStop = current.copyWith(isSelected: newSelected);
+      }
       _directionsResult = null;
       _optimizedRouteStops = null;
     });
+  }
+
+  Future<void> _toggleStopFavorite(Stop stop) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final repo = ref.read(stopRepositoryProvider);
+    final newFavorite = !stop.isFavorite;
+    try {
+      await repo.toggleStopFavorite(stop.id, newFavorite);
+    } catch (e) {
+      debugPrint('[MapViewScreen] favorite toggle for ${stop.id} failed: $e');
+      if (mounted) {
+        context.showErrorToast(
+          newFavorite
+              ? "Couldn't save ${stop.name} as a favorite. Check your "
+                  'connection and try again.'
+              : "Couldn't remove ${stop.name} from favorites. Check your "
+                  'connection and try again.',
+        );
+      }
+      return;
+    }
+    container.invalidate(tripStopsProvider(widget.tripId));
+    if (!mounted) return;
+    final current = _selectedStop;
+    if (current != null && current.id == stop.id) {
+      setState(
+        () => _selectedStop = current.copyWith(isFavorite: newFavorite),
+      );
+    }
   }
 
   Future<void> _fetchDirections(Trip trip, List<Stop> selectedStops) async {
@@ -1014,6 +1151,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         destination: dest,
         waypoints: waypoints,
       );
+      if (!mounted) return;
       final optimizedStops = _optimizedStopsFromDirections(
         result,
         selectedStops: routeSelectedStops,
@@ -1033,11 +1171,10 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
 
       ref.read(selectedRouteIndexProvider.notifier).state = 0;
     } on ZeroResultsException {
-      setState(() => _loadingDirections = false);
       if (!mounted) return;
-      // Test each waypoint individually in parallel to find which stop(s) have
-      // no road access, then name them in the error so the user knows exactly
-      // what to remove.
+      setState(() => _loadingDirections = false);
+      // Find which stop(s) have no road access with a few cached probes,
+      // then name them in the error so the user knows exactly what to remove.
       if (waypointStops.isEmpty) {
         context.showErrorToast(
           'No road route between your start and destination.',
@@ -1052,7 +1189,11 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         service,
       );
       if (!mounted) return;
-      if (bad.isEmpty) {
+      if (bad == null) {
+        context.showErrorToast(
+          'No road route between your start and destination.',
+        );
+      } else if (bad.isEmpty) {
         // Individual stops all routed — combination/order is the problem.
         context.showErrorToast(
           'No route connecting all stops in this order. '
@@ -1067,40 +1208,64 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _loadingDirections = false);
-      if (mounted) {
-        final msg = e.toString().replaceFirst('Exception: ', '');
-        context.showErrorToast(msg);
-      }
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      context.showErrorToast(msg);
     }
   }
 
-  /// Tests each waypoint stop individually (origin → stop → dest) in parallel.
-  /// Returns stops that produce ZERO_RESULTS — these are the unreachable ones.
-  Future<List<Stop>> _findUnroutableStops(
+  /// After a ZERO_RESULTS for the whole route, finds the stop(s) with no road
+  /// access by bisecting [stops] with cheap reachability probes
+  /// ([DirectionsService.canRoute]: no optimisation, cached both ways, so a
+  /// retry is free). One bad stop among 25 costs ~10 probes instead of 25,
+  /// and the total is capped. Returns null when start → destination itself
+  /// is unroutable, and an empty list when every half routes on its own.
+  Future<List<Stop>?> _findUnroutableStops(
     LatLng origin,
     LatLng dest,
     List<Stop> stops,
     DirectionsService service,
   ) async {
-    final checks = await Future.wait(
-      stops.map((stop) async {
-        try {
-          await service.getDirections(
-            origin: origin,
-            destination: dest,
-            waypoints: [LatLng(stop.lat, stop.lng)],
-            alternatives: false,
-          );
-          return null;
-        } on ZeroResultsException {
-          return stop;
-        } catch (_) {
-          return null; // other errors — don't blame the stop
-        }
-      }),
-    );
-    return checks.whereType<Stop>().toList();
+    const maxProbes = 12;
+    var probes = 0;
+    final bad = <Stop>{};
+
+    // true = routable, false = ZERO_RESULTS, null = unknown (cap / error).
+    Future<bool?> probe(List<Stop> group) async {
+      if (probes >= maxProbes) return null;
+      probes++;
+      try {
+        return await service.canRoute(
+          origin: origin,
+          destination: dest,
+          waypoints: [for (final s in group) LatLng(s.lat, s.lng)],
+        );
+      } catch (_) {
+        return null; // other errors — don't blame these stops
+      }
+    }
+
+    Future<void> bisect(List<Stop> group) async {
+      if (group.length == 1) {
+        bad.add(group.single);
+        return;
+      }
+      final mid = group.length ~/ 2;
+      final halves = [group.sublist(0, mid), group.sublist(mid)];
+      final results = await Future.wait(halves.map(probe));
+      await Future.wait([
+        for (var i = 0; i < halves.length; i++)
+          if (results[i] == false) bisect(halves[i]),
+      ]);
+    }
+
+    if (!_isSamePoint(origin, dest) && await probe(const []) == false) {
+      return null;
+    }
+    // The full set is already known to fail; split it straight away.
+    await bisect(stops);
+    return stops.where(bad.contains).toList();
   }
 
   List<Stop>? _optimizedStopsFromDirections(
@@ -1180,86 +1345,141 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         (a.longitude - b.longitude).abs() < 0.00001;
   }
 
-  Future<void> _persistOptimizedStopOrder(List<Stop> optimizedStops) async {
-    try {
-      final repo = ref.read(stopRepositoryProvider);
-      final allStops = await repo.getStopsForTrip(widget.tripId);
-      final optimizedById = {for (final stop in optimizedStops) stop.id: stop};
-      final selectedIds = optimizedById.keys.toSet();
-      final reordered = <Stop>[];
-      var cursor = 0;
-      for (final stop in allStops) {
-        if (!selectedIds.contains(stop.id)) {
-          reordered.add(stop);
-          continue;
+  /// Saves the optimized order. Writes are serialized and a request that a
+  /// newer "View Route" superseded is skipped, so overlapping taps can't
+  /// interleave; an unchanged order isn't written at all.
+  Future<void> _persistOptimizedStopOrder(List<Stop> optimizedStops) {
+    final seq = ++_persistSeq;
+    // The container outlives this State, so the write still lands (and
+    // other screens refresh) if the user leaves the map meanwhile.
+    final container = ProviderScope.containerOf(context, listen: false);
+    return _persistQueue = _persistQueue.then((_) async {
+      if (seq != _persistSeq) return;
+      try {
+        final repo = container.read(stopRepositoryProvider);
+        final allStops = await repo.getStopsForTrip(widget.tripId);
+        // Fresh rows only — a stop deleted meanwhile must not be written.
+        final byId = {for (final stop in allStops) stop.id: stop};
+        final optimized = [
+          for (final stop in optimizedStops)
+            if (byId[stop.id] != null) byId[stop.id]!,
+        ];
+        final selectedIds = {for (final stop in optimized) stop.id};
+        final reordered = <Stop>[];
+        var cursor = 0;
+        for (final stop in allStops) {
+          if (!selectedIds.contains(stop.id)) {
+            reordered.add(stop);
+            continue;
+          }
+          reordered.add(optimized[cursor]);
+          cursor++;
         }
-        reordered.add(optimizedStops[cursor]);
-        cursor++;
-      }
-      await repo.reorderStops(widget.tripId, reordered);
-      ref.invalidate(tripStopsProvider(widget.tripId));
-    } catch (_) {
-      // Non-fatal: the visible route still follows the optimized order.
-    }
-  }
-
-  Future<void> _addPlaceAsStop(Map<String, dynamic> place) async {
-    final geometry = place['geometry'] as Map<String, dynamic>?;
-    final location = geometry?['location'] as Map<String, dynamic>?;
-    if (location == null) return;
-
-    final repo = ref.read(stopRepositoryProvider);
-    final stopsResult = await ref.read(tripStopsProvider(widget.tripId).future);
-    final nextIndex = stopsResult.length;
-
-    final photos = place['photos'] as List?;
-    final photoUrls = <String>[];
-    if (photos != null) {
-      final placesService = ref.read(placesServiceProvider);
-      for (final photo in photos.take(3)) {
-        final photoRef =
-            (photo as Map<String, dynamic>)['photo_reference'] as String?;
-        if (photoRef != null) {
-          photoUrls.add(
-            placesService.getPlacePhotoUrl(photoReference: photoRef),
+        var unchanged = true;
+        for (var i = 0; i < reordered.length; i++) {
+          if (reordered[i].id != allStops[i].id ||
+              allStops[i].orderIndex != i) {
+            unchanged = false;
+            break;
+          }
+        }
+        if (unchanged) return;
+        await repo.reorderStops(widget.tripId, reordered);
+        container.invalidate(tripStopsProvider(widget.tripId));
+      } catch (e) {
+        debugPrint('[MapViewScreen] saving optimized order failed: $e');
+        if (mounted) {
+          context.showErrorToast(
+            "Couldn't save the optimized stop order. The route shown is "
+            'still correct.',
           );
         }
       }
+    });
+  }
+
+  /// Adds a Nearby place to the trip. Returns false (after telling the user)
+  /// if it couldn't be saved, so the sheet can undo its "Added" state.
+  Future<bool> _addPlaceAsStop(Map<String, dynamic> place) async {
+    final geometry = place['geometry'] as Map<String, dynamic>?;
+    final location = geometry?['location'] as Map<String, dynamic>?;
+    final lat = (location?['lat'] as num?)?.toDouble();
+    final lng = (location?['lng'] as num?)?.toDouble();
+    final name = place['name'] as String? ?? 'Unknown';
+    if (lat == null || lng == null) {
+      context.showErrorToast("Couldn't add $name: its location is missing.");
+      return false;
     }
 
-    final now = DateTime.now();
-    final stop = Stop(
-      id: '',
-      tripId: widget.tripId,
-      placeId: place['place_id'] as String?,
-      name: place['name'] as String? ?? 'Unknown',
-      lat: (location['lat'] as num).toDouble(),
-      lng: (location['lng'] as num).toDouble(),
-      category: _extractCategory(place),
-      entryFee: 0,
-      vibeTags: const [],
-      isHiddenGem: false,
-      isSelected: true,
-      orderIndex: nextIndex,
-      reviewCount: (place['user_ratings_total'] as num?)?.toInt(),
-      averageRating: (place['rating'] as num?)?.toDouble(),
-      openingHours: place['opening_hours'] as Map<String, dynamic>?,
-      photoUrls: photoUrls,
-      createdAt: now,
-      updatedAt: now,
-    );
+    final container = ProviderScope.containerOf(context, listen: false);
+    final repo = ref.read(stopRepositoryProvider);
+    final placesService = ref.read(placesServiceProvider);
+    try {
+      final stopsResult =
+          await ref.read(tripStopsProvider(widget.tripId).future);
+      // max + 1, not count: deletions leave gaps, so the count can equal an
+      // existing stop's index.
+      final nextIndex =
+          stopsResult.fold<int>(-1, (m, s) => math.max(m, s.orderIndex)) + 1;
 
-    await repo.addStop(stop);
-    Analytics.placeAdded(
-      tripId: widget.tripId,
-      source: 'discovery',
-      placeName: stop.name,
-      category: stop.category,
-    );
-    ref.invalidate(tripStopsProvider(widget.tripId));
+      // Key-less canonical URLs (safe to store). The first one is the URL the
+      // Nearby list showed, so it's already in the image cache.
+      final photos = place['photos'] as List?;
+      final photoUrls = <String>[];
+      if (photos != null) {
+        for (final photo in photos.take(3)) {
+          final photoRef = (photo as Map?)?['photo_reference'] as String?;
+          if (photoRef != null) {
+            photoUrls.add(
+              placesService.getPlacePhotoUrl(photoReference: photoRef),
+            );
+          }
+        }
+      }
 
-    if (mounted) {
-      context.showSuccessToast('${stop.name} added to route');
+      final now = DateTime.now();
+      final stop = Stop(
+        id: '',
+        tripId: widget.tripId,
+        placeId: place['place_id'] as String?,
+        name: name,
+        lat: lat,
+        lng: lng,
+        category: _extractCategory(place),
+        entryFee: 0,
+        vibeTags: const [],
+        isHiddenGem: false,
+        isSelected: true,
+        orderIndex: nextIndex,
+        reviewCount: (place['user_ratings_total'] as num?)?.toInt(),
+        averageRating: (place['rating'] as num?)?.toDouble(),
+        openingHours: place['opening_hours'] as Map<String, dynamic>?,
+        photoUrls: photoUrls,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      await repo.addStop(stop);
+      Analytics.placeAdded(
+        tripId: widget.tripId,
+        source: 'discovery',
+        placeName: stop.name,
+        category: stop.category,
+      );
+      container.invalidate(tripStopsProvider(widget.tripId));
+
+      if (mounted) {
+        context.showSuccessToast('${stop.name} added to route');
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[MapViewScreen] add place failed: $e');
+      if (mounted) {
+        context.showErrorToast(
+          "Couldn't add $name. Check your connection and try again.",
+        );
+      }
+      return false;
     }
   }
 
@@ -1443,16 +1663,43 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     );
   }
 
-  void _startNavigation() {
-    ref
-        .read(tripPlanningProvider(widget.tripId).notifier)
-        .updateTripStatus('active');
+  Future<void> _startNavigation() async {
+    if (_startingNavigation) return;
+    final status =
+        ref.read(tripDetailProvider(widget.tripId)).valueOrNull?.status;
+    // Resuming an active (or finished) trip changes no status, so it needs
+    // no network round-trip and works offline on the road.
+    if (status != 'active' && status != 'completed') {
+      setState(() => _startingNavigation = true);
+      final bool ok;
+      try {
+        ok = await ref
+            .read(tripPlanningProvider(widget.tripId).notifier)
+            .updateTripStatus('active');
+      } finally {
+        if (mounted) {
+          setState(() => _startingNavigation = false);
+        } else {
+          _startingNavigation = false;
+        }
+      }
+      if (!mounted) return;
+      if (!ok) {
+        context.showErrorToast(
+          "Couldn't start the trip. Check your connection and try again.",
+        );
+        return;
+      }
+    }
     final trip = ref.read(tripDetailProvider(widget.tripId)).valueOrNull;
+    // 'fromMap' lets drive mode's "View map" pop back here instead of
+    // stacking another map + drive screen on every round trip.
     if (trip != null && trip.isSingleDestination) {
       final origin = _effectiveLoopOrigin(trip);
       context.push(
         '/trip/${widget.tripId}/drive',
-        extra: {
+        extra: <String, dynamic>{
+          'fromMap': true,
           'loopOriginLat': origin.latitude,
           'loopOriginLng': origin.longitude,
           'loopOriginLabel': _effectiveLoopOriginLabel(trip),
@@ -1460,16 +1707,59 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
       );
       return;
     }
-    context.push('/trip/${widget.tripId}/drive');
+    context.push(
+      '/trip/${widget.tripId}/drive',
+      extra: <String, dynamic>{'fromMap': true},
+    );
   }
 
-  Widget _buildDiscoverNearbyButton() {
+  /// Opens the Nearby sheet with its search centre fixed for the session
+  /// (re-searching per GPS tick reset the list and billed a search per km):
+  /// the user's position when they're on the trip — inside the bounding box
+  /// of its stops / start / end padded by ~25 km, which also covers highway
+  /// stretches between stops — otherwise the area the map is showing, so
+  /// planning a Goa trip from Bengaluru doesn't list Bengaluru places.
+  void _openNearbySheet(Trip trip, List<Stop> stops) {
+    final tripPoints = <LatLng>[
+      for (final s in stops) LatLng(s.lat, s.lng),
+      if (trip.startLat != 0.0 || trip.startLng != 0.0)
+        LatLng(trip.startLat, trip.startLng),
+      if (trip.endLat != 0.0 || trip.endLng != 0.0)
+        LatLng(trip.endLat, trip.endLng),
+    ];
+    final user = _userLocation;
+    var useGps = false;
+    if (user != null) {
+      if (tripPoints.isEmpty) {
+        useGps = true;
+      } else {
+        const padDeg = 0.25; // ~25 km
+        final lats = tripPoints.map((p) => p.latitude);
+        final lngs = tripPoints.map((p) => p.longitude);
+        useGps = user.latitude >= lats.reduce(math.min) - padDeg &&
+            user.latitude <= lats.reduce(math.max) + padDeg &&
+            user.longitude >= lngs.reduce(math.min) - padDeg &&
+            user.longitude <= lngs.reduce(math.max) + padDeg;
+      }
+    }
+    final center = useGps
+        ? user!
+        : _cameraTarget ??
+            (tripPoints.isNotEmpty
+                ? tripPoints.first
+                : user ?? const LatLng(20.5937, 78.9629));
+    setState(() {
+      _nearbyCenter = center;
+      _nearbyCenterIsGps = useGps;
+      _showNearbySheet = true;
+      _selectedStop = null;
+    });
+  }
+
+  Widget _buildDiscoverNearbyButton(Trip trip, List<Stop> stops) {
     final colorScheme = Theme.of(context).colorScheme;
     return OutlinedButton.icon(
-      onPressed: () => setState(() {
-        _showNearbySheet = true;
-        _selectedStop = null;
-      }),
+      onPressed: () => _openNearbySheet(trip, stops),
       style: OutlinedButton.styleFrom(
         backgroundColor: colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
@@ -1496,37 +1786,31 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
     );
   }
 
-  Widget _buildPrimaryNavigationButton(List<Stop> selectedStops) {
+  /// [routeStops] is in route order (the optimized order when available) —
+  /// it is deliberately not re-sorted by the stale pre-optimization
+  /// orderIndex.
+  Widget _buildPrimaryNavigationButton(List<Stop> routeStops) {
     final colorScheme = Theme.of(context).colorScheme;
     final replanState = ref.watch(replanProvider(widget.tripId));
-    final userPos = ref.watch(userLocationProvider);
-    final tripAsync = ref.watch(tripDetailProvider(widget.tripId));
-    final trip = tripAsync.valueOrNull;
+    final trip = ref.watch(tripDetailProvider(widget.tripId)).valueOrNull;
+    final selected = routeStops.where((s) => s.isSelected).toList();
+    // Uses the throttled local fix rather than watching the location
+    // provider, which would rebuild the whole map on every GPS tick.
+    final canReplan =
+        _userLocation != null && trip != null && selected.isNotEmpty;
 
-    final progress = trip != null
-        ? ref.watch(tripProgressProvider((trip: trip, stops: selectedStops)))
-        : null;
-    final selected = selectedStops.where((s) => s.isSelected).toList()
-      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
-    final remaining = progress?.nextStopIndex != null
-        ? selected.sublist(progress!.nextStopIndex!)
-        : <Stop>[];
-    final canReplan = userPos != null && remaining.isNotEmpty;
-
-    void triggerReplan() {
-      if (!canReplan || trip == null) return;
-      final vehiclesAsync = ref.read(vehiclesProvider);
-      final vehicle = vehiclesAsync.valueOrNull?.isNotEmpty == true
-          ? vehiclesAsync.value!.first
-          : null;
-      ref
-          .read(replanProvider(widget.tripId).notifier)
-          .replan(
-            trip: trip,
-            remainingStops: remaining,
-            currentPos: userPos,
-            vehicle: vehicle,
-          );
+    Future<void> triggerReplan() async {
+      final currentTrip = trip;
+      if (currentTrip == null || _userLocation == null) return;
+      // Until replan() runs, replanState.isLoading is still false, so a
+      // second tap during the visit lookup would stack another dialog.
+      if (_replanPrompting) return;
+      _replanPrompting = true;
+      try {
+        await _confirmAndReplan(currentTrip, selected);
+      } finally {
+        _replanPrompting = false;
+      }
     }
 
     final btnShape = RoundedRectangleBorder(
@@ -1555,7 +1839,7 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         ],
         Expanded(
           child: FilledButton.icon(
-            onPressed: _startNavigation,
+            onPressed: _startingNavigation ? null : _startNavigation,
             style: FilledButton.styleFrom(
               backgroundColor: colorScheme.primary,
               foregroundColor: colorScheme.onPrimary,
@@ -1563,7 +1847,16 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
               shape: btnShape,
               elevation: 2,
             ),
-            icon: const Icon(Icons.navigation_rounded),
+            icon: _startingNavigation
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colorScheme.onSurface.withAlpha(150),
+                    ),
+                  )
+                : const Icon(Icons.navigation_rounded),
             label: const Text(
               'Start Driving',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
@@ -1571,6 +1864,76 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  /// The trip's own vehicle; the first saved one only when the trip has none
+  /// or it can't be found (e.g. deleted since). Null when vehicles can't load.
+  Future<Vehicle?> _tripVehicle(Trip trip) async {
+    List<Vehicle> vehicles;
+    try {
+      vehicles = await ref.read(vehiclesProvider.future);
+    } catch (e) {
+      debugPrint('Replan: vehicles unavailable: $e');
+      return null;
+    }
+    if (vehicles.isEmpty) return null;
+    return vehicles.where((v) => v.id == trip.vehicleId).firstOrNull ??
+        vehicles.first;
+  }
+
+  Future<void> _confirmAndReplan(Trip currentTrip, List<Stop> selected) async {
+    final visitsRepo = ref.read(stopVisitsRepositoryProvider);
+    final notifier = ref.read(replanProvider(widget.tripId).notifier);
+    final vehicleFuture = _tripVehicle(currentTrip);
+
+    // Remaining = stops not marked visited (drive mode / stop_visits), in
+    // route order. Proximity alone can't tell what was visited: on a loop
+    // from the hotel the nearest stop is usually the last one.
+    final visited = await visitsRepo.loadVisited(
+      widget.tripId,
+      [for (final s in selected) s.id],
+    );
+    final vehicle = await vehicleFuture;
+    if (!mounted) return;
+    final remaining =
+        selected.where((s) => !visited.contains(s.id)).toList();
+    if (remaining.isEmpty) {
+      context.showInfoToast('Every stop is already marked visited.');
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Replan from here?'),
+        content: Text(
+          'Your current plan will be replaced with a new one that starts '
+          'from your location and covers the ${remaining.length} '
+          "stop${remaining.length == 1 ? '' : 's'} you haven't marked "
+          'visited.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Replan'),
+          ),
+        ],
+      ),
+    );
+    final currentPos = _userLocation;
+    if (confirmed != true || !mounted || currentPos == null) return;
+    unawaited(
+      notifier.replan(
+        trip: currentTrip,
+        remainingStops: remaining,
+        currentPos: currentPos,
+        vehicle: vehicle,
+      ),
     );
   }
 }
@@ -1635,7 +1998,9 @@ class _TripProgressChip extends ConsumerWidget {
   final String tripId;
   final List<Stop> stops;
 
-  Future<void> _addNoteForStop(BuildContext context, WidgetRef ref, String title, String? placeId) async {
+  /// [stopId] must be the stops-table UUID (journal_entries.stop_id is a
+  /// UUID FK to stops.id) — never the Google place_id.
+  Future<void> _addNoteForStop(BuildContext context, WidgetRef ref, String title, String stopId) async {
     final controller = TextEditingController();
     final result = await showModalBottomSheet<String>(
       context: context,
@@ -1685,12 +2050,12 @@ class _TripProgressChip extends ConsumerWidget {
     );
     controller.dispose();
 
-    if (result != null && result.isNotEmpty) {
+    if (result != null && result.isNotEmpty && context.mounted) {
       try {
         await ref.read(journalNotifierProvider.notifier).addNote(
               tripId: tripId,
               content: result,
-              stopIdFuture: Future.value(placeId),
+              stopIdFuture: Future.value(stopId),
             );
         if (context.mounted) {
           context.showSuccessToast('Note added to journal');
@@ -1703,7 +2068,7 @@ class _TripProgressChip extends ConsumerWidget {
     }
   }
 
-  Future<void> _takePhotoForStop(BuildContext context, WidgetRef ref, String? placeId) async {
+  Future<void> _takePhotoForStop(BuildContext context, WidgetRef ref, String stopId) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -1733,20 +2098,28 @@ class _TripProgressChip extends ConsumerWidget {
       maxWidth: 1920,
       maxHeight: 1920,
       imageQuality: 85,
+      // Skips the photo-library metadata request on iOS. It does NOT strip
+      // EXIF (image_picker_android ignores it and copies GPS tags into the
+      // resized file): JournalRepository.uploadPhoto removes the metadata
+      // before the photo goes to the public bucket.
+      requestFullMetadata: false,
     );
 
-    if (image == null) return;
+    if (image == null || !context.mounted) return;
+    // Read before the await (ref throws once this chip is gone), so the
+    // upload still happens if the map closes while the photo is read.
+    final journal = ref.read(journalNotifierProvider.notifier);
 
     try {
       final bytes = await image.readAsBytes();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = 'photo_$timestamp.jpg';
 
-      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+      await journal.addPhotoEntry(
             tripId: tripId,
             bytes: bytes,
             fileName: fileName,
-            stopId: placeId,
+            stopId: stopId,
           );
 
       if (context.mounted) {
@@ -1795,7 +2168,7 @@ class _TripProgressChip extends ConsumerWidget {
               title: const Text('Log Note'),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                _addNoteForStop(context, ref, stop.name, stop.placeId ?? stop.id);
+                _addNoteForStop(context, ref, stop.name, stop.id);
               },
             ),
             ListTile(
@@ -1803,7 +2176,7 @@ class _TripProgressChip extends ConsumerWidget {
               title: const Text('Add Photo'),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                _takePhotoForStop(context, ref, stop.placeId ?? stop.id);
+                _takePhotoForStop(context, ref, stop.id);
               },
             ),
           ],
@@ -1895,10 +2268,18 @@ class _TripProgressChip extends ConsumerWidget {
                   // Complete Trip — shown once all stops are visited.
                   if (progress.progressFraction >= 1.0 && trip.status == 'active')
                     GestureDetector(
-                      onTap: () {
-                        ref
+                      onTap: () async {
+                        final ok = await ref
                             .read(tripPlanningProvider(tripId).notifier)
                             .updateTripStatus('completed');
+                        if (!context.mounted) return;
+                        if (!ok) {
+                          context.showErrorToast(
+                            "Couldn't complete the trip. Check your "
+                            'connection and try again.',
+                          );
+                          return;
+                        }
                         context.go('/trip/$tripId/summary');
                       },
                       child: Container(

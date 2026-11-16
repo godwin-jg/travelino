@@ -1,5 +1,4 @@
 import 'dart:io' show Platform;
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,14 +40,14 @@ class ProfileCurrencyNotifier extends StateNotifier<String> {
   static String _defaultCode() {
     try {
       // Try the platform locale first (e.g. "en_IN" → "IN", "en-US" → "US").
-      String? localeStr;
+      String localeStr;
       try {
         localeStr = Platform.localeName;
       } catch (_) {
         // Platform.localeName isn't available on web; fall back to dispatcher.
         localeStr = PlatformDispatcher.instance.locale.toString();
       }
-      final region = _extractRegion(localeStr ?? '');
+      final region = _extractRegion(localeStr);
       final code = currencyForCountry(region);
       if (code != null) return code;
     } catch (e) {

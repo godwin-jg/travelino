@@ -177,7 +177,6 @@ class _JournalMemoriesCarouselState extends State<JournalMemoriesCarousel>
 
 class _MemoryCard extends StatelessWidget {
   const _MemoryCard({
-    super.key,
     required this.animation,
     required this.memory,
     required this.index,

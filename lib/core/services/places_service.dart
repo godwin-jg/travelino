@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app_image_cache.dart';
+
 /// Places API client — wraps the **legacy** Nearby Search, Details, and
 /// Autocomplete endpoints under `maps.googleapis.com/maps/api/place`.
 ///
@@ -15,6 +17,37 @@ class _CacheEntry<T> {
   final T data;
   final DateTime expiresAt;
   bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
+/// Field presets for Place Details (legacy). Google bills Details by the data
+/// tiers the requested fields touch: Basic fields are free on top of the base
+/// SKU, Contact fields (opening_hours, website, phone) and Atmosphere fields
+/// (rating, reviews, price_level, user_ratings_total) each add a surcharge.
+/// Always request the smallest preset a call-site actually renders.
+class PlaceFields {
+  PlaceFields._();
+
+  /// Just enough to show a photo for a place.
+  static const photos = 'place_id,name,photos';
+
+  /// Location / identity only — e.g. resolving an autocomplete pick.
+  static const location = 'place_id,name,formatted_address,geometry';
+
+  /// Basic tier: identity, location, photos, types, Maps URL.
+  static const basic =
+      'place_id,name,formatted_address,geometry,photos,types,url';
+
+  /// Basic + opening hours (Contact tier).
+  static const withHours = '$basic,opening_hours';
+
+  /// User reviews only (Atmosphere tier) — e.g. the landmark Q&A screen.
+  static const reviews = 'place_id,name,reviews';
+
+  /// Everything the place-detail sheets render (Basic + Contact + Atmosphere).
+  static const full =
+      'place_id,name,formatted_address,geometry,rating,user_ratings_total,'
+      'reviews,photos,opening_hours,types,price_level,website,'
+      'formatted_phone_number,url';
 }
 
 class PlacesService {
@@ -41,21 +74,31 @@ class PlacesService {
   static const _autocompleteTtl = Duration(minutes: 5);
   static const _maxCacheSize = 200;
 
-  static const _categoryToGoogleType = <String, String>{
-    'temple': 'place_of_worship',
-    'mountain': 'natural_feature',
-    'beach': 'natural_feature',
-    'waterfall': 'natural_feature',
-    'museum': 'museum',
-    'restaurant': 'restaurant',
-    'cafe': 'cafe',
-    'hotel': 'lodging',
-    'petrol_station': 'gas_station',
-    'ev_station': 'electric_vehicle_charging_station',
-    'parking': 'parking',
-    'viewpoint': 'point_of_interest',
-    'park': 'park',
-    'market': 'store',
+  /// App category -> legacy Nearby Search filter. The legacy `type` filter
+  /// only honours "Table 1" types; response-only types such as
+  /// `place_of_worship`, `natural_feature` and `point_of_interest` (and all
+  /// Places API (New) types) are silently ignored, which returns unfiltered
+  /// results while still billing the call. Categories without a matching
+  /// Table 1 type use a `keyword` instead.
+  static const _categoryToQuery = <String, ({String? type, String? keyword})>{
+    'temple': (type: 'hindu_temple', keyword: null),
+    'mountain': (type: 'tourist_attraction', keyword: 'mountain'),
+    'beach': (type: 'tourist_attraction', keyword: 'beach'),
+    'waterfall': (type: 'tourist_attraction', keyword: 'waterfall'),
+    'museum': (type: 'museum', keyword: null),
+    'restaurant': (type: 'restaurant', keyword: null),
+    'cafe': (type: 'cafe', keyword: null),
+    'hotel': (type: 'lodging', keyword: null),
+    'petrol_station': (type: 'gas_station', keyword: null),
+    'ev_station': (type: null, keyword: 'EV charging station'),
+    'parking': (type: 'parking', keyword: null),
+    'viewpoint': (type: 'tourist_attraction', keyword: 'viewpoint'),
+    'park': (type: 'park', keyword: null),
+    'market': (type: null, keyword: 'market'),
+    // Response-only types callers may still pass through.
+    'place_of_worship': (type: null, keyword: 'temple'),
+    'natural_feature': (type: 'tourist_attraction', keyword: 'nature'),
+    'point_of_interest': (type: 'tourist_attraction', keyword: null),
   };
 
   // ---------------------------------------------------------------------------
@@ -138,7 +181,13 @@ class PlacesService {
       'key': _apiKey,
     };
     if (category != null && category.isNotEmpty && category != 'other') {
-      params['type'] = _categoryToGoogleType[category] ?? category;
+      final query = _categoryToQuery[category];
+      if (query == null) {
+        params['type'] = category;
+      } else {
+        if (query.type != null) params['type'] = query.type;
+        if (query.keyword != null) params['keyword'] = query.keyword;
+      }
     }
 
     try {
@@ -166,17 +215,23 @@ class PlacesService {
           allResults.length >= 18) {
         // Google requires a short delay before the next page token is valid.
         await Future.delayed(const Duration(milliseconds: 2000));
-        final nextResponse = await _dio.get<Map<String, dynamic>>(
-          '$_baseUrl/nearbysearch/json',
-          queryParameters: {'pagetoken': nextPageToken, 'key': _apiKey},
-        );
-        _ensureOk(nextResponse.data, operation: 'Nearby search');
-        allResults.addAll(
-          (nextResponse.data?['results'] as List? ?? [])
-              .cast<Map<String, dynamic>>(),
-        );
-        nextPageToken = nextResponse.data?['next_page_token'] as String?;
-        page++;
+        try {
+          final nextResponse = await _dio.get<Map<String, dynamic>>(
+            '$_baseUrl/nearbysearch/json',
+            queryParameters: {'pagetoken': nextPageToken, 'key': _apiKey},
+          );
+          _ensureOk(nextResponse.data, operation: 'Nearby search');
+          allResults.addAll(
+            (nextResponse.data?['results'] as List? ?? [])
+                .cast<Map<String, dynamic>>(),
+          );
+          nextPageToken = nextResponse.data?['next_page_token'] as String?;
+          page++;
+        } on Object catch (e) {
+          // A failed later page must not throw away the page-1 results.
+          debugPrint('[PlacesService] Nearby page ${page + 1} failed: $e');
+          break;
+        }
       }
 
       _evictIfNeeded(_nearbyCache);
@@ -189,6 +244,9 @@ class PlacesService {
       if (cached != null) return cached.data;
       debugPrint('[PlacesService] Nearby search failed: ${e.message}');
       throw PlacesException('Nearby search failed: ${e.message}');
+    } on PlacesException {
+      if (cached != null) return cached.data;
+      rethrow;
     }
   }
 
@@ -203,18 +261,30 @@ class PlacesService {
     final seen = <String>{};
     final merged = <Map<String, dynamic>>[];
 
-    // Fire requests in parallel for each type.
-    final futures = types.map((type) {
-      return searchNearby(
-        lat: lat,
-        lng: lng,
-        radius: radius,
-        category: type,
-        maxPages: maxPages,
-      );
+    // Fire requests in parallel for each type. One failing type must not
+    // fail the whole search; only throw if every type failed.
+    Object? lastError;
+    var failures = 0;
+    final futures = types.map((type) async {
+      try {
+        return await searchNearby(
+          lat: lat,
+          lng: lng,
+          radius: radius,
+          category: type,
+          maxPages: maxPages,
+        );
+      } on Object catch (e) {
+        lastError = e;
+        failures++;
+        return const <Map<String, dynamic>>[];
+      }
     });
 
     final allResults = await Future.wait(futures);
+    if (failures == types.length && lastError != null) {
+      throw lastError!;
+    }
     for (final results in allResults) {
       for (final place in results) {
         final id = place['place_id'] as String?;
@@ -231,26 +301,74 @@ class PlacesService {
   // Place details
   // ---------------------------------------------------------------------------
 
+  /// Fetches Place Details.
+  ///
+  /// [fields] — use the smallest [PlaceFields] preset the caller renders;
+  /// defaults to [PlaceFields.full] for backwards compatibility.
+  /// [sessionToken] — pass the autocomplete session token when this call
+  /// resolves an autocomplete pick, so Google bills the keystrokes as one
+  /// session instead of per request.
   Future<Map<String, dynamic>> getPlaceDetails({
     required String placeId,
+    String fields = PlaceFields.full,
+    String? sessionToken,
   }) async {
-    final cached = _detailsCache[placeId];
+    final cacheKey = '$placeId|$fields';
+    final cached = _detailsCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
+    // A response cached for a wider field set satisfies a narrower request,
+    // but only one that asks for nothing the cached set lacks.
+    final covering = _cachedDetailsCovering(placeId, fields);
+    if (covering != null) return covering.data;
 
-    final inflight = _inflightDetails[placeId];
+    final inflight = _inflightDetails[cacheKey];
     if (inflight != null) return inflight;
 
-    final future = _getPlaceDetailsImpl(placeId: placeId, cached: cached);
-    _inflightDetails[placeId] = future;
+    final future = _getPlaceDetailsImpl(
+      placeId: placeId,
+      fields: fields,
+      sessionToken: sessionToken,
+      cacheKey: cacheKey,
+      cached: cached,
+    );
+    _inflightDetails[cacheKey] = future;
     try {
       return await future;
     } finally {
-      _inflightDetails.remove(placeId);
+      _inflightDetails.remove(cacheKey);
     }
   }
 
+  /// A live cached Details response for [placeId] whose field set includes
+  /// every field in [fields]. A cached parent field covers its sub-fields
+  /// (`geometry` covers `geometry/location`).
+  _CacheEntry<Map<String, dynamic>>? _cachedDetailsCovering(
+    String placeId,
+    String fields,
+  ) {
+    final wanted = _fieldSet(fields);
+    final prefix = '$placeId|';
+    for (final entry in _detailsCache.entries) {
+      if (!entry.key.startsWith(prefix) || entry.value.isExpired) continue;
+      final have = _fieldSet(entry.key.substring(prefix.length));
+      final coversAll = wanted.every(
+        (f) => have.contains(f) || have.contains(f.split('/').first),
+      );
+      if (coversAll) return entry.value;
+    }
+    return null;
+  }
+
+  static Set<String> _fieldSet(String fields) => {
+    for (final f in fields.split(','))
+      if (f.trim().isNotEmpty) f.trim(),
+  };
+
   Future<Map<String, dynamic>> _getPlaceDetailsImpl({
     required String placeId,
+    required String fields,
+    required String? sessionToken,
+    required String cacheKey,
     required _CacheEntry<Map<String, dynamic>>? cached,
   }) async {
     try {
@@ -258,10 +376,8 @@ class PlacesService {
         '$_baseUrl/details/json',
         queryParameters: {
           'place_id': placeId,
-          'fields':
-              'name,formatted_address,geometry,rating,user_ratings_total,'
-              'reviews,photos,opening_hours,types,price_level,website,'
-              'formatted_phone_number,url',
+          'fields': fields,
+          if (sessionToken != null) 'sessiontoken': sessionToken,
           'key': _apiKey,
         },
       );
@@ -269,7 +385,7 @@ class PlacesService {
 
       final result = response.data?['result'] as Map<String, dynamic>? ?? {};
       _evictIfNeeded(_detailsCache);
-      _detailsCache[placeId] = _CacheEntry(
+      _detailsCache[cacheKey] = _CacheEntry(
         result,
         DateTime.now().add(_detailsTtl),
       );
@@ -331,14 +447,18 @@ class PlacesService {
   // Photos
   // ---------------------------------------------------------------------------
 
+  /// Returns a **key-less** Place Photo URL that is safe to persist. The key
+  /// is injected at download time by the app image cache (see
+  /// [AppImageCacheManager]); render it with `CachedNetworkImage` /
+  /// `CachedNetworkImageProvider`, never `Image.network` / `NetworkImage`.
+  /// Always the one canonical width ([PlacePhotoUrls.canonicalWidth]), so
+  /// each photo is fetched (and billed) once per device; [maxWidth] is only a
+  /// display hint. Decode small at the call site (`memCacheWidth`).
   String getPlacePhotoUrl({
     required String photoReference,
-    int maxWidth = 400,
+    int maxWidth = PlacePhotoUrls.small,
   }) {
-    return '$_baseUrl/photo'
-        '?maxwidth=$maxWidth'
-        '&photo_reference=$photoReference'
-        '&key=$_apiKey';
+    return PlacePhotoUrls.build(photoReference, maxWidth: maxWidth);
   }
 
   // ---------------------------------------------------------------------------

@@ -9,19 +9,28 @@ class JournalEntryTile extends StatefulWidget {
     required this.entry,
     this.stopName,
     required this.isLast,
+    this.generatingSummary = false,
     this.onGenerateSummary,
     this.onEditSummary,
     this.onEdit,
     this.onDelete,
+    this.onReportSummary,
   });
 
   final JournalEntry entry;
   final String? stopName;
   final bool isLast;
+
+  /// An AI summary for this entry is being generated.
+  final bool generatingSummary;
   final VoidCallback? onGenerateSummary;
   final VoidCallback? onEditSummary;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+
+  /// Reports the entry's AI summary (Play AI-generated content policy).
+  /// Offered to everyone who can see the summary, not only editors.
+  final VoidCallback? onReportSummary;
 
   @override
   State<JournalEntryTile> createState() => _JournalEntryTileState();
@@ -141,7 +150,10 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                               ),
                             ),
                           ),
-                          if (widget.onEdit != null || widget.onDelete != null)
+                          if (widget.onEdit != null ||
+                              widget.onEditSummary != null ||
+                              widget.onDelete != null ||
+                              widget.onReportSummary != null)
                             PopupMenuButton<String>(
                               iconSize: 16,
                               padding: EdgeInsets.zero,
@@ -149,6 +161,9 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                                 if (value == 'edit') widget.onEdit?.call();
                                 if (value == 'edit_summary') widget.onEditSummary?.call();
                                 if (value == 'delete') widget.onDelete?.call();
+                                if (value == 'report_summary') {
+                                  widget.onReportSummary?.call();
+                                }
                               },
                               itemBuilder: (_) => [
                                 if (widget.onEdit != null)
@@ -170,6 +185,17 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                                         Icon(Icons.notes, size: 16),
                                         SizedBox(width: 8),
                                         Text('Edit Summary'),
+                                      ],
+                                    ),
+                                  ),
+                                if (widget.onReportSummary != null)
+                                  const PopupMenuItem(
+                                    value: 'report_summary',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.flag_outlined, size: 16),
+                                        SizedBox(width: 8),
+                                        Text('Report AI summary'),
                                       ],
                                     ),
                                   ),
@@ -248,26 +274,37 @@ class _JournalEntryTileState extends State<JournalEntryTile> {
                         ),
                       ],
                       if (widget.entry.aiSummary == null &&
-                          (widget.onGenerateSummary != null || widget.onEditSummary != null)) ...[
+                          (widget.onGenerateSummary != null ||
+                              widget.generatingSummary ||
+                              widget.onEditSummary != null)) ...[
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            if (widget.onGenerateSummary != null)
+                            if (widget.onGenerateSummary != null || widget.generatingSummary)
                               SizedBox(
                                 height: 28,
                                 child: TextButton.icon(
                                   onPressed: widget.onGenerateSummary,
-                                  icon: const Icon(Icons.auto_awesome, size: 14),
-                                  label: const Text(
-                                    'Generate AI Summary',
-                                    style: TextStyle(fontSize: 11),
+                                  icon: widget.generatingSummary
+                                      ? const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: CircularProgressIndicator(strokeWidth: 1.5),
+                                        )
+                                      : const Icon(Icons.auto_awesome, size: 14),
+                                  label: Text(
+                                    widget.generatingSummary
+                                        ? 'Generating...'
+                                        : 'Generate AI Summary',
+                                    style: const TextStyle(fontSize: 11),
                                   ),
                                   style: TextButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(horizontal: 8),
                                   ),
                                 ),
                               ),
-                            if (widget.onGenerateSummary != null && widget.onEditSummary != null)
+                            if ((widget.onGenerateSummary != null || widget.generatingSummary) &&
+                                widget.onEditSummary != null)
                               const SizedBox(width: 8),
                             if (widget.onEditSummary != null)
                               SizedBox(

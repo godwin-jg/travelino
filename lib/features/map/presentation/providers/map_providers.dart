@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/constants/app_constants.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/location_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
@@ -13,6 +17,75 @@ final tripStopsProvider =
   return repo.getStopsForTrip(tripId);
 });
 
+/// Photo lookups this session (stopId -> URL, or null when the place has no
+/// photos). The in-flight lookup is stored, so the cover and slideshow
+/// providers — and re-runs after a stops refresh — share one Details call
+/// per stop. A failed lookup is dropped, so a later run retries it.
+final _sessionStopPhotos = <String, Future<String?>>{};
+
+/// Lazily finds a Place photo for each of [stops] (stops with a placeId but
+/// no stored photos) and persists it onto the stop via
+/// [StopRepository.setPhotoUrls], so each stop costs one Place Details call
+/// ever instead of one per launch. Returns one URL (or null) per stop, in
+/// input order.
+Future<List<String?>> _lookupStopPhotos(Ref ref, List<Stop> stops) {
+  final placesService = ref.read(placesServiceProvider);
+  final repo = ref.read(stopRepositoryProvider);
+  return Future.wait(stops.map((stop) async {
+    final lookup = _sessionStopPhotos[stop.id] ??=
+        _fetchStopPhoto(placesService, repo, stop);
+    try {
+      return await lookup;
+    } catch (e) {
+      // Transient (network, quota): not remembered, so a later run retries.
+      debugPrint('[TripPhotos] lookup failed for ${stop.id}: $e');
+      if (identical(_sessionStopPhotos[stop.id], lookup)) {
+        _sessionStopPhotos.remove(stop.id);
+      }
+      return null;
+    }
+  }));
+}
+
+/// The stop's first Place photo URL, or null when the place genuinely has
+/// none (or no longer exists). Throws on transient failures.
+Future<String?> _fetchStopPhoto(
+  PlacesService placesService,
+  StopRepository repo,
+  Stop stop,
+) async {
+  final Map<String, dynamic> details;
+  try {
+    details = await placesService.getPlaceDetails(
+      placeId: stop.placeId!,
+      fields: PlaceFields.photos,
+    );
+  } on PlacesException catch (e) {
+    // A place id Google no longer knows won't gain photos on a retry.
+    if (e.message.contains('NOT_FOUND')) return null;
+    rethrow;
+  }
+  final photos = details['photos'] as List?;
+  final first = (photos != null && photos.isNotEmpty) ? photos.first : null;
+  final photoRef = first is Map ? first['photo_reference'] as String? : null;
+  final url = photoRef == null
+      ? null
+      : placesService.getPlacePhotoUrl(
+          photoReference: photoRef,
+          maxWidth: PlacePhotoUrls.large,
+        );
+  if (url != null) {
+    // Best-effort: a view-only collaborator can't update stops (RLS), in
+    // which case the session cache still prevents repeat lookups.
+    unawaited(
+      repo.setPhotoUrls(stop.id, [url]).catchError((Object e) {
+        debugPrint('[TripPhotos] persist failed for ${stop.id}: $e');
+      }),
+    );
+  }
+  return url;
+}
+
 /// First photo URL from any stop of the trip, for use as trip card cover image.
 /// Falls back to fetching from Google Places API if stops have placeId but no photos.
 final tripCoverImageUrlProvider =
@@ -24,39 +97,20 @@ final tripCoverImageUrlProvider =
     if (stop.photoUrls.isNotEmpty) return stop.photoUrls.first;
   }
 
-  // Second pass: fetch from Places API for stops that have a placeId. Run a
-  // bounded number of lookups *in parallel* (instead of one-at-a-time, which
-  // made the trips screen wait on a chain of round-trips on first load), then
-  // pick the first stop — in original order — that yields a photo.
-  final placesService = ref.read(placesServiceProvider);
+  // Second pass: look up stops that have a placeId, a few in parallel per
+  // round (latency) but stopping at the first round that yields a photo
+  // (cost). Found photos are persisted, so this runs once per stop.
   const maxLookups = 6;
+  const perRound = 3;
   final candidates =
       stops.where((s) => s.placeId != null).take(maxLookups).toList();
-  if (candidates.isEmpty) return null;
-
-  final urls = await Future.wait(candidates.map((stop) async {
-    try {
-      final details = await placesService.getPlaceDetails(placeId: stop.placeId!);
-      final photos = details['photos'] as List?;
-      if (photos != null && photos.isNotEmpty) {
-        final photoRef =
-            (photos.first as Map<String, dynamic>)['photo_reference'] as String?;
-        if (photoRef != null) {
-          return placesService.getPlacePhotoUrl(
-            photoReference: photoRef,
-            maxWidth: 800,
-          );
-        }
-      }
-    } catch (_) {
-      // Ignore this candidate and let the others race.
+  for (var i = 0; i < candidates.length; i += perRound) {
+    final round = candidates.skip(i).take(perRound).toList();
+    final urls = await _lookupStopPhotos(ref, round);
+    // Future.wait preserves order, so the first non-null keeps stop priority.
+    for (final url in urls) {
+      if (url != null) return url;
     }
-    return null;
-  }));
-
-  // Future.wait preserves order, so the first non-null keeps stop priority.
-  for (final url in urls) {
-    if (url != null) return url;
   }
   return null;
 });
@@ -78,32 +132,12 @@ final tripPhotoUrlsProvider =
     }
   }
 
-  // Top up via Places only if we don't already have a few photos.
+  // Top up via Places only if we don't already have a few photos. Found
+  // photos are persisted onto the stops, so each stop is looked up once.
   const target = 6;
   if (urls.length < target && needLookup.isNotEmpty) {
-    final placesService = ref.read(placesServiceProvider);
     final candidates = needLookup.take(target - urls.length).toList();
-    final fetched = await Future.wait(candidates.map((stop) async {
-      try {
-        final details =
-            await placesService.getPlaceDetails(placeId: stop.placeId!);
-        final photos = details['photos'] as List?;
-        if (photos != null && photos.isNotEmpty) {
-          final photoRef =
-              (photos.first as Map<String, dynamic>)['photo_reference']
-                  as String?;
-          if (photoRef != null) {
-            return placesService.getPlacePhotoUrl(
-              photoReference: photoRef,
-              maxWidth: 800,
-            );
-          }
-        }
-      } catch (_) {
-        // Skip this candidate.
-      }
-      return null;
-    }));
+    final fetched = await _lookupStopPhotos(ref, candidates);
     for (final url in fetched) {
       if (url != null) urls.add(url);
     }
@@ -121,10 +155,27 @@ final tripStopCountsProvider =
   return (selected: stops.where((s) => s.isSelected).length, total: stops.length);
 });
 
+/// Callers should pass a fixed (not live-GPS) centre: every distinct key is a
+/// new search. autoDispose so abandoned keys don't pile up for the session;
+/// PlacesService's own cache absorbs re-opens. Build keys with
+/// [nearbyQueryFor] so nearby centres share one.
 typedef NearbyQuery = ({double lat, double lng, String? category});
 
+/// A [NearbyQuery] with its centre snapped to a 0.01° (~1 km) grid. The
+/// search radius is tens of km, so the snap doesn't change the results, but
+/// re-opening the sheet a few hundred metres on reuses the same key (and the
+/// cached search) instead of billing a new Nearby Search.
+NearbyQuery nearbyQueryFor({
+  required double lat,
+  required double lng,
+  String? category,
+}) =>
+    (lat: _snap(lat), lng: _snap(lng), category: category);
+
+double _snap(double degrees) => (degrees * 100).roundToDouble() / 100;
+
 final nearbyPlacesProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, NearbyQuery>(
+    FutureProvider.autoDispose.family<List<Map<String, dynamic>>, NearbyQuery>(
         (ref, query) async {
   final service = ref.watch(placesServiceProvider);
   return service.searchNearby(
@@ -151,14 +202,16 @@ class StopTravelEstimate {
   final int durationMinutes;
 }
 
+/// The origin must be a throttled anchor (see MapViewScreen), never the raw
+/// GPS fix: each distinct key is a billed Distance Matrix request.
 typedef StopTravelEstimateQuery = ({
   String tripId,
   double? originLat,
   double? originLng,
 });
 
-final stopTravelEstimatesProvider =
-    FutureProvider.family<Map<String, StopTravelEstimate>, StopTravelEstimateQuery>(
+final stopTravelEstimatesProvider = FutureProvider.autoDispose
+    .family<Map<String, StopTravelEstimate>, StopTravelEstimateQuery>(
   (ref, query) async {
     final stops = await ref.watch(tripStopsProvider(query.tripId).future);
     if (stops.isEmpty) return const {};

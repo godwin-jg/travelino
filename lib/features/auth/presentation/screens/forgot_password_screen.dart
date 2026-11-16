@@ -20,6 +20,15 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   bool _sent = false;
 
   @override
+  void initState() {
+    super.initState();
+    // The notifier is shared with the login screen; don't show its result.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(authNotifierProvider.notifier).clearState();
+    });
+  }
+
+  @override
   void dispose() {
     _emailController.dispose();
     super.dispose();
@@ -79,7 +88,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         ),
         const SizedBox(height: 12),
         Text(
-          'We sent a password reset link to\n${_emailController.text.trim()}',
+          'We sent a password reset link to\n${_emailController.text.trim()}\n\n'
+          'Open it on this phone to set a new password.',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

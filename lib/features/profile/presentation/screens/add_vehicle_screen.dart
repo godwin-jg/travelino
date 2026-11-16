@@ -39,18 +39,6 @@ class _AddVehicleScreenState extends ConsumerState<AddVehicleScreen> {
     final colorScheme = theme.colorScheme;
     final notifierState = ref.watch(vehicleNotifierProvider);
 
-    ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (prev, state) {
-      state.whenOrNull(
-        error: (error, _) {
-          context.showErrorToast(error.toString());
-        },
-      );
-      if (prev is AsyncLoading && state is AsyncData) {
-        context.showSuccessToast('Vehicle added');
-        context.pop();
-      }
-    });
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Add Vehicle'),
@@ -168,11 +156,14 @@ class _AddVehicleScreenState extends ConsumerState<AddVehicleScreen> {
     );
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
     final userId = ref.read(currentUserProvider)?.id;
-    if (userId == null) return;
+    if (userId == null) {
+      context.showErrorToast('Please sign in again to add a vehicle.');
+      return;
+    }
 
     final now = DateTime.now();
     final tank = _tankController.text.trim().isEmpty
@@ -190,6 +181,14 @@ class _AddVehicleScreenState extends ConsumerState<AddVehicleScreen> {
       updatedAt: now,
     );
 
-    ref.read(vehicleNotifierProvider.notifier).addVehicle(vehicle);
+    try {
+      await ref.read(vehicleNotifierProvider.notifier).addVehicle(vehicle);
+      if (!mounted) return;
+      context.showSuccessToast('Vehicle added');
+      context.pop();
+    } catch (e) {
+      debugPrint('Failed to add vehicle: $e');
+      if (mounted) context.showErrorToast('Could not add vehicle. Please try again.');
+    }
   }
 }

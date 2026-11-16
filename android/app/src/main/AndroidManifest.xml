@@ -1,18 +1,30 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Location is only used while the app is in use (map, drive mode,
+         journal pins). No background location: Play requires a declaration
+         and a qualifying feature for it. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"
+        tools:node="remove"/>
     <uses-permission android:name="android.permission.CAMERA"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+    <!-- The camera is optional (journal photos can come from the gallery).
+         Without these, the CAMERA permission makes Play hide the app from
+         devices that have no camera / autofocus. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <!-- Required on Android 13+ (API 33). Runtime-prompted. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- flutter_local_notifications zonedSchedule uses exact alarms for
-         minute-accurate meal reminders. SCHEDULE_EXACT_ALARM is grantable
-         on Android 12+; USE_EXACT_ALARM is the alternative that doesn't
-         require user consent and is permitted for calendar/alarm apps. -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+    <!-- Meal / trip reminders use inexact alarms (a few minutes of drift is
+         fine), so no exact-alarm permission. USE_EXACT_ALARM is restricted by
+         Play to alarm-clock and calendar apps. Removed in case a library
+         merges them in. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        tools:node="remove"/>
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"
+        tools:node="remove"/>
+    <!-- Lets flutter_local_notifications reschedule reminders after reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
     <application
@@ -23,6 +35,23 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${GOOGLE_MAPS_API_KEY}"/>
+
+        <!-- flutter_local_notifications (v16+) no longer declares these.
+             Without them scheduled notifications never show and are not
+             restored after a reboot or app update. -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
 
         <!-- PostHog is initialized manually from Dart (main.dart) so we can
              enable session replay and read the key from .env. -->
@@ -43,15 +72,30 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Deep links are handled only by app_links (main.dart and
+                 supabase_flutter). Flutter's own handling would push the raw
+                 travelino:// URI into GoRouter and show "Page not found". -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Trip invites: travelino://trip/join/<code> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="travelino" android:host="trip"/>
+            </intent-filter>
+            <!-- Supabase auth redirects (password reset, email confirmation):
+                 travelino://auth-callback. Consumed by supabase_flutter. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="travelino" android:host="auth-callback"/>
             </intent-filter>
         </activity>
         <meta-data

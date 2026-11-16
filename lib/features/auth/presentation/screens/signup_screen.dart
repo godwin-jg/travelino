@@ -20,6 +20,15 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   bool _obscureConfirm = true;
 
   @override
+  void initState() {
+    super.initState();
+    // The notifier is shared with the login screen; don't show its result.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(authNotifierProvider.notifier).clearState();
+    });
+  }
+
+  @override
   void dispose() {
     _displayNameController.dispose();
     _emailController.dispose();

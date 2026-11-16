@@ -225,10 +225,17 @@ class _VibeMatchScreenState extends ConsumerState<VibeMatchScreen>
                   separatorBuilder: (context, index) => const SizedBox(height: 16),
                   itemBuilder: (context, index) {
                     final item = results[index];
+                    // Model output: tolerate "0.8" and stray types.
+                    final rawScore = item['score'];
+                    final score = rawScore is num
+                        ? rawScore.toDouble()
+                        : double.tryParse(rawScore?.toString().trim() ?? '');
                     return VibeResultCard(
-                      name: item['name'] as String? ?? '',
-                      score: (item['score'] as num?)?.toDouble() ?? 0,
-                      reason: item['reason'] as String? ?? '',
+                      name: item['name']?.toString() ?? '',
+                      score: score == null || !score.isFinite
+                          ? 0
+                          : score.clamp(0.0, 1.0),
+                      reason: item['reason']?.toString() ?? '',
                       onAddToTrip: widget.onAddPlace != null
                           ? () => widget.onAddPlace!(item)
                           : null,

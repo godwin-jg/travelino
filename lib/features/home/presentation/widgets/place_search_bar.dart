@@ -44,7 +44,19 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
   OverlayEntry? _overlayEntry;
   final ValueNotifier<List<Map<String, dynamic>>?> _suggestionsNotifier = ValueNotifier(null);
   Timer? _debounce;
+
+  /// Autocomplete session token. Google bills the keystroke requests of a
+  /// session as one unit only when the session is closed by a Place Details
+  /// call carrying the same token, so it is sent with both and rotated after
+  /// a successful pick or when the search is cleared/abandoned.
   String _sessionToken = const Uuid().v4();
+  bool _sessionUsed = false;
+
+  /// Incremented per autocomplete request; stale responses are dropped.
+  int _requestId = 0;
+
+  /// The query the current [_suggestionsNotifier] value belongs to.
+  String? _suggestionsQuery;
   bool _isLoading = false;
   bool _hasError = false;
   String _lastQuery = '';
@@ -80,36 +92,55 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
     }
   }
 
+  void _rotateSession() {
+    _sessionToken = const Uuid().v4();
+    _sessionUsed = false;
+  }
+
   void _onSearchChanged(String query) {
     _debounce?.cancel();
     _lastQuery = query;
 
     if (query.length < 2) {
+      // Invalidate any in-flight request and treat the search as abandoned.
+      _requestId++;
+      if (_sessionUsed) _rotateSession();
       _removeOverlay();
       setState(() { _isLoading = false; _hasError = false; });
       _suggestionsNotifier.value = null;
+      _suggestionsQuery = null;
       return;
     }
 
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
+      final requestId = ++_requestId;
 
       setState(() { _isLoading = true; _hasError = false; });
       _showOverlay(); // Show overlay in loading state or with previous results
 
       try {
+        _sessionUsed = true;
         final results = await widget.placesService.autocomplete(
           query: query,
           sessionToken: _sessionToken,
         );
 
-        if (!mounted) return;
+        // Drop out-of-order responses (an older, slower query finishing
+        // after a newer one) and responses for text that has since changed.
+        if (!mounted ||
+            requestId != _requestId ||
+            query != _controller.text) {
+          return;
+        }
 
         setState(() { _isLoading = false; });
+        _suggestionsQuery = query;
         _suggestionsNotifier.value = results;
       } catch (_) {
-        if (mounted) {
+        if (mounted && requestId == _requestId) {
           setState(() { _isLoading = false; _hasError = true; });
+          _suggestionsQuery = null;
           _suggestionsNotifier.value = [];
         }
       }
@@ -244,29 +275,57 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
   }
 
 
+  /// Resolves the picked suggestion's coordinates and reports it. Only calls
+  /// [PlaceSearchBar.onPlaceSelected] once lat/lng are known; on failure the
+  /// typed text is restored and the session kept, so a retry stays in the
+  /// same billing session.
   Future<void> _onSuggestionTapped(Map<String, dynamic> place) async {
+    // A pending debounce would otherwise fire after the pick, re-open the
+    // overlay and start a new autocomplete session.
+    _debounce?.cancel();
+    // Also tags this pick: a newer pick or search makes its result stale.
+    final pick = ++_requestId;
     _removeOverlay();
 
     final placeId = place['place_id'] as String? ?? '';
     final description = place['description'] as String? ?? '';
+    final typedText = _controller.text;
 
     _controller.text = description;
     _focusNode.unfocus();
+    setState(() { _isLoading = true; _hasError = false; });
 
     double? lat;
     double? lng;
 
-    try {
-      final details =
-          await widget.placesService.getPlaceDetails(placeId: placeId);
-      final geometry = details['geometry'] as Map<String, dynamic>?;
-      final location = geometry?['location'] as Map<String, dynamic>?;
-      lat = (location?['lat'] as num?)?.toDouble();
-      lng = (location?['lng'] as num?)?.toDouble();
-    } catch (_) {}
+    if (placeId.isNotEmpty) {
+      try {
+        final details = await widget.placesService.getPlaceDetails(
+          placeId: placeId,
+          fields: PlaceFields.location,
+          sessionToken: _sessionToken,
+        );
+        final geometry = details['geometry'] as Map<String, dynamic>?;
+        final location = geometry?['location'] as Map<String, dynamic>?;
+        lat = (location?['lat'] as num?)?.toDouble();
+        lng = (location?['lng'] as num?)?.toDouble();
+      } catch (_) {}
+    }
 
-    _sessionToken = const Uuid().v4();
+    // A slower Details for an earlier pick must not override a later pick
+    // (or restore stale text over it); the newer request owns the bar now.
+    if (!mounted || pick != _requestId) return;
+    setState(() { _isLoading = false; });
 
+    if (lat == null || lng == null) {
+      _controller.text = typedText;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text("Couldn't load that place. Try again.")),
+      );
+      return;
+    }
+
+    _rotateSession();
     widget.onPlaceSelected(description, placeId, lat, lng);
   }
 
@@ -310,24 +369,34 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
           onChanged: _onSearchChanged,
           textInputAction: widget.textInputAction,
           onSubmitted: (val) async {
+            _debounce?.cancel();
             if (widget.onSubmitted != null) {
               widget.onSubmitted!(val);
               return;
             }
-            if (_suggestionsNotifier.value != null && _suggestionsNotifier.value!.isNotEmpty) {
-              _onSuggestionTapped(_suggestionsNotifier.value!.first);
+            final cached = _suggestionsNotifier.value;
+            // Only reuse suggestions that belong to exactly this text.
+            if (_suggestionsQuery == val && cached != null && cached.isNotEmpty) {
+              _onSuggestionTapped(cached.first);
             } else if (val.trim().isNotEmpty) {
+              final requestId = ++_requestId;
               setState(() { _isLoading = true; });
               try {
+                _sessionUsed = true;
                 final results = await widget.placesService.autocomplete(
                   query: val,
                   sessionToken: _sessionToken,
                 );
-                if (results.isNotEmpty && mounted) {
+                if (!mounted || requestId != _requestId) return;
+                setState(() { _isLoading = false; });
+                if (results.isNotEmpty) {
                   _onSuggestionTapped(results.first);
                 }
-              } catch (_) {}
-              if (mounted) setState(() { _isLoading = false; });
+              } catch (_) {
+                if (mounted && requestId == _requestId) {
+                  setState(() { _isLoading = false; });
+                }
+              }
             }
           },
           style: Theme.of(context).textTheme.bodyLarge,
@@ -354,9 +423,15 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
                     ? IconButton(
                         icon: const Icon(Icons.clear, size: 20),
                         onPressed: () {
+                          _debounce?.cancel();
+                          _requestId++;
                           _controller.clear();
+                          _lastQuery = '';
                           _removeOverlay();
                           _suggestionsNotifier.value = null;
+                          _suggestionsQuery = null;
+                          // Clearing abandons the search: start a new session.
+                          _rotateSession();
                           widget.onClear?.call();
                         },
                         style: IconButton.styleFrom(

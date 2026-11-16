@@ -149,13 +149,22 @@ class PaginatedTemplatesNotifier
   final PlanTemplateRepository _repo;
   static const int _pageSize = 20;
 
+  /// Bumped on every (re)load; responses from an older generation — a slow
+  /// search for a previous query, or a page of the previous sort — are
+  /// dropped instead of overwriting or being appended to the current list.
+  int _generation = 0;
+
   /// When the user is searching, relevance ranking is most useful; otherwise
   /// honour the chosen sort chip.
   String _effectiveSort(TemplateDiscoveryFilters f) =>
       f.query.trim().isNotEmpty ? 'relevance' : f.sort.rpcValue;
 
   Future<void> loadInitial() async {
-    state = state.copyWith(status: DiscoveryStatus.loading);
+    final generation = ++_generation;
+    state = state.copyWith(
+      status: DiscoveryStatus.loading,
+      isLoadingMore: false,
+    );
     final f = state.filters;
     try {
       final page = await _repo.searchTemplates(
@@ -167,12 +176,14 @@ class PaginatedTemplatesNotifier
         limit: _pageSize,
         offset: 0,
       );
+      if (!mounted || generation != _generation) return;
       state = state.copyWith(
         templates: page,
         status: DiscoveryStatus.ready,
         hasMore: page.length == _pageSize,
       );
     } catch (_) {
+      if (!mounted || generation != _generation) return;
       state = state.copyWith(
         status: DiscoveryStatus.error,
         hasMore: false,
@@ -186,6 +197,7 @@ class PaginatedTemplatesNotifier
         state.status != DiscoveryStatus.ready) {
       return;
     }
+    final generation = _generation;
     state = state.copyWith(isLoadingMore: true);
     final f = state.filters;
     try {
@@ -198,12 +210,19 @@ class PaginatedTemplatesNotifier
         limit: _pageSize,
         offset: state.templates.length,
       );
+      if (!mounted || generation != _generation) return;
+      // Offsets shift when plans are published mid-scroll; skip repeats.
+      final seen = {for (final t in state.templates) t.id};
       state = state.copyWith(
-        templates: [...state.templates, ...page],
+        templates: [
+          ...state.templates,
+          ...page.where((t) => seen.add(t.id)),
+        ],
         isLoadingMore: false,
         hasMore: page.length == _pageSize,
       );
     } catch (_) {
+      if (!mounted || generation != _generation) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }
@@ -219,6 +238,73 @@ final paginatedTemplatesProvider = StateNotifierProvider.autoDispose<
     PaginatedTemplatesNotifier, PaginatedTemplatesState>((ref) {
   return PaginatedTemplatesNotifier(ref.watch(planTemplateRepositoryProvider));
 });
+
+// ---------------------------------------------------------------------------
+// "Show more" lists (saved, following, author plans, reviews)
+// ---------------------------------------------------------------------------
+
+/// One offset-paginated list and its paging status.
+class PagedList<T> {
+  const PagedList({
+    this.items = const [],
+    this.hasMore = false,
+    this.loadingMore = false,
+  });
+
+  final List<T> items;
+  final bool hasMore;
+  final bool loadingMore;
+}
+
+/// Loads the first page on creation and appends further pages on
+/// [loadMore]. Invalidate the provider to start over from page one.
+class PagedListNotifier<T> extends StateNotifier<AsyncValue<PagedList<T>>> {
+  PagedListNotifier(
+    this._fetch, {
+    required this.idOf,
+    required this.pageSize,
+  }) : super(const AsyncLoading()) {
+    _loadFirst();
+  }
+
+  final Future<List<T>> Function(int offset, int limit) _fetch;
+
+  /// Identity used to drop repeats when offsets shift between pages.
+  final Object Function(T item) idOf;
+  final int pageSize;
+
+  Future<void> _loadFirst() async {
+    final next = await AsyncValue.guard(() async {
+      final page = await _fetch(0, pageSize);
+      return PagedList<T>(items: page, hasMore: page.length == pageSize);
+    });
+    if (mounted) state = next;
+  }
+
+  /// Appends the next page. On failure the loaded items stay and the error
+  /// is rethrown so the caller can tell the user.
+  Future<void> loadMore() async {
+    final current = state.valueOrNull;
+    if (current == null || !current.hasMore || current.loadingMore) return;
+    state = AsyncData(PagedList<T>(
+      items: current.items,
+      hasMore: true,
+      loadingMore: true,
+    ));
+    try {
+      final page = await _fetch(current.items.length, pageSize);
+      if (!mounted) return;
+      final seen = {for (final item in current.items) idOf(item)};
+      state = AsyncData(PagedList<T>(
+        items: [...current.items, ...page.where((e) => seen.add(idOf(e)))],
+        hasMore: page.length == pageSize,
+      ));
+    } catch (_) {
+      if (mounted) state = AsyncData(current);
+      rethrow;
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Social — ratings + saves ("Want to go")
@@ -239,11 +325,17 @@ final myTemplateRatingProvider =
   return ref.watch(planTemplateRepositoryProvider).myRating(templateId);
 });
 
-/// The current user's saved plans ("Want to go" screen).
-final mySavedTemplatesProvider = FutureProvider<List<PlanTemplate>>((ref) {
+/// The current user's saved plans ("Want to go" screen), paginated.
+final mySavedTemplatesProvider = StateNotifierProvider.autoDispose<
+    PagedListNotifier<PlanTemplate>, AsyncValue<PagedList<PlanTemplate>>>((ref) {
   // Re-fetch when the saved set changes.
   ref.watch(mySavedTemplateIdsProvider);
-  return ref.watch(planTemplateRepositoryProvider).mySavedTemplates();
+  final repo = ref.watch(planTemplateRepositoryProvider);
+  return PagedListNotifier<PlanTemplate>(
+    (offset, limit) => repo.mySavedTemplates(limit: limit, offset: offset),
+    idOf: (t) => t.id,
+    pageSize: 50,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -257,25 +349,49 @@ final authorProfileProvider =
   return ref.watch(planTemplateRepositoryProvider).authorProfile(userId);
 });
 
-final authorTemplatesProvider =
-    FutureProvider.family<List<PlanTemplate>, String>((ref, userId) {
-  return ref.watch(planTemplateRepositoryProvider).authorTemplates(userId);
+/// A creator's published plans, paginated.
+final authorTemplatesProvider = StateNotifierProvider.autoDispose.family<
+    PagedListNotifier<PlanTemplate>,
+    AsyncValue<PagedList<PlanTemplate>>,
+    String>((ref, userId) {
+  final repo = ref.watch(planTemplateRepositoryProvider);
+  return PagedListNotifier<PlanTemplate>(
+    (offset, limit) =>
+        repo.authorTemplates(userId, limit: limit, offset: offset),
+    idOf: (t) => t.id,
+    pageSize: 30,
+  );
 });
 
-/// Published plans by creators the current user follows ("Following" feed).
-final followingFeedProvider = FutureProvider<List<PlanTemplate>>((ref) {
+/// Published plans by creators the current user follows ("Following" feed),
+/// paginated.
+final followingFeedProvider = StateNotifierProvider.autoDispose<
+    PagedListNotifier<PlanTemplate>, AsyncValue<PagedList<PlanTemplate>>>((ref) {
   ref.watch(supabaseUserIdProvider);
-  return ref.watch(planTemplateRepositoryProvider).followingFeed();
+  final repo = ref.watch(planTemplateRepositoryProvider);
+  return PagedListNotifier<PlanTemplate>(
+    (offset, limit) => repo.followingFeed(limit: limit, offset: offset),
+    idOf: (t) => t.id,
+    pageSize: 30,
+  );
 });
 
 // ---------------------------------------------------------------------------
 // Reviews
 // ---------------------------------------------------------------------------
 
-/// Visible reviews for a plan, newest first.
-final reviewsForTemplateProvider =
-    FutureProvider.family<List<PlanReview>, String>((ref, templateId) {
-  return ref.watch(planTemplateRepositoryProvider).reviewsForTemplate(templateId);
+/// Visible reviews for a plan, newest first, paginated.
+final reviewsForTemplateProvider = StateNotifierProvider.autoDispose.family<
+    PagedListNotifier<PlanReview>,
+    AsyncValue<PagedList<PlanReview>>,
+    String>((ref, templateId) {
+  final repo = ref.watch(planTemplateRepositoryProvider);
+  return PagedListNotifier<PlanReview>(
+    (offset, limit) =>
+        repo.reviewsForTemplate(templateId, limit: limit, offset: offset),
+    idOf: (r) => r.id,
+    pageSize: 30,
+  );
 });
 
 /// The current user's own review for a plan (null if none).

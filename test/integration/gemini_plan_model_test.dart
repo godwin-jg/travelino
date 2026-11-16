@@ -1,10 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:travelino/core/services/gemini_service.dart';
+
+import '../support/live_tests.dart';
 
 String _extractJson(String text) {
   final trimmed = text.trim();
@@ -19,29 +20,22 @@ String _extractJson(String text) {
 }
 
 /// Real API test for the plan generation model. Run with:
-///   flutter test test/integration/gemini_plan_model_test.dart
+///   RUN_LIVE_TESTS=1 flutter test test/integration/gemini_plan_model_test.dart
 ///
-/// Requires .env with GEMINI_API_KEY set. Skips if missing.
+/// Requires .env with GEMINI_API_KEY set; fails with a clear message when the
+/// file or the key is missing.
 void main() {
   late String apiKey;
   late String modelId;
 
   setUpAll(() async {
-    try {
-      await dotenv.load(fileName: '.env');
-    } catch (_) {
-      // .env not found
-    }
-    apiKey = dotenv.env['GEMINI_API_KEY'] ?? '';
+    if (!runLiveTests) return;
+    loadLiveEnv();
+    apiKey = requireLiveEnv('GEMINI_API_KEY');
     modelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
   });
 
   test('plan model responds to a minimal streaming request', () async {
-    if (apiKey.isEmpty) {
-      print('Skipped: set GEMINI_API_KEY in .env to run this test');
-      return;
-    }
-
     final model = GenerativeModel(
       model: modelId,
       apiKey: apiKey,
@@ -72,14 +66,9 @@ void main() {
       final decoded = jsonDecode(extracted) as Map<String, dynamic>;
       expect(decoded['ok'], true);
     }
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  }, timeout: const Timeout(Duration(seconds: 30)), skip: skipUnlessLive);
 
   test('plan model returns parseable JSON for a tiny plan-like prompt', () async {
-    if (apiKey.isEmpty) {
-      print('Skipped: set GEMINI_API_KEY in .env to run this test');
-      return;
-    }
-
     final model = GenerativeModel(
       model: modelId,
       apiKey: apiKey,
@@ -120,5 +109,5 @@ Schema: {"route_summary":"string","timeline":[{"title":"string","type":"string",
     }
     // If not parseable JSON, at least we got a substantial response (model works)
     expect(raw.length, greaterThan(20), reason: 'Expected plan-like response');
-  }, timeout: const Timeout(Duration(seconds: 45)));
+  }, timeout: const Timeout(Duration(seconds: 45)), skip: skipUnlessLive);
 }

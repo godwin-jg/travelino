@@ -8,8 +8,9 @@ import 'package:travelino/features/plans/data/builder_event.dart';
 /// manual builder runs.
 ///
 /// Manual times are honoured when an event has [BuilderEvent.time] set; events
-/// without a time are sequenced from the running clock. Calling with events
-/// whose times were cleared yields a fully auto-scheduled plan.
+/// without a time are sequenced from the running clock, which starts each day
+/// at `dayStarts[day]` (falling back to [defaultDayStartMinutes]). Calling with
+/// events whose times were cleared yields a fully auto-scheduled plan.
 class ItineraryScheduler {
   const ItineraryScheduler._();
 
@@ -21,6 +22,7 @@ class ItineraryScheduler {
   static Map<String, dynamic> build(
     List<BuilderEvent> events, {
     int dayStartMinutes = defaultDayStartMinutes,
+    Map<int, int> dayStarts = const {},
   }) {
     final byDay = <int, List<BuilderEvent>>{};
     for (final e in events) {
@@ -32,16 +34,23 @@ class ItineraryScheduler {
     double totalDistance = 0;
     double foodCost = 0;
     double entryCost = 0;
+    var driveMinutesTotal = 0;
+    // Sum over days of first start to last end (drives included).
+    var tripMinutesTotal = 0;
 
     for (final day in days) {
       final dayEvents = byDay[day]!;
-      var clock = dayStartMinutes;
+      var clock = dayStarts[day] ?? dayStartMinutes;
+      int? dayFirst;
+      int? dayLast;
 
       for (var i = 0; i < dayEvents.length; i++) {
         final e = dayEvents[i];
         final pinned = _parseHhmm(e.time);
         final start = pinned ?? clock;
         final end = start + e.durationMinutes;
+        if (dayFirst == null || start < dayFirst) dayFirst = start;
+        if (dayLast == null || end > dayLast) dayLast = end;
 
         timeline.add({
           '_local_id': e.localId,
@@ -94,16 +103,24 @@ class ItineraryScheduler {
                 'is_hidden_gem': false,
               });
               totalDistance += km;
+              driveMinutesTotal += mins;
               clock += mins;
+              if (clock > dayLast) dayLast = clock;
             }
           }
         }
       }
+      if (dayFirst != null && dayLast != null) {
+        tripMinutesTotal += dayLast - dayFirst;
+      }
     }
 
+    double hours(int minutes) => double.parse((minutes / 60).toStringAsFixed(1));
     final totalCost = foodCost + entryCost;
     return {
       'total_distance_km': double.parse(totalDistance.toStringAsFixed(1)),
+      'total_driving_hours': hours(driveMinutesTotal),
+      'total_trip_hours': hours(tripMinutesTotal),
       'total_cost_estimate': totalCost.round(),
       'recommended_days': days.isEmpty ? 1 : days.last,
       'timeline': timeline,
@@ -126,6 +143,9 @@ class ItineraryScheduler {
     }).toList();
     return {...itinerary, 'timeline': cleaned};
   }
+
+  /// Parses "HH:mm" into minutes since midnight; null when malformed.
+  static int? parseHhmm(String? value) => _parseHhmm(value);
 
   static int? _parseHhmm(String? value) {
     if (value == null) return null;

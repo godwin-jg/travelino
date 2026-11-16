@@ -3,6 +3,17 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/data/route_discovery_service.dart';
 
+/// Prefix of the id given to a Discover entry built from one of the user's
+/// own stops that has no Google place_id. Such ids are only local selection
+/// keys: never send them to the Places API or store them as a place_id.
+const existingStopPlaceIdPrefix = 'existing_';
+
+/// Whether [placeId] is a real Google place_id (not a local synthetic key).
+bool isGooglePlaceId(String? placeId) =>
+    placeId != null &&
+    placeId.isNotEmpty &&
+    !placeId.startsWith(existingStopPlaceIdPrefix);
+
 /// Snapshot of in-flight discovery work. Emitted incrementally while a
 /// `discoverAlongRoute` call is running so the loading screen can show
 /// real progress (places streaming in, probe counter) instead of a generic
@@ -43,7 +54,10 @@ class DiscoveryProgressNotifier extends StateNotifier<DiscoveryProgress> {
   }
 }
 
-final discoveryProgressProvider = StateNotifierProvider.family<
+// All discovery providers are autoDispose: they live exactly as long as the
+// Discover screen listens to them, so leaving the screen resets them (and
+// cancels an in-flight run) without touching `ref` in State.dispose().
+final discoveryProgressProvider = StateNotifierProvider.autoDispose.family<
     DiscoveryProgressNotifier, DiscoveryProgress, String>(
   (ref, tripId) => DiscoveryProgressNotifier(),
 );
@@ -56,6 +70,11 @@ class RouteDiscoveryNotifier
   final RouteDiscoveryService _service;
   final DiscoveryProgressNotifier _progress;
 
+  /// Bumped by every new run, [clear] and [dispose]. A run only writes state
+  /// (or progress) while its captured generation is still current, so an
+  /// abandoned or superseded run can never latch its result.
+  int _generation = 0;
+
   Future<void> discover({
     required LatLng origin,
     required LatLng destination,
@@ -63,6 +82,9 @@ class RouteDiscoveryNotifier
     List<String> vibeTags = const [],
     double radiusMeters = 25000.0,
   }) async {
+    final generation = ++_generation;
+    bool isStale() => !mounted || generation != _generation;
+
     state = const AsyncLoading();
     _progress.reset();
     try {
@@ -72,23 +94,41 @@ class RouteDiscoveryNotifier
         existingWaypoints: waypoints,
         vibeTags: vibeTags,
         searchRadiusMeters: radiusMeters,
-        onPlaceDiscovered: _progress.addPlace,
-        onProbeProgress: _progress.setProgress,
+        onPlaceDiscovered: (place) {
+          if (!isStale() && _progress.mounted) _progress.addPlace(place);
+        },
+        onProbeProgress: (done, total) {
+          if (!isStale() && _progress.mounted) {
+            _progress.setProgress(done, total);
+          }
+        },
+        // Lets the service stop issuing Nearby Search probes once this run
+        // is abandoned (screen left, rediscover, clear).
+        isCancelled: isStale,
       );
+      if (isStale()) return;
       state = AsyncData(result);
     } catch (e, st) {
+      if (isStale()) return;
       state = AsyncError(e, st);
     }
   }
 
   void clear() {
+    _generation++;
     state = const AsyncData(null);
-    _progress.reset();
+    if (_progress.mounted) _progress.reset();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    super.dispose();
   }
 }
 
 final routeDiscoveryProvider =
-    StateNotifierProvider.family<
+    StateNotifierProvider.autoDispose.family<
       RouteDiscoveryNotifier,
       AsyncValue<RouteDiscoveryResult?>,
       String
@@ -100,7 +140,7 @@ final routeDiscoveryProvider =
     });
 
 final selectedRouteIndexProvider =
-    StateProvider.family<int, String>((ref, tripId) => 0);
+    StateProvider.autoDispose.family<int, String>((ref, tripId) => 0);
 
 class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
   SelectedPlacesNotifier() : super([]);
@@ -139,6 +179,6 @@ class SelectedPlacesNotifier extends StateNotifier<List<DiscoveredPlace>> {
 }
 
 final selectedPlacesProvider =
-    StateNotifierProvider.family<SelectedPlacesNotifier, List<DiscoveredPlace>, String>((ref, tripId) {
+    StateNotifierProvider.autoDispose.family<SelectedPlacesNotifier, List<DiscoveredPlace>, String>((ref, tripId) {
       return SelectedPlacesNotifier();
     });

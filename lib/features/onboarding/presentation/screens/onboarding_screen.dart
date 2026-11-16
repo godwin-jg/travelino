@@ -10,6 +10,15 @@ Future<bool> hasSeenOnboarding() async {
   return prefs.getBool(_prefsKey) ?? false;
 }
 
+Future<void> _markOnboardingSeen() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefsKey, true);
+  } catch (_) {
+    // Best-effort: worst case the intro shows once more.
+  }
+}
+
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
 
@@ -49,14 +58,22 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    // Mark as seen as soon as it is shown: leaving with system Back / a
+    // predictive-back swipe (not just Skip / Get started) must not bring the
+    // intro back on every launch.
+    _markOnboardingSeen();
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
   }
 
   Future<void> _finish() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefsKey, true);
+    await _markOnboardingSeen();
     if (mounted) context.go('/home');
   }
 

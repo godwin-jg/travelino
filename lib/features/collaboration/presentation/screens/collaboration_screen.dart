@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 
@@ -27,6 +28,7 @@ class CollaborationScreen extends ConsumerStatefulWidget {
 
 class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
   StreamSubscription<List<Map<String, dynamic>>>? _realtimeSub;
+  bool _leaving = false;
 
   @override
   void initState() {
@@ -52,6 +54,49 @@ class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
     super.dispose();
   }
 
+  Future<void> _confirmLeave(Trip trip) async {
+    final title = trip.title?.trim();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Leave trip?'),
+        content: Text(
+          'You will lose access to '
+          '${title == null || title.isEmpty ? 'this trip' : '"$title"'}. '
+          'To rejoin, you will need a new invite code from the owner.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _leaving = true);
+    try {
+      await ref
+          .read(collaborationNotifierProvider.notifier)
+          .leaveTrip(widget.tripId);
+    } catch (_) {
+      // The notifier's error state shows the toast (see the listener).
+      if (mounted) setState(() => _leaving = false);
+      return;
+    }
+    if (!mounted) return;
+    context.showSuccessToast('You left the trip.');
+    context.go('/home');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -65,7 +110,12 @@ class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
 
     ref.listen<AsyncValue<void>>(collaborationNotifierProvider, (prev, next) {
       if (next is AsyncError) {
-        context.showErrorToast('Error: ${next.error}');
+        final error = next.error;
+        context.showErrorToast(
+          error is CollaborationException
+              ? error.message
+              : 'Something went wrong. Please try again.',
+        );
       }
     });
 
@@ -104,6 +154,8 @@ class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
                 ShareSection(
                   tripId: widget.tripId,
                   shareCode: trip.shareCode,
+                  isOwner: isTripOwner,
+                  tripTitle: trip.title,
                 ),
                 const SizedBox(height: 24),
                 Text(
@@ -120,6 +172,29 @@ class _CollaborationScreenState extends ConsumerState<CollaborationScreen> {
                   isTripOwner,
                   notifierState,
                 ),
+                if (!isTripOwner && currentUser != null) ...[
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _leaving ? null : () => _confirmLeave(trip),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                        side: BorderSide(
+                          color: theme.colorScheme.error.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      icon: _leaving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.logout_rounded, size: 18),
+                      label: Text(_leaving ? 'Leaving...' : 'Leave trip'),
+                    ),
+                  ),
+                ],
               ],
             ),
           );
@@ -203,7 +278,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Share the link to invite friends.',
+            'Share the invite code to invite friends.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
             ),

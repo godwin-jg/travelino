@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -40,7 +39,30 @@ class PlanRouteMap extends StatefulWidget {
 }
 
 class _PlanRouteMapState extends State<PlanRouteMap> {
-  final _controller = Completer<GoogleMapController>();
+  // Nullable (not a Completer) because the GoogleMap leaves the tree when
+  // the points become empty and a fresh one is created when they return.
+  GoogleMapController? _controller;
+  int _fitGeneration = 0;
+
+  @override
+  void didUpdateWidget(covariant PlanRouteMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.points.isEmpty) {
+      // The map is removed from the tree; its controller dies with it.
+      _controller = null;
+      return;
+    }
+    if (!_samePoints(oldWidget.points, widget.points)) _fit();
+  }
+
+  static bool _samePoints(List<PlanMapPoint> a, List<PlanMapPoint> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].lat != b[i].lat || a[i].lng != b[i].lng) return false;
+    }
+    return true;
+  }
 
   LatLngBounds _bounds() {
     var minLat = widget.points.first.lat;
@@ -87,13 +109,27 @@ class _PlanRouteMapState extends State<PlanRouteMap> {
     return markers;
   }
 
+  /// Frames all current points. Called when the map is created and whenever
+  /// the parent passes a different set of points (e.g. after a replan).
   Future<void> _fit() async {
-    final controller = await _controller.future;
+    final controller = _controller;
+    if (controller == null) return;
+    final generation = ++_fitGeneration;
     // A short delay lets the map lay out before we fit bounds, avoiding a
     // "padding too large" no-op on first frame.
     await Future<void>.delayed(const Duration(milliseconds: 250));
-    if (!mounted) return;
-    await controller.moveCamera(CameraUpdate.newLatLngBounds(_bounds(), 40));
+    if (!mounted ||
+        generation != _fitGeneration ||
+        !identical(controller, _controller) ||
+        widget.points.isEmpty) {
+      return;
+    }
+    try {
+      await controller.moveCamera(CameraUpdate.newLatLngBounds(_bounds(), 40));
+    } catch (e) {
+      // The map can be torn down between the check and the call.
+      debugPrint('[PlanRouteMap] fit failed: $e');
+    }
   }
 
   @override
@@ -129,7 +165,7 @@ class _PlanRouteMapState extends State<PlanRouteMap> {
               tiltGesturesEnabled: false,
               rotateGesturesEnabled: false,
               onMapCreated: (c) {
-                _controller.complete(c);
+                _controller = c;
                 _fit();
               },
             ),

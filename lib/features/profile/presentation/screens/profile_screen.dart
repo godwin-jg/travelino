@@ -8,10 +8,13 @@ import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
+import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/journal/data/photo_sanitizer.dart';
 import 'package:travelino/features/profile/presentation/providers/profile_providers.dart';
 import 'package:travelino/features/profile/presentation/widgets/vehicle_card.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
+import 'package:travelino/core/ui/widgets/privacy_settings_tiles.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -22,6 +25,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _uploadingAvatar = false;
+  bool _deletingAccount = false;
 
   Future<void> _pickAndUploadAvatar() async {
     final picker = ImagePicker();
@@ -30,27 +34,130 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       maxWidth: 512,
       maxHeight: 512,
       imageQuality: 85,
+      // Skips the photo-library metadata request on iOS. It does NOT strip
+      // EXIF (image_picker_android ignores it): ProfileRepository.uploadAvatar
+      // removes GPS and other metadata before the public upload.
+      requestFullMetadata: false,
     );
     if (picked == null || !mounted) return;
 
-    final bytes = await picked.readAsBytes();
-    final ext = picked.name.split('.').last.toLowerCase();
-
     setState(() => _uploadingAvatar = true);
     try {
-      await ref
-          .read(profileNotifierProvider.notifier)
-          .uploadAvatar(bytes, ext);
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      await ref.read(profileNotifierProvider.notifier).uploadAvatar(bytes);
       if (mounted) {
         context.showSuccessToast('Photo updated');
       }
     } catch (e) {
+      debugPrint('Avatar upload failed: $e');
       if (mounted) {
-        context.showErrorToast('Could not upload photo');
+        context.showErrorToast(e is UnsupportedPhotoException
+            ? e.toString()
+            : 'Could not upload photo');
       }
     } finally {
       if (mounted) setState(() => _uploadingAvatar = false);
     }
+  }
+
+  Future<void> _signOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign Out'),
+        content: const Text('Are you sure you want to sign out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final notifier = ref.read(authNotifierProvider.notifier);
+    await notifier.signOut();
+    // On success the router has already moved to /login.
+    if (!mounted) return;
+    final authState = ref.read(authNotifierProvider);
+    if (authState.hasError) {
+      context.showErrorToast(authState.error ?? 'Could not sign out.');
+    }
+  }
+
+  Future<void> _deleteAccount() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Account'),
+        content: const Text(
+          'This permanently deletes your account and its data, including '
+          'your trips, journal entries and photos, and vehicles. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    // Signing out makes the router leave this screen, possibly before the
+    // call returns, so grab what's needed afterwards up front.
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.of(context);
+    final notifier = ref.read(authNotifierProvider.notifier);
+
+    setState(() => _deletingAccount = true);
+    try {
+      await notifier.deleteAccount();
+    } catch (e) {
+      debugPrint('Account deletion failed: $e');
+      if (mounted) {
+        setState(() => _deletingAccount = false);
+        context.showErrorToast(
+          'Could not delete your account. Please check your connection and '
+          'try again.',
+        );
+      }
+      return;
+    }
+
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Your account and data have been deleted.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    router.go('/login');
+  }
+
+  Future<void> _showJoinTripDialog() async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (_) => const _JoinTripDialog(),
+    );
+    if (code == null || !mounted) return;
+    context.push('/trip/join/${Uri.encodeComponent(code)}');
   }
 
   @override
@@ -59,14 +166,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profileAsync = ref.watch(currentProfileProvider);
     final vehiclesAsync = ref.watch(vehiclesProvider);
     final themeMode = ref.watch(themeProvider);
-    final tripsAsync = ref.watch(recentTripsProvider);
+    // Uncapped totals of owned + joined trips (recentTripsProvider stops at 20).
+    final tripStats = ref.watch(tripStatsProvider).valueOrNull;
     final profileCurrency = ref.watch(profileCurrencyProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      body: profileAsync.when(
+    final body = profileAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(
           child: Column(
@@ -78,6 +184,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               const SizedBox(height: 12),
               Text('Failed to load profile',
                   style: theme.textTheme.bodyLarge),
+              const SizedBox(height: 12),
+              FilledButton.tonal(
+                onPressed: () => ref.invalidate(currentProfileProvider),
+                child: const Text('Retry'),
+              ),
             ],
           ),
         ),
@@ -87,12 +198,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           final initial =
               displayName.isNotEmpty ? displayName[0].toUpperCase() : '?';
 
-          final trips = tripsAsync.valueOrNull ?? [];
-          final totalTrips = trips.length;
-          final completedTrips =
-              trips.where((t) => t.status == 'completed').length;
+          final totalTrips = tripStats?.total ?? 0;
+          final completedTrips = tripStats?.completed ?? 0;
 
-          return CustomScrollView(
+          return RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(vehiclesProvider);
+              ref.invalidate(currentProfileProvider);
+              ref.invalidate(tripStatsProvider);
+              try {
+                await ref.read(currentProfileProvider.future);
+              } catch (_) {
+                // The error state (with Retry) renders instead.
+              }
+            },
+            child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
                 child: Container(
@@ -237,6 +358,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+
+              // Shared trips: invite links aren't tappable in most chat
+              // apps, so invitees can type the code in here instead.
+              Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: Icon(Icons.group_add_outlined, size: 22, color: colorScheme.primary),
+                  title: const Text('Join a trip with a code'),
+                  subtitle: const Text('Got an invite code from a friend?'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _showJoinTripDialog,
+                ),
+              ),
               const SizedBox(height: 28),
 
               // Vehicles section
@@ -305,6 +442,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 32),
 
+              _SectionHeader(title: 'Privacy'),
+              const SizedBox(height: 8),
+              Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                clipBehavior: Clip.antiAlias,
+                child: const Column(
+                  children: [
+                    AnalyticsOptOutTile(),
+                    Divider(height: 1),
+                    NotificationRemindersTile(),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+
               _SectionHeader(title: 'About'),
               const SizedBox(height: 8),
               Card(
@@ -342,31 +495,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: Column(
                   children: [
                     ListTile(
-                      onTap: () async {
-                        final confirmed = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Sign Out'),
-                            content: const Text('Are you sure you want to sign out?'),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Cancel'),
-                              ),
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Theme.of(ctx).colorScheme.error,
-                                ),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Sign Out'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirmed == true) {
-                          ref.read(authNotifierProvider.notifier).signOut();
-                        }
-                      },
+                      onTap: _signOut,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                       leading: Icon(Icons.logout_rounded, color: colorScheme.error, size: 22),
                       title: Text(
@@ -379,34 +508,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                     Divider(height: 1, color: colorScheme.error.withAlpha(20)),
                     ListTile(
-                      onTap: () async {
-                        final confirmed = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Delete Account'),
-                            content: const Text(
-                              'This will permanently delete your account and all trips. '
-                              'This cannot be undone.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Cancel'),
-                              ),
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Theme.of(ctx).colorScheme.error,
-                                ),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Delete Account'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirmed == true) {
-                          ref.read(authNotifierProvider.notifier).deleteAccount();
-                        }
-                      },
+                      onTap: _deletingAccount ? null : _deleteAccount,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                       leading: Icon(Icons.delete_forever_rounded, color: colorScheme.error, size: 22),
                       title: Text(
@@ -425,8 +527,39 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
             ],
+            ),
           );
         },
+      );
+
+    return PopScope(
+      canPop: !_deletingAccount,
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            body,
+            if (_deletingAccount) ...[
+              const ModalBarrier(dismissible: false, color: Colors.black45),
+              Center(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text('Deleting your account…', style: theme.textTheme.bodyLarge),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -486,8 +619,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   context.showSuccessToast('Profile updated');
                 }
               } catch (e) {
+                debugPrint('Display name update failed: $e');
                 if (context.mounted) {
-                  context.showErrorToast('Failed to update: $e');
+                  context.showErrorToast('Could not update your name. Please try again.');
                 }
               }
             },
@@ -496,6 +630,73 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ],
       ),
     ).then((_) => controller.dispose());
+  }
+}
+
+/// Asks for a trip invite code. Pops with the normalized code, or null.
+class _JoinTripDialog extends StatefulWidget {
+  const _JoinTripDialog();
+
+  @override
+  State<_JoinTripDialog> createState() => _JoinTripDialogState();
+}
+
+class _JoinTripDialogState extends State<_JoinTripDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String? get _code => CollaborationRepository.parseShareCode(_controller.text);
+
+  void _submit() {
+    final code = _code;
+    if (code != null) Navigator.pop(context, code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Join a trip'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Enter the invite code the trip owner shared with you. '
+            'You can also paste their whole invite message.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.go,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _submit(),
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            decoration: const InputDecoration(
+              hintText: 'Invite code',
+              prefixIcon: Icon(Icons.vpn_key_outlined, size: 20),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _code == null ? null : _submit,
+          child: const Text('Join'),
+        ),
+      ],
+    );
   }
 }
 

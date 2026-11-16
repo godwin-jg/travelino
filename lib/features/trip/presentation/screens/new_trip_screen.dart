@@ -50,6 +50,15 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
   int _durationDays = 1;
   bool _isCreating = false;
   bool _showOptional = false;
+  String? _budgetError;
+
+  /// A trip this screen created in an attempt that then failed, and that
+  /// couldn't be rolled back. The next attempt removes it first, so a retry
+  /// never leaves a duplicate draft behind.
+  String? _orphanTripId;
+
+  /// Digits with at most one decimal point and two decimals.
+  static final _budgetPattern = RegExp(r'^\d*\.?\d{0,2}');
 
   @override
   void initState() {
@@ -77,15 +86,34 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       return;
     }
 
-    setState(() => _isCreating = true);
+    final budgetText = _budgetController.text.trim();
+    final budget = budgetText.isNotEmpty ? double.tryParse(budgetText) : null;
+    if (budgetText.isNotEmpty && (budget == null || budget <= 0)) {
+      setState(() {
+        _showOptional = true;
+        _budgetError = 'Enter an amount like 5000 or 2500.50';
+      });
+      return;
+    }
 
+    setState(() {
+      _isCreating = true;
+      _budgetError = null;
+    });
+
+    final tripRepo = ref.read(tripRepositoryProvider);
+    final stopRepo = ref.read(stopRepositoryProvider);
+    Trip? created;
     try {
       final user = ref.read(currentUserProvider);
       if (user == null) throw Exception('Not logged in');
 
+      if (_orphanTripId != null) {
+        await tripRepo.deleteTrip(_orphanTripId!);
+        _orphanTripId = null;
+      }
+
       final now = DateTime.now();
-      final budgetText = _budgetController.text.trim();
-      final budget = budgetText.isNotEmpty ? double.tryParse(budgetText) : null;
 
       // Detect the trip's currency from the start location. Best-effort —
       // null on failure, in which case the UI falls back to profile currency.
@@ -118,17 +146,12 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
         updatedAt: now,
       );
 
-      final created = await ref.read(tripRepositoryProvider).createTrip(trip);
-      Analytics.tripCreated(
-        tripId: created.id,
-        destination: created.endLocationName,
-        durationDays: created.durationDays,
-      );
+      final newTrip = await tripRepo.createTrip(trip);
+      created = newTrip;
 
       final stopsToAdd = <Stop>[];
       // Save any waypoints as selected stops
       if (widget.waypoints != null && widget.waypoints!.isNotEmpty) {
-        final stopRepo = ref.read(stopRepositoryProvider);
         for (var i = 0; i < widget.waypoints!.length; i++) {
           final wp = widget.waypoints![i] as Map<String, dynamic>;
           final lat = (wp['lat'] as num?)?.toDouble();
@@ -136,7 +159,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
           if (lat == null || lng == null) continue;
           final stop = Stop(
             id: '',
-            tripId: created.id,
+            tripId: newTrip.id,
             name: wp['name'] as String? ?? 'Waypoint',
             lat: lat,
             lng: lng,
@@ -150,15 +173,26 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
             updatedAt: now,
           );
           stopsToAdd.add(stop);
-          await stopRepo.addStop(stop);
         }
       }
+      var savedStops = const <Stop>[];
+      if (stopsToAdd.isNotEmpty) {
+        // One INSERT, so the waypoints are saved all-or-nothing. Read them
+        // back for their real ids: discovery keys places by stop id.
+        await stopRepo.addStops(stopsToAdd);
+        savedStops = await stopRepo.getStopsForTrip(newTrip.id);
+      }
 
-      ref.invalidate(recentTripsProvider);
+      Analytics.tripCreated(
+        tripId: newTrip.id,
+        destination: newTrip.endLocationName,
+        durationDays: newTrip.durationDays,
+      );
       if (mounted) {
+        ref.invalidate(recentTripsProvider);
         if (manual) {
           // Skip AI discovery — go straight to the hand-built plan editor.
-          context.push('/trip/${created.id}/build');
+          context.push('/trip/${newTrip.id}/build');
         } else {
           final vehicle = ref
               .read(vehiclesProvider)
@@ -166,12 +200,23 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
               ?.where((v) => v.id == _selectedVehicleId)
               .firstOrNull;
           context.push(
-            '/trip/${created.id}/preferences',
-            extra: {'trip': created, 'stops': stopsToAdd, 'vehicle': vehicle},
+            '/trip/${newTrip.id}/preferences',
+            extra: {'trip': newTrip, 'stops': savedStops, 'vehicle': vehicle},
           );
         }
       }
     } catch (e) {
+      debugPrint('Trip creation failed: $e');
+      // Roll back a half-created trip (its stops cascade) so the retry the
+      // error invites doesn't leave a duplicate behind.
+      final orphan = created;
+      if (orphan != null) {
+        try {
+          await tripRepo.deleteTrip(orphan.id);
+        } catch (_) {
+          _orphanTripId = orphan.id;
+        }
+      }
       if (mounted) {
         context.showErrorToast('Could not create trip. Please try again.');
       }
@@ -401,8 +446,14 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                             onTapOutside: (_) =>
                                 FocusManager.instance.primaryFocus?.unfocus(),
                             controller: _budgetController,
+                            onChanged: (_) {
+                              if (_budgetError != null) {
+                                setState(() => _budgetError = null);
+                              }
+                            },
                             decoration: InputDecoration(
                               hintText: 'Budget (optional)',
+                              errorText: _budgetError,
                               prefixIcon: Icon(
                                 Icons.account_balance_wallet_outlined,
                                 color: colorScheme.onSurfaceVariant,
@@ -415,7 +466,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                             ),
                             inputFormatters: [
                               FilteringTextInputFormatter.allow(
-                                RegExp(r'[\d.]'),
+                                _budgetPattern,
                               ),
                             ],
                           ),

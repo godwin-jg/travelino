@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/collaboration/presentation/providers/collaboration_providers.dart';
 
 class ShareSection extends ConsumerStatefulWidget {
@@ -10,16 +11,25 @@ class ShareSection extends ConsumerStatefulWidget {
     super.key,
     required this.tripId,
     required this.shareCode,
+    required this.isOwner,
+    this.tripTitle,
   });
 
   final String tripId;
   final String? shareCode;
+
+  /// Only the owner can create or reset the invite code.
+  final bool isOwner;
+  final String? tripTitle;
 
   @override
   ConsumerState<ShareSection> createState() => _ShareSectionState();
 }
 
 class _ShareSectionState extends ConsumerState<ShareSection> {
+  static const _playStoreUrl =
+      'https://play.google.com/store/apps/details?id=com.travelino.travelino';
+
   String? _code;
   bool _copied = false;
   bool _generating = false;
@@ -38,35 +48,80 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
     }
   }
 
-  String? get _shareUrl => _code == null ? null : 'travelino://trip/join/$_code';
+  String? get _displayCode =>
+      _code == null ? null : CollaborationRepository.formatShareCode(_code!);
 
-  Future<void> _generateCode() async {
+  /// Chat apps (WhatsApp, SMS, Gmail) only make http(s) links tappable, so
+  /// the message leads with the code and how to enter it; the app link is a
+  /// bonus for apps that do open it.
+  String _inviteMessage(String code) {
+    final title = widget.tripTitle?.trim();
+    final trip = title == null || title.isEmpty ? 'my trip' : 'my trip "$title"';
+    return 'Join $trip on Travelino!\n'
+        '\n'
+        'Invite code: ${CollaborationRepository.formatShareCode(code)}\n'
+        '\n'
+        'To join, open Travelino, go to Profile > Join a trip with a code, '
+        'and enter the code.\n'
+        '\n'
+        "Don't have Travelino yet? Get it here: $_playStoreUrl\n"
+        '\n'
+        'Already have it? This link may open the trip directly: '
+        'travelino://trip/join/$code';
+  }
+
+  Future<void> _rotateCode() async {
     setState(() => _generating = true);
     final code = await ref
         .read(collaborationNotifierProvider.notifier)
-        .generateShareCode(widget.tripId);
-    if (mounted) {
-      setState(() {
-        _code = code;
-        _generating = false;
-      });
-    }
+        .rotateShareCode(widget.tripId);
+    if (!mounted) return;
+    setState(() {
+      // On failure keep the current code; the screen shows the error.
+      if (code != null) _code = code;
+      _generating = false;
+    });
   }
 
-  Future<void> _copyLink() async {
-    final url = _shareUrl;
-    if (url == null) return;
-    await Clipboard.setData(ClipboardData(text: url));
+  Future<void> _confirmReset() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset invite code?'),
+        content: const Text(
+          'The current code will stop working. People who already joined '
+          'keep their access.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _rotateCode();
+  }
+
+  Future<void> _copyCode() async {
+    final code = _displayCode;
+    if (code == null) return;
+    await Clipboard.setData(ClipboardData(text: code));
+    if (!mounted) return;
     setState(() => _copied = true);
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
   }
 
-  Future<void> _shareLink() async {
-    final url = _shareUrl;
-    if (url == null) return;
-    await Share.share('Join my trip on Travelino! $url');
+  Future<void> _shareInvite() async {
+    final code = _code;
+    if (code == null) return;
+    await Share.share(_inviteMessage(code));
   }
 
   @override
@@ -90,16 +145,31 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
                   size: 20,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'Share Trip',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    'Share Trip',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+                if (_code != null && widget.isOwner)
+                  TextButton.icon(
+                    onPressed: _generating ? null : _confirmReset,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('Reset code'),
+                  ),
               ],
             ),
             const SizedBox(height: 16),
             if (_code != null) ...[
+              Text(
+                'Invite code',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -113,29 +183,31 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        _shareUrl ?? '',
-                        style: theme.textTheme.bodyMedium?.copyWith(
+                      child: SelectableText(
+                        _displayCode ?? '',
+                        style: theme.textTheme.titleMedium?.copyWith(
                           fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.5,
                         ),
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const SizedBox(width: 8),
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 200),
                       child: _copied
-                          ? Icon(
+                          ? const Icon(
                               Icons.check,
-                              key: const ValueKey('check'),
+                              key: ValueKey('check'),
                               color: Colors.green,
                               size: 20,
                             )
-                          : InkWell(
+                          : IconButton(
                               key: const ValueKey('copy'),
-                              onTap: _copyLink,
-                              borderRadius: BorderRadius.circular(4),
-                              child: Icon(
+                              tooltip: 'Copy code',
+                              onPressed: _copyCode,
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
                                 Icons.copy,
                                 size: 20,
                                 color: theme.colorScheme.primary,
@@ -145,18 +217,25 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
                   ],
                 ),
               ),
+              const SizedBox(height: 8),
+              Text(
+                'Friends enter this code in Profile > Join a trip with a code.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: _shareLink,
+                  onPressed: _generating ? null : _shareInvite,
                   icon: const Icon(Icons.share, size: 18),
-                  label: const Text('Share via...'),
+                  label: const Text('Share invite'),
                 ),
               ),
-            ] else ...[
+            ] else if (widget.isOwner) ...[
               Text(
-                'Generate a share link so friends can join your trip.',
+                'Create an invite code so friends can join your trip.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -165,7 +244,7 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.tonalIcon(
-                  onPressed: _generating ? null : _generateCode,
+                  onPressed: _generating ? null : _rotateCode,
                   icon: _generating
                       ? const SizedBox(
                           width: 16,
@@ -173,10 +252,18 @@ class _ShareSectionState extends ConsumerState<ShareSection> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.add_link, size: 18),
-                  label: Text(_generating ? 'Generating...' : 'Generate Link'),
+                  label: Text(
+                    _generating ? 'Creating...' : 'Create invite code',
+                  ),
                 ),
               ),
-            ],
+            ] else
+              Text(
+                'Only the trip owner can create an invite code.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
           ],
         ),
       ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:travelino/core/router/back_navigation.dart';
-import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/ai/data/ai_repository.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
@@ -29,6 +29,9 @@ import 'package:travelino/shared/models/trip.dart';
 /// radially discover the city's top places, stream-generate the itinerary, then
 /// materialize the stops — behind a single "Crafting your {City} trip…" screen,
 /// landing the user in the (editable) trip detail.
+///
+/// Leaving before the trip is ready (confirmed back, or going home from the
+/// error view) stops the pipeline and deletes the half-built trip.
 class TeaserGenerateScreen extends ConsumerStatefulWidget {
   const TeaserGenerateScreen({super.key, required this.teaser});
 
@@ -42,17 +45,159 @@ class TeaserGenerateScreen extends ConsumerStatefulWidget {
 enum _Stage { setup, discover, generate, finalize, done, error }
 
 class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
+  /// Ideas with a screen currently crafting them. A second screen for the
+  /// same idea (double tap) closes itself instead of paying for the whole
+  /// pipeline twice.
+  static final _inFlight = <PlanTeaser>{};
+
   _Stage _stage = _Stage.setup;
   String? _createdTripId;
+
+  /// The user reached (or chose to open) the created trip — keep it.
+  bool _keepTrip = false;
+
+  /// This screen is closing on purpose; back is no longer intercepted.
+  bool _leaving = false;
+
+  /// Whether this screen registered [widget.teaser] in [_inFlight].
+  bool _owner = false;
+
+  /// Captured up front: cleanup runs after the widget is gone, when `ref`
+  /// can no longer be used.
+  late final ProviderContainer _container;
+
+  /// The itinerary stream while it runs. Cancelled in dispose, so leaving
+  /// stops the Gemini generation right away (and it is never saved).
+  StreamSubscription<Map<String, dynamic>>? _planSubscription;
+
+  /// Completes with the final plan, or null once the stream is cancelled.
+  Completer<Map<String, dynamic>?>? _planDone;
+
+  bool get _crafting =>
+      !_leaving && _stage != _Stage.error && _stage != _Stage.done;
 
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
+    if (_inFlight.contains(widget.teaser)) {
+      _leaving = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) popOrGo(context, '/home');
+      });
+      return;
+    }
+    _inFlight.add(widget.teaser);
+    _owner = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _craft());
+  }
+
+  @override
+  void dispose() {
+    if (_owner) _inFlight.remove(widget.teaser);
+    _cancelGeneration();
+    _discardUnfinishedTrip();
+    super.dispose();
+  }
+
+  /// Stops a running itinerary stream and releases whoever awaits it.
+  void _cancelGeneration() {
+    final subscription = _planSubscription;
+    _planSubscription = null;
+    // An async* generator keeps running until its next yield after a
+    // cancel, and an error it then throws completes cancel()'s future — the
+    // user has left, so drop it rather than leave it uncaught.
+    subscription?.cancel().ignore();
+    final done = _planDone;
+    _planDone = null;
+    if (done != null && !done.isCompleted) done.complete(null);
+  }
+
+  /// Runs the itinerary stream to its end and returns the final plan (the
+  /// stream only completes once the plan is saved). Null when the screen
+  /// went away and [_cancelGeneration] cancelled it.
+  Future<Map<String, dynamic>?> _generatePlan(
+    Stream<Map<String, dynamic>> stream,
+  ) {
+    final done = Completer<Map<String, dynamic>?>();
+    Map<String, dynamic>? latest;
+    _planDone = done;
+    _planSubscription = stream.listen(
+      (partial) => latest = partial,
+      onError: (Object error, StackTrace stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete(latest);
+      },
+      cancelOnError: true,
+    );
+    return done.future.whenComplete(() {
+      if (identical(_planDone, done)) {
+        _planDone = null;
+        _planSubscription = null;
+      }
+    });
+  }
+
+  /// Deletes the trip this screen created unless the user got to keep it, so
+  /// abandoning the build never strands an empty "planned" trip.
+  void _discardUnfinishedTrip() {
+    final id = _createdTripId;
+    if (id == null || _keepTrip) return;
+    _createdTripId = null;
+    final container = _container;
+    unawaited(() async {
+      try {
+        await container.read(tripRepositoryProvider).deleteTrip(id);
+        container.invalidate(recentTripsProvider);
+      } catch (e) {
+        debugPrint('[TeaserGenerate] could not discard trip $id: $e');
+      }
+    }());
+  }
+
+  Future<void> _confirmLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Stop building this trip?'),
+        content: const Text(
+          "Your trip isn't ready yet. If you leave now, what's been set up so "
+          'far will be discarded.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep building'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Stop'),
+          ),
+        ],
+      ),
+    );
+    if (leave != true || !mounted || !_crafting) return;
+    _leaving = true;
+    popOrGo(context, '/home');
+  }
+
+  void _openTrip(String tripId) {
+    _keepTrip = true;
+    context.go('/trip/$tripId');
   }
 
   Future<void> _craft() async {
     final teaser = widget.teaser;
+    // Read everything up front: every later step re-checks `mounted` and
+    // bails out (dispose then discards the trip) once the user has left.
+    final tripRepo = ref.read(tripRepositoryProvider);
+    final discoveryService = ref.read(routeDiscoveryServiceProvider);
+    final aiRepo = ref.read(aiRepositoryProvider);
+    final applyService = ref.read(planApplicationServiceProvider);
+    final detailRepo = ref.read(tripDetailRepositoryProvider);
+    final promotion = ref.read(planPromotionServiceProvider);
     try {
       setState(() => _stage = _Stage.setup);
 
@@ -87,22 +232,28 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
       );
       final Trip trip;
       if (_createdTripId == null) {
-        trip = await ref.read(tripRepositoryProvider).createTrip(draft);
+        trip = await tripRepo.createTrip(draft);
         _createdTripId = trip.id;
+        if (!mounted) {
+          // Left while the trip was being created; dispose already ran.
+          _discardUnfinishedTrip();
+          return;
+        }
       } else {
         // Already created on an earlier attempt — reuse it as-is.
         trip = draft;
       }
 
       // 2. Discover places around the city (radial — origin == destination).
-      if (!mounted) return;
       setState(() => _stage = _Stage.discover);
-      final discovery =
-          await ref.read(routeDiscoveryServiceProvider).discoverAlongRoute(
-                origin: cityPoint,
-                destination: cityPoint,
-                vibeTags: teaser.vibeTags,
-              );
+      final discovery = await discoveryService.discoverAlongRoute(
+        origin: cityPoint,
+        destination: cityPoint,
+        vibeTags: teaser.vibeTags,
+        // Stops paying for probes once the user has left.
+        isCancelled: () => !mounted,
+      );
+      if (!mounted) return;
       final selected = _topPlaces(discovery.places, 12);
       if (selected.isEmpty) {
         throw StateError('No places found near ${teaser.cityName}');
@@ -111,45 +262,32 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
           ? discovery.routes.first
           : _fallbackRoute(cityPoint);
 
-      // 3. Generate the itinerary (stream → keep the final plan).
-      if (!mounted) return;
+      // 3. Generate the itinerary (stream → keep the final plan, which the
+      // stream saves onto the trip before it completes). Leaving the screen
+      // cancels the stream immediately.
       setState(() => _stage = _Stage.generate);
-      Map<String, dynamic>? plan;
-      await for (final partial
-          in ref.read(aiRepositoryProvider).generatePlanStream(
+      final plan = await _generatePlan(aiRepo.generatePlanStream(
         trip: trip,
         stops: const <Stop>[],
         route: route,
         selectedPlaces: selected,
         vibeTags: teaser.vibeTags,
-      )) {
-        plan = partial;
-      }
+      ));
+      if (!mounted) return;
       if (plan == null || (plan['timeline'] as List?)?.isEmpty != false) {
         throw StateError('Could not generate a plan');
       }
 
-      // 4. Materialize stops from the itinerary.
-      if (!mounted) return;
+      // 4. Materialize stops from the itinerary. The plan is the new trip's
+      // whole route; the discovered places resolve its events to real places.
       setState(() => _stage = _Stage.finalize);
-      final (placeIdLookup, photoUrlLookup) = _buildLookups(selected);
-      await ref.read(planApplicationServiceProvider).applyItinerary(
-            trip: trip,
-            itinerary: plan,
-            placeIdLookup: placeIdLookup,
-            photoUrlLookup: photoUrlLookup,
-          );
-
-      // Persist the itinerary onto the trip. generatePlanStream also writes this
-      // in the background (unawaited), but doing it here — and awaiting it —
-      // guarantees the Plan view doesn't open to an empty "No Plan Yet" state.
-      try {
-        await ref
-            .read(tripDetailRepositoryProvider)
-            .updateTrip(trip.copyWith(aiItinerary: plan));
-      } catch (_) {
-        // Non-fatal: the background persist will still land the itinerary.
-      }
+      await applyService.applyItinerary(
+        trip: trip,
+        itinerary: plan,
+        deselectUnplanned: true,
+        knownPlaces: selected.map(PlanPlaceRef.fromDiscoveredPlace).toList(),
+      );
+      if (!mounted) return;
 
       ref.invalidate(recentTripsProvider);
       ref.invalidate(tripStopsProvider(trip.id));
@@ -158,17 +296,14 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
       // 4b. Promote into the shared "Trending near you" tier (best-effort —
       // must never block the user reaching their trip). Linking the trip to the
       // promoted template lets completion_count accrue via the trips trigger.
-      final templateId =
-          await ref.read(planPromotionServiceProvider).promoteFromGeneration(
-                teaser: teaser,
-                itinerary: plan,
-                places: selected,
-              );
+      final templateId = await promotion.promoteFromGeneration(
+        teaser: teaser,
+        itinerary: plan,
+        places: selected,
+      );
       if (templateId != null) {
         try {
-          await ref
-              .read(tripDetailRepositoryProvider)
-              .setTripTemplate(trip.id, templateId);
+          await detailRepo.setTripTemplate(trip.id, templateId);
         } catch (_) {
           // Non-fatal: the template is published; the link just won't bump
           // completion_count for this trip.
@@ -178,7 +313,7 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
       // 5. Land in trip detail.
       if (!mounted) return;
       setState(() => _stage = _Stage.done);
-      context.go('/trip/${trip.id}');
+      _openTrip(trip.id);
     } catch (_) {
       if (!mounted) return;
       setState(() => _stage = _Stage.error);
@@ -210,54 +345,36 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
         durationMinutes: 0,
       );
 
-  (Map<String, String>, Map<String, String>) _buildLookups(
-    List<DiscoveredPlace> places,
-  ) {
-    final placesService = ref.read(placesServiceProvider);
-    final placeIds = <String, String>{};
-    final photos = <String, String>{};
-    for (final dp in places) {
-      final key = _normalizeName(dp.name);
-      placeIds[key] = dp.placeId;
-      if (dp.photoReference != null) {
-        photos[key] = placesService.getPlacePhotoUrl(
-          photoReference: dp.photoReference!,
-          maxWidth: 800,
-        );
-      }
-    }
-    return (placeIds, photos);
-  }
-
-  String _normalizeName(String value) {
-    return value
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return BackToFallback(
-      fallback: '/home',
-      child: Scaffold(
-        backgroundColor: _stage == _Stage.error 
-            ? null 
-            : (isDark ? AppTheme.darkGreen : theme.colorScheme.surface),
-        body: _stage == _Stage.error
-            ? _ErrorView(
-                cityName: widget.teaser.cityName,
-                onRetry: _craft,
-                onOpenTrip: _createdTripId != null
-                    ? () => context.go('/trip/$_createdTripId')
-                    : null,
-                onHome: () => context.go('/home'),
-              )
-            : _ProgressView(teaser: widget.teaser, stage: _stage),
+    // While crafting, back asks before abandoning the build; afterwards it
+    // behaves like every other screen.
+    return PopScope(
+      canPop: !_crafting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _crafting) _confirmLeave();
+      },
+      child: BackToFallback(
+        fallback: '/home',
+        canPopOverride: _crafting ? false : null,
+        child: Scaffold(
+          backgroundColor: _stage == _Stage.error
+              ? null
+              : (isDark ? AppTheme.darkGreen : theme.colorScheme.surface),
+          body: _stage == _Stage.error
+              ? _ErrorView(
+                  cityName: widget.teaser.cityName,
+                  onRetry: _craft,
+                  onOpenTrip: _createdTripId != null
+                      ? () => _openTrip(_createdTripId!)
+                      : null,
+                  onHome: () => context.go('/home'),
+                )
+              : _ProgressView(teaser: widget.teaser, stage: _stage),
+        ),
       ),
     );
   }

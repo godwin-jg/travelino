@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:travelino/features/journal/data/photo_sanitizer.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 
 class PhotoCaptureButton extends ConsumerStatefulWidget {
@@ -51,16 +52,29 @@ class _PhotoCaptureButtonState extends ConsumerState<PhotoCaptureButton> {
       maxWidth: 1920,
       maxHeight: 1920,
       imageQuality: 85,
+      // Skips the photo-library metadata request on iOS. It does NOT strip
+      // EXIF (image_picker_android ignores it and copies GPS tags into the
+      // resized file): JournalRepository.uploadPhoto removes the metadata
+      // before the photo goes to the public bucket.
+      requestFullMetadata: false,
     );
 
-    if (image == null) return;
+    if (image == null || !mounted) return;
 
     setState(() => _uploading = true);
 
     try {
       final bytes = await image.readAsBytes();
+      if (!mounted) return;
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = 'photo_$timestamp.jpg';
+
+      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
+            tripId: widget.tripId,
+            bytes: bytes,
+            fileName: fileName,
+            stopId: widget.stopId,
+          );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -70,18 +84,13 @@ class _PhotoCaptureButtonState extends ConsumerState<PhotoCaptureButton> {
           ),
         );
       }
-
-      await ref.read(journalNotifierProvider.notifier).addPhotoEntry(
-            tripId: widget.tripId,
-            bytes: bytes,
-            fileName: fileName,
-            stopId: widget.stopId,
-          );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to upload photo: $e'),
+            content: Text(e is UnsupportedPhotoException
+                ? e.toString()
+                : 'Failed to upload photo: $e'),
             behavior: SnackBarBehavior.floating,
             backgroundColor: Theme.of(context).colorScheme.error,
           ),

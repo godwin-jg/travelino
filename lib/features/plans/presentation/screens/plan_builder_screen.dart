@@ -193,7 +193,10 @@ class _Body extends ConsumerWidget {
                 if (plat == null || plng == null) {
                   // Autocomplete didn't carry coords — resolve via details.
                   try {
-                    final d = await places.getPlaceDetails(placeId: placeId);
+                    final d = await places.getPlaceDetails(
+                      placeId: placeId,
+                      fields: PlaceFields.location,
+                    );
                     final loc = (d['geometry'] as Map?)?['location'] as Map?;
                     plat = (loc?['lat'] as num?)?.toDouble();
                     plng = (loc?['lng'] as num?)?.toDouble();
@@ -553,6 +556,7 @@ class _EventEditSheetState extends State<_EventEditSheet> {
       day: _day,
       durationMinutes: _duration,
       costEstimate: _cost,
+      clearCost: _cost == null,
       tip: _tip.text.trim(),
       isHiddenGem: _hiddenGem,
       time: timeStr,

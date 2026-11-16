@@ -9,8 +9,10 @@ import 'package:travelino/features/profile/presentation/providers/profile_provid
 import 'package:travelino/features/profile/presentation/widgets/vehicle_card.dart';
 import 'package:travelino/shared/models/vehicle.dart';
 
+// autoDispose: each visit loads the vehicle as saved now. A cached copy would
+// prefill the form with stale values that a later save writes back.
 final _editVehicleProvider =
-    FutureProvider.family<Vehicle?, String>((ref, id) {
+    FutureProvider.autoDispose.family<Vehicle?, String>((ref, id) {
   return ref.watch(vehicleRepositoryProvider).getVehicle(id);
 });
 
@@ -30,7 +32,6 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
   final _tankController = TextEditingController();
   String _selectedType = AppConstants.vehicleTypes.first;
   bool _initialized = false;
-  bool _isDeleting = false;
 
   @override
   void dispose() {
@@ -56,22 +57,6 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
     final notifierState = ref.watch(vehicleNotifierProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-
-    ref.listen<AsyncValue<void>>(vehicleNotifierProvider, (prev, state) {
-      state.whenOrNull(
-        error: (error, _) {
-          context.showErrorToast(error.toString());
-        },
-      );
-      if (prev is AsyncLoading && state is AsyncData) {
-        if (_isDeleting) {
-          context.showSuccessToast('Vehicle deleted');
-        } else {
-          context.showSuccessToast('Vehicle updated');
-        }
-        context.pop();
-      }
-    });
 
     return vehicleAsync.when(
       loading: () => Scaffold(
@@ -243,7 +228,7 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
     );
   }
 
-  void _update(Vehicle existing) {
+  Future<void> _update(Vehicle existing) async {
     if (!_formKey.currentState!.validate()) return;
 
     final tank = _tankController.text.trim().isEmpty
@@ -258,35 +243,52 @@ class _EditVehicleScreenState extends ConsumerState<EditVehicleScreen> {
       updatedAt: DateTime.now(),
     );
 
-    ref.read(vehicleNotifierProvider.notifier).updateVehicle(updated);
+    try {
+      await ref.read(vehicleNotifierProvider.notifier).updateVehicle(updated);
+      if (!mounted) return;
+      context.showSuccessToast('Vehicle updated');
+      context.pop();
+    } catch (e) {
+      debugPrint('Failed to update vehicle ${existing.id}: $e');
+      if (mounted) {
+        context.showErrorToast('Could not update vehicle. Please try again.');
+      }
+    }
   }
 
-  void _confirmDelete(Vehicle vehicle) {
-    showDialog(
+  Future<void> _confirmDelete(Vehicle vehicle) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Vehicle'),
         content: Text('Delete "${vehicle.name}"? This cannot be undone.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              setState(() => _isDeleting = true);
-              Navigator.of(ctx).pop();
-              ref
-                  .read(vehicleNotifierProvider.notifier)
-                  .deleteVehicle(vehicle.id);
-            },
+            onPressed: () => Navigator.of(ctx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
+              backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(vehicleNotifierProvider.notifier).deleteVehicle(vehicle.id);
+      if (!mounted) return;
+      context.showSuccessToast('Vehicle deleted');
+      context.pop();
+    } catch (e) {
+      debugPrint('Failed to delete vehicle ${vehicle.id}: $e');
+      if (mounted) {
+        context.showErrorToast('Could not delete vehicle. Please try again.');
+      }
+    }
   }
 }

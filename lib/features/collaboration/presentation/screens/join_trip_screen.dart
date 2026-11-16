@@ -6,7 +6,6 @@ import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/collaboration/presentation/providers/collaboration_providers.dart';
-import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
 
 class JoinTripScreen extends ConsumerStatefulWidget {
@@ -23,6 +22,9 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
   bool _alreadyMember = false;
   String? _error;
 
+  /// The code as typed or linked may carry capitals or display dashes.
+  String get _code => CollaborationRepository.normalizeShareCode(widget.shareCode);
+
   @override
   void initState() {
     super.initState();
@@ -33,12 +35,15 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     final user = ref.read(currentUserProvider);
     if (user == null) return;
 
-    final tripAsync = await ref.read(
-      tripByShareCodeProvider(widget.shareCode).future,
-    );
-    if (tripAsync == null) return;
-    if (tripAsync.userId == user.id) {
-      if (mounted) setState(() => _alreadyMember = true);
+    final TripInvitePreview? tripAsync;
+    try {
+      tripAsync = await ref.read(tripByShareCodeProvider(_code).future);
+    } catch (_) {
+      return; // The build shows the load error.
+    }
+    if (tripAsync == null || !mounted) return;
+    if (tripAsync.ownerId == user.id) {
+      setState(() => _alreadyMember = true);
       return;
     }
 
@@ -57,24 +62,30 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
     }
   }
 
-  Future<void> _joinTrip(Trip trip) async {
+  Future<void> _joinTrip(TripInvitePreview trip) async {
     setState(() {
       _joining = true;
       _error = null;
     });
     try {
-      await ref
+      final collaborator = await ref
           .read(collaborationNotifierProvider.notifier)
-          .joinTripByShareCode(widget.shareCode);
+          .joinTripByShareCode(_code);
       if (mounted) {
         context.showSuccessToast('You joined the trip!');
-        context.go('/trip/${trip.id}');
+        context.go('/trip/${collaborator?.tripId ?? trip.id}');
       }
     } catch (e) {
       debugPrint('Failed to join trip ${trip.id}: $e');
       if (mounted) {
+        final message = e.toString();
         setState(() {
-          _error = 'Could not join this trip. Please try again.';
+          _error = message.contains('invalid_share_code')
+              ? 'This invite code is no longer valid. Ask the trip owner '
+                  'for a new one.'
+              : message.contains('trip_owner_cannot_join')
+                  ? 'You own this trip.'
+                  : 'Could not join this trip. Please try again.';
           _joining = false;
         });
       }
@@ -85,8 +96,8 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final currentUser = ref.watch(currentUserProvider);
-    final tripAsync = ref.watch(tripByShareCodeProvider(widget.shareCode));
 
+    // Signed out: fetch nothing (the preview RPC is for signed-in users).
     if (currentUser == null) {
       return BackToFallback(
         fallback: '/home',
@@ -139,6 +150,8 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
       );
     }
 
+    final tripAsync = ref.watch(tripByShareCodeProvider(_code));
+
     return BackToFallback(
       fallback: '/home',
       child: Scaffold(
@@ -154,13 +167,15 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => const _ErrorBody(
             message:
-                'Could not load this invite. Please check the link and try again.',
+                'Could not load this invite. Please check your connection '
+                'and try again.',
           ),
           data: (trip) {
             if (trip == null) {
               return const _ErrorBody(
                 message:
-                    'This invite link is invalid or the trip no longer exists.',
+                    'This invite code is invalid or has been reset. Ask the '
+                    'trip owner for a new one.',
               );
             }
             return _TripPreview(
@@ -188,7 +203,7 @@ class _TripPreview extends StatelessWidget {
     required this.onGoToTrip,
   });
 
-  final Trip trip;
+  final TripInvitePreview trip;
   final bool alreadyMember;
   final bool joining;
   final String? error;
@@ -247,58 +262,63 @@ class _TripPreview extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: 16,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            trip.startLocationName,
-                            style: theme.textTheme.bodyMedium,
-                            overflow: TextOverflow.ellipsis,
+                    if (trip.startLocationName != null)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.location_on_outlined,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Icon(
-                        Icons.arrow_downward,
-                        size: 16,
-                        color: theme.colorScheme.onSurfaceVariant,
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              trip.startLocationName!,
+                              style: theme.textTheme.bodyMedium,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.flag_outlined,
+                    if (trip.startLocationName != null &&
+                        trip.endLocationName != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Icon(
+                          Icons.arrow_downward,
                           size: 16,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            trip.endLocationName,
-                            style: theme.textTheme.bodyMedium,
-                            overflow: TextOverflow.ellipsis,
+                      ),
+                    if (trip.endLocationName != null)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.flag_outlined,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              trip.endLocationName!,
+                              style: theme.textTheme.bodyMedium,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     const SizedBox(height: 12),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        _InfoChip(
-                          icon: Icons.calendar_today,
-                          label: _formatStatus(trip.status),
-                        ),
+                        if (trip.status != null && trip.status!.isNotEmpty)
+                          _InfoChip(
+                            icon: Icons.calendar_today,
+                            label: _formatStatus(trip.status!),
+                          ),
                         if (trip.vibeTags.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           _InfoChip(

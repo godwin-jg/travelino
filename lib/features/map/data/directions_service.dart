@@ -44,7 +44,10 @@ class DirectionsResult {
 
 class _DirCacheEntry {
   _DirCacheEntry(this.data, this.expiresAt);
-  final DirectionsResult data;
+
+  /// Null records a ZERO_RESULTS answer (negative cache), so retrying an
+  /// unroutable request doesn't bill again within the TTL.
+  final DirectionsResult? data;
   final DateTime expiresAt;
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
@@ -70,43 +73,120 @@ class DirectionsService {
   static const _distanceMatrixBaseUrl =
       'https://maps.googleapis.com/maps/api/distancematrix/json';
 
-  // Cache directions results for 1 hour
+  // Cache directions / matrix results for 1 hour. Insertion-ordered, so the
+  // oldest entries are evicted first once the cap is reached.
   static final _cache = <String, _DirCacheEntry>{};
+  static final _inflight = <String, Future<DirectionsResult>>{};
   static const _ttl = Duration(hours: 1);
+  static const _maxCacheEntries = 60;
+
+  /// Exact (~1 m) coordinate key. The cache only dedupes identical requests;
+  /// rounding coarser returned a different stop set's route.
+  static String _exactKey(LatLng p) =>
+      '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}';
+
+  static void _store(String key, DirectionsResult? data) {
+    _cache.remove(key);
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.removeWhere((_, v) => v.isExpired);
+      while (_cache.length >= _maxCacheEntries) {
+        _cache.remove(_cache.keys.first);
+      }
+    }
+    _cache[key] = _DirCacheEntry(data, DateTime.now().add(_ttl));
+  }
+
+  /// Serves [cacheKey] from the cache (re-throwing a cached ZERO_RESULTS),
+  /// joins an identical in-flight request, or runs [fetch] and caches it.
+  Future<DirectionsResult> _cached(
+    String cacheKey,
+    Future<DirectionsResult> Function() fetch,
+  ) async {
+    final cached = _cache[cacheKey];
+    if (cached != null && !cached.isExpired) {
+      final data = cached.data;
+      if (data == null) throw const ZeroResultsException();
+      return data;
+    }
+    final inflight = _inflight[cacheKey];
+    if (inflight != null) return inflight;
+
+    final future = () async {
+      try {
+        final result = await fetch();
+        _store(cacheKey, result);
+        return result;
+      } on ZeroResultsException {
+        _store(cacheKey, null);
+        rethrow;
+      }
+    }();
+    _inflight[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inflight.remove(cacheKey);
+    }
+  }
 
   Future<DirectionsResult> getDirections({
     required LatLng origin,
     required LatLng destination,
     List<LatLng>? waypoints,
     bool alternatives = true,
+  }) {
+    final wps = waypoints ?? const <LatLng>[];
+    final cacheKey =
+        'dir_${_exactKey(origin)}_${_exactKey(destination)}_${wps.map(_exactKey).join('|')}_$alternatives';
+    return _cached(
+      cacheKey,
+      () => _requestDirections({
+        'origin': '${origin.latitude},${origin.longitude}',
+        'destination': '${destination.latitude},${destination.longitude}',
+        'alternatives': wps.isEmpty && alternatives,
+        if (wps.isNotEmpty)
+          'waypoints':
+              'optimize:true|${wps.map((w) => '${w.latitude},${w.longitude}').join('|')}',
+      }),
+    );
+  }
+
+  /// Reachability probe: whether a driving route exists from [origin] through
+  /// [waypoints] (in the given order) to [destination]. Used to pinpoint
+  /// unroutable stops after a ZERO_RESULTS. No waypoint optimisation (that
+  /// bills as Directions Advanced) and no alternatives; positive and negative
+  /// answers are cached, so retries cost nothing. Other failures throw.
+  Future<bool> canRoute({
+    required LatLng origin,
+    required LatLng destination,
+    required List<LatLng> waypoints,
   }) async {
-    // Build cache key from rounded coords + waypoints
-    final oKey = '${(origin.latitude * 100).round()},${(origin.longitude * 100).round()}';
-    final dKey = '${(destination.latitude * 100).round()},${(destination.longitude * 100).round()}';
-    final wKey = waypoints?.map((w) => '${(w.latitude * 100).round()},${(w.longitude * 100).round()}').join('|') ?? '';
-    final cacheKey = 'dir_${oKey}_${dKey}_${wKey}_$alternatives';
-
-    final cached = _cache[cacheKey];
-    if (cached != null && !cached.isExpired) return cached.data;
-
-    final params = <String, dynamic>{
-      'origin': '${origin.latitude},${origin.longitude}',
-      'destination': '${destination.latitude},${destination.longitude}',
-      'alternatives': alternatives,
-      'key': _apiKey,
-    };
-
-    if (waypoints != null && waypoints.isNotEmpty) {
-      final waypointStr = waypoints
-          .map((w) => '${w.latitude},${w.longitude}')
-          .join('|');
-      params['waypoints'] = 'optimize:true|$waypointStr';
-      params['alternatives'] = false;
+    final cacheKey =
+        'probe_${_exactKey(origin)}_${_exactKey(destination)}_${waypoints.map(_exactKey).join('|')}';
+    try {
+      await _cached(
+        cacheKey,
+        () => _requestDirections({
+          'origin': '${origin.latitude},${origin.longitude}',
+          'destination': '${destination.latitude},${destination.longitude}',
+          'alternatives': false,
+          if (waypoints.isNotEmpty)
+            'waypoints':
+                waypoints.map((w) => '${w.latitude},${w.longitude}').join('|'),
+        }),
+      );
+      return true;
+    } on ZeroResultsException {
+      return false;
     }
+  }
 
+  Future<DirectionsResult> _requestDirections(
+    Map<String, dynamic> query,
+  ) async {
     final response = await _dio.get<Map<String, dynamic>>(
       _baseUrl,
-      queryParameters: params,
+      queryParameters: {...query, 'key': _apiKey},
     );
 
     final data = response.data;
@@ -116,7 +196,7 @@ class DirectionsService {
     if (data['status'] != 'OK') {
       final status = data['status'];
       final errorMessage = data['error_message'] ?? '';
-      
+
       if (status == 'ZERO_RESULTS') {
         throw const ZeroResultsException();
       } else if (status == 'MAX_WAYPOINTS_EXCEEDED') {
@@ -163,15 +243,14 @@ class DirectionsService {
       ));
     }
 
-    final result = DirectionsResult(routes: routes);
-    // Evict old entries
-    if (_cache.length > 50) {
-      _cache.removeWhere((_, v) => v.isExpired);
-    }
-    _cache[cacheKey] = _DirCacheEntry(result, DateTime.now().add(_ttl));
-    return result;
+    return DirectionsResult(routes: routes);
   }
 
+  /// Driving time/distance from [origin] to each of [destinations] (marker
+  /// hints). Basic Distance Matrix elements only — no `departure_time` /
+  /// `traffic_model`, which would bill every element at the Advanced rate.
+  /// The origin is keyed at ~1 km (2 decimals): callers pass a throttled
+  /// origin, and a hint from a point up to ~1 km away is good enough.
   Future<List<TravelEstimate?>> getTravelEstimates({
     required LatLng origin,
     required List<LatLng> destinations,
@@ -181,25 +260,43 @@ class DirectionsService {
     // Distance Matrix supports batching, but we still cap to keep payloads
     // small and within stricter project quotas.
     final capped = destinations.take(25).toList(growable: false);
+    // Request (and key) the destinations as a sorted, de-duplicated set, so
+    // re-ordering the same stops reuses the cached matrix instead of billing
+    // a new one; results are mapped back to the caller's order below.
+    final byKey = <String, LatLng>{for (final d in capped) _exactKey(d): d};
+    final sortedKeys = byKey.keys.toList()..sort();
     final oKey =
-        '${(origin.latitude * 1000).round()},${(origin.longitude * 1000).round()}';
-    final dKey = capped
-        .map((d) =>
-            '${(d.latitude * 1000).round()},${(d.longitude * 1000).round()}')
-        .join('|');
-    final cacheKey = 'matrix_${oKey}_$dKey';
-    final cached = _cache[cacheKey];
-    if (cached != null && !cached.isExpired) {
-      return _toEstimates(cached.data, expectedCount: destinations.length);
-    }
+        '${origin.latitude.toStringAsFixed(2)},${origin.longitude.toStringAsFixed(2)}';
+    final cacheKey = 'matrix_${oKey}_${sortedKeys.join('|')}';
+    final result = await _cached(
+      cacheKey,
+      () => _requestMatrix(
+        origin: origin,
+        destinations: [for (final k in sortedKeys) byKey[k]!],
+      ),
+    );
+    final sortedEstimates =
+        _toEstimates(result, expectedCount: sortedKeys.length);
+    final estimateByKey = <String, TravelEstimate?>{
+      for (var i = 0; i < sortedKeys.length; i++)
+        sortedKeys[i]: sortedEstimates[i],
+    };
+    return [
+      for (final d in capped) estimateByKey[_exactKey(d)],
+      // Destinations past the cap get no hint.
+      ...List<TravelEstimate?>.filled(destinations.length - capped.length, null),
+    ];
+  }
 
+  Future<DirectionsResult> _requestMatrix({
+    required LatLng origin,
+    required List<LatLng> destinations,
+  }) async {
     final params = <String, dynamic>{
       'origins': '${origin.latitude},${origin.longitude}',
       'destinations':
-          capped.map((d) => '${d.latitude},${d.longitude}').join('|'),
+          destinations.map((d) => '${d.latitude},${d.longitude}').join('|'),
       'mode': 'driving',
-      'departure_time': 'now',
-      'traffic_model': 'best_guess',
       'units': 'metric',
       'key': _apiKey,
     };
@@ -236,8 +333,7 @@ class DirectionsService {
         continue;
       }
 
-      final durationMap =
-          (e['duration_in_traffic'] ?? e['duration']) as Map<String, dynamic>?;
+      final durationMap = e['duration'] as Map<String, dynamic>?;
       final distanceMap = e['distance'] as Map<String, dynamic>?;
       final durationSec = (durationMap?['value'] as num?)?.toInt() ?? 0;
       final distanceM = (distanceMap?['value'] as num?)?.toInt() ?? 0;
@@ -250,9 +346,7 @@ class DirectionsService {
       ));
     }
 
-    final result = DirectionsResult(routes: routes);
-    _cache[cacheKey] = _DirCacheEntry(result, DateTime.now().add(_ttl));
-    return _toEstimates(result, expectedCount: destinations.length);
+    return DirectionsResult(routes: routes);
   }
 
   List<TravelEstimate?> _toEstimates(

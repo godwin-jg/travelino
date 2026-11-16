@@ -1,16 +1,28 @@
 // tool/seed_plan_templates.dart
 //
-// Generates AI itineraries for curated India destinations and writes INSERT SQL
-// to stdout. Redirect to a file and apply in the Supabase SQL editor.
+// Generates AI itineraries for the curated destinations below and writes
+// upsert SQL into a NEW migration file.
 //
 // Usage:
-//   dart run tool/seed_plan_templates.dart > supabase/migrations/009_ai_seed_plan_templates.sql
+//   dart run tool/seed_plan_templates.dart --out=supabase/migrations/NNN_reseed_plan_templates.sql
 //   dart run tool/seed_plan_templates.dart --dry-run  (prints prompts, no API calls)
+//
+// Use --out rather than redirecting stdout: `dart run` itself may print to
+// stdout (e.g. "Running build hooks..."), which would corrupt the SQL file.
+// Without --out the SQL goes to stdout.
+//
+// Re-seeding is safe on a live database: each destination is upserted by a
+// stable dedup_key ('seed:<hub slug>'), so users' ratings, saves, reviews and
+// adopted-trip links on existing seed rows survive. Seed rows no longer in the
+// list are retired (status 'draft', i.e. hidden), never deleted; a retired row
+// that comes back into the list is re-published. 'flagged'/'rejected' are
+// moderator decisions and are never changed by a reseed.
 //
 // Requires GEMINI_API_KEY in the project's .env file.
 
 // ignore_for_file: avoid_print
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -49,7 +61,6 @@ class _Destination {
     required this.currencySymbol,
     required this.tags,
     required this.places,
-    this.isSingleDestination = true,
     this.sortOrder = 50,
   });
 
@@ -68,8 +79,11 @@ class _Destination {
   final String currencySymbol;
   final List<String> tags;
   final List<_Place> places;
-  final bool isSingleDestination;
   final int sortOrder;
+
+  // Same rule as the app (GeminiService): a city break starts and ends in the
+  // same place.
+  bool get isSingleDestination => startName == endName;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -375,11 +389,11 @@ Map<String, dynamic> _normalizePlan(Map<String, dynamic> raw) {
   final rawTimeline = raw['timeline'] as List<dynamic>? ?? const [];
   final timeline = rawTimeline
       .whereType<Map>()
-      .map((e) => Map<String, dynamic>.from(e as Map))
+      .map((e) => Map<String, dynamic>.from(e))
       .toList();
 
   final rawBudget = raw['budget_breakdown'];
-  final budget = rawBudget is Map ? Map<String, dynamic>.from(rawBudget as Map) : <String, dynamic>{};
+  final budget = rawBudget is Map ? Map<String, dynamic>.from(rawBudget) : <String, dynamic>{};
 
   final fuelCostEst = _asNum(raw['fuel_cost_estimate']);
   var fuel = _asNum(budget['fuel']) ?? fuelCostEst;
@@ -457,14 +471,24 @@ String _sqlTagsArray(List<String> tags) {
   return 'ARRAY[$escaped]::text[]';
 }
 
+/// Stable natural key of a seeded plan. Must match the slug used by
+/// migration 029 (lower-case, runs of non [a-z0-9] collapsed to '_').
+String _seedKey(_Destination d) {
+  final slug = d.hubName
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  return 'seed:$slug';
+}
+
 // ─────────────────────────────────────────────────────────────
 // Cover image — fetch a real Places photo for the headline landmark
 // ─────────────────────────────────────────────────────────────
-// Uses the same legacy Places Photo endpoint the app uses at runtime
-// (PlacesService.getPlacePhotoUrl). The returned URL embeds the Maps key —
-// acceptable here because that key already ships in the client app and the app
-// already builds identical URLs at runtime. A later hardening pass could store
-// the bare photo_reference and resolve client-side, or proxy via an edge fn.
+// Uses the same legacy Places Photo endpoint the app uses at runtime. The URL
+// is written WITHOUT the API key, exactly like PlacePhotoUrls.build in the
+// app: plan_templates is readable by every user, and the app's image cache
+// adds the current key at download time (so rotating the key never breaks a
+// stored cover).
 
 Future<String?> _fetchCoverImageUrl(_Destination d, String mapsKey) async {
   final query = Uri.encodeQueryComponent('${d.places.first.name}, ${d.hubName}');
@@ -484,8 +508,11 @@ Future<String?> _fetchCoverImageUrl(_Destination d, String mapsKey) async {
       if (photos != null && photos.isNotEmpty) {
         final ref = (photos.first as Map<String, dynamic>)['photo_reference'] as String?;
         if (ref != null && ref.isNotEmpty) {
-          return 'https://maps.googleapis.com/maps/api/place/photo'
-              '?maxwidth=800&photo_reference=$ref&key=$mapsKey';
+          // Key-less; 1024 = PlacePhotoUrls.large.
+          return Uri.https('maps.googleapis.com', '/maps/api/place/photo', {
+            'maxwidth': '1024',
+            'photo_reference': ref,
+          }).toString();
         }
       }
     }
@@ -503,6 +530,25 @@ Future<String?> _fetchCoverImageUrl(_Destination d, String mapsKey) async {
 // ─────────────────────────────────────────────────────────────
 
 Future<void> main(List<String> args) async {
+  const outFlag = '--out=';
+  final outArg = args.firstWhere((a) => a.startsWith(outFlag), orElse: () => '');
+  if (outArg.isEmpty) return _generate(args);
+
+  // Route the SQL (everything print()ed) into the file; logs stay on stderr.
+  final sink = File(outArg.substring(outFlag.length)).openWrite();
+  try {
+    await runZoned(
+      () => _generate(args),
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) => sink.writeln(line),
+      ),
+    );
+  } finally {
+    await sink.close();
+  }
+}
+
+Future<void> _generate(List<String> args) async {
   final dryRun = args.contains('--dry-run');
 
   // Load GEMINI_API_KEY from .env
@@ -531,6 +577,14 @@ Future<void> main(List<String> args) async {
     stderr.writeln('[seed] WARNING: GOOGLE_MAPS_API_KEY not found — cover images will be null.');
   }
 
+  final seedKeys = _destinations.map(_seedKey).toList();
+  if (seedKeys.toSet().length != seedKeys.length ||
+      seedKeys.contains('seed:')) {
+    stderr.writeln('ERROR: every destination needs a distinct, non-empty hubName '
+        '(it is the upsert key): $seedKeys');
+    exit(1);
+  }
+
   stderr.writeln('[seed] Using GEMINI_API_KEY=${apiKey.substring(0, 8)}...');
   stderr.writeln('[seed] ${_destinations.length} destinations queued.');
   if (dryRun) stderr.writeln('[seed] DRY-RUN: printing prompts, skipping API calls.');
@@ -546,14 +600,27 @@ Future<void> main(List<String> args) async {
 
   // SQL file header
   print('-- =================================================================');
-  print('-- 009_ai_seed_plan_templates.sql');
+  print('-- Reseed curated plan templates');
   print('-- AI-generated single-destination itineraries for worldwide cities.');
   print('-- Generated by tool/seed_plan_templates.dart on ${DateTime.now().toUtc().toIso8601String()}');
-  print('-- Review before committing. Replaces 008_seed_plan_templates.sql.');
+  print('-- Review before committing.');
+  print('--');
+  print('-- Upserts by dedup_key, so existing seed rows keep their id and with');
+  print("-- it users' ratings, saves, reviews and adopted-trip links. Never");
+  print('-- DELETE seed rows: that cascades to all of the above.');
   print('-- =================================================================');
   print('');
-  print('-- Remove any earlier hand-seed rows so we start fresh.');
-  print("DELETE FROM public.plan_templates WHERE source IN ('editorial', 'ai_generated');");
+  print('-- Retire (hide) curated rows that are no longer in the seed list.');
+  print("-- 'draft' = retired by this tool; flagged/rejected rows are left to");
+  print('-- moderators.');
+  print('UPDATE public.plan_templates');
+  print("   SET status = 'draft'");
+  print(" WHERE source IN ('editorial', 'ai_generated')");
+  print('   AND author_id IS NULL');
+  print("   AND status = 'published'");
+  print('   AND (dedup_key IS NULL');
+  print("        OR (dedup_key LIKE 'seed:%'");
+  print('            AND dedup_key NOT IN (${seedKeys.map(_sqlStr).join(', ')})));');
   print('');
 
   final random = Random();
@@ -637,7 +704,7 @@ Future<void> main(List<String> args) async {
     }
 
     final timelineLen = (itinerary['timeline'] as List?)?.length ?? 0;
-    stderr.writeln('[seed]   → ${timelineLen} timeline events');
+    stderr.writeln('[seed]   → $timelineLen timeline events');
 
     // Fetch a real cover photo for the headline landmark.
     String? coverUrl;
@@ -658,7 +725,7 @@ Future<void> main(List<String> args) async {
     print('  start_location_name, start_lat, start_lng,');
     print('  end_location_name, end_lat, end_lng,');
     print('  duration_days, distance_km, currency, tags, cover_image_url,');
-    print('  ai_itinerary, stops, source, status, sort_order');
+    print('  ai_itinerary, stops, source, status, sort_order, dedup_key');
     print(') VALUES (');
     print('  ${_sqlStr(dest.title)}, ${_sqlStr(dest.summary)},');
     print('  ${_sqlStr(dest.hubName)}, ${dest.hubLat}, ${dest.hubLng}, ${_sqlStr(dest.region)},');
@@ -667,8 +734,22 @@ Future<void> main(List<String> args) async {
     print('  ${dest.durationDays}, ${dest.distanceKm}, ${_sqlStr(dest.currency)}, ${_sqlTagsArray(dest.tags)}, ${_sqlStr(coverUrl)},');
     print('  ${_sqlJsonb(itinerary)},');
     print('  $stopsJson,');
-    print("  'ai_generated', 'published', ${dest.sortOrder}");
-    print(');');
+    print("  'ai_generated', 'published', ${dest.sortOrder}, ${_sqlStr(_seedKey(dest))}");
+    print(')');
+    // Content only: popularity counters, ratings and moderation history stay.
+    print('ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO UPDATE SET');
+    print('  title = EXCLUDED.title, summary = EXCLUDED.summary,');
+    print('  hub_name = EXCLUDED.hub_name, hub_lat = EXCLUDED.hub_lat, hub_lng = EXCLUDED.hub_lng, region = EXCLUDED.region,');
+    print('  start_location_name = EXCLUDED.start_location_name, start_lat = EXCLUDED.start_lat, start_lng = EXCLUDED.start_lng,');
+    print('  end_location_name = EXCLUDED.end_location_name, end_lat = EXCLUDED.end_lat, end_lng = EXCLUDED.end_lng,');
+    print('  duration_days = EXCLUDED.duration_days, distance_km = EXCLUDED.distance_km, currency = EXCLUDED.currency, tags = EXCLUDED.tags,');
+    print('  cover_image_url = COALESCE(EXCLUDED.cover_image_url, plan_templates.cover_image_url),');
+    print('  ai_itinerary = EXCLUDED.ai_itinerary, stops = EXCLUDED.stops,');
+    // Re-publishes live and tool-retired ('draft') rows; a row a moderator
+    // flagged or rejected keeps that status.
+    print("  source = EXCLUDED.source, sort_order = EXCLUDED.sort_order,");
+    print("  status = CASE WHEN plan_templates.status IN ('flagged', 'rejected')");
+    print("                THEN plan_templates.status ELSE 'published' END;");
     print('');
   }
 

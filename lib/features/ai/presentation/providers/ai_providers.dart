@@ -9,11 +9,12 @@ import 'package:travelino/features/trip/presentation/providers/trip_providers.da
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
-import 'package:travelino/core/services/places_service.dart';
 
-/// Whether the plan is still streaming from Gemini.
+/// Whether the plan is still streaming from Gemini. Only false once the
+/// current run has finished (or was cancelled), so "Start Trip" can never
+/// apply a half-streamed timeline. Kept alive by [planGeneratorProvider].
 final isPlanStreamingProvider =
-    StateProvider.family<bool, String>((ref, tripId) => false);
+    StateProvider.autoDispose.family<bool, String>((ref, tripId) => false);
 
 class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic>?>> {
   PlanGeneratorNotifier(this._repository, this._ref, this._tripId)
@@ -23,8 +24,32 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
   final Ref _ref;
   final String _tripId;
   StreamSubscription<Map<String, dynamic>>? _streamSub;
+  Completer<void>? _pending;
 
-  Future<void> generatePlan({
+  /// Bumped by every new run, [clearPlan] and [dispose]. Callbacks from a run
+  /// whose generation is no longer current are ignored.
+  int _generation = 0;
+
+  void _setStreaming(bool value) {
+    if (!mounted) return;
+    _ref.read(isPlanStreamingProvider(_tripId).notifier).state = value;
+  }
+
+  /// Stops the in-flight run (if any): cancelling the subscription cancels
+  /// the repository stream (and the Gemini request behind it), and the
+  /// pending [generatePlan] future is released.
+  void _cancelActiveRun() {
+    _generation++;
+    _streamSub?.cancel();
+    _streamSub = null;
+    final pending = _pending;
+    _pending = null;
+    if (pending != null && !pending.isCompleted) pending.complete();
+  }
+
+  /// Streams a plan into [state]. Returns the final plan when this run
+  /// completed, or null when it failed or was cancelled / superseded.
+  Future<Map<String, dynamic>?> generatePlan({
     required Trip trip,
     required List<Stop> stops,
     Vehicle? vehicle,
@@ -32,80 +57,88 @@ class PlanGeneratorNotifier extends StateNotifier<AsyncValue<Map<String, dynamic
     required List<DiscoveredPlace> selectedPlaces,
     List<String> vibeTags = const [],
   }) async {
-    _streamSub?.cancel();
+    _cancelActiveRun();
+    final generation = _generation;
+    bool isStale() => !mounted || generation != _generation;
+
     state = const AsyncLoading();
-    _ref.read(isPlanStreamingProvider(_tripId).notifier).state = true;
+    _setStreaming(true);
+
+    final completer = Completer<void>();
+    _pending = completer;
+    Map<String, dynamic>? latest;
+    var completed = false;
 
     try {
-      final placesService = _ref.read(placesServiceProvider);
-      
-      // Fetch opening hours for selected places concurrently
-      final enrichedPlacesFutures = selectedPlaces.map((dp) async {
-        try {
-          final details = await placesService.getPlaceDetails(placeId: dp.placeId);
-          final openingHours = details['opening_hours'];
-          if (openingHours != null && openingHours['weekday_text'] != null) {
-            final weekdayText = (openingHours['weekday_text'] as List)
-                .map((e) => e.toString())
-                .toList();
-            return dp.copyWith(openingHoursText: weekdayText);
-          }
-        } catch (e) {
-          // Fallback gracefully without throwing
-          return dp;
-        }
-        return dp;
-      });
-      final enrichedPlaces = await Future.wait(enrichedPlacesFutures);
-
+      // Opening hours are not fetched here: a Place Details call per
+      // selected place was billed on every generation. Places carry
+      // whatever hours are already in hand (e.g. existing stops).
       final stream = _repository.generatePlanStream(
         trip: trip,
         stops: stops,
         vehicle: vehicle,
         route: route,
-        selectedPlaces: enrichedPlaces,
+        selectedPlaces: selectedPlaces,
         vibeTags: vibeTags,
       );
 
-      final completer = Completer<void>();
-
       _streamSub = stream.listen(
         (partialPlan) {
+          if (isStale()) return;
+          latest = partialPlan;
           state = AsyncData(partialPlan);
         },
         onError: (Object e, StackTrace st) {
-          _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
-          state = AsyncError(e, st);
+          if (!isStale()) {
+            _setStreaming(false);
+            state = AsyncError(e, st);
+          }
           if (!completer.isCompleted) completer.complete();
         },
         onDone: () {
-          _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
+          if (!isStale()) {
+            completed = latest != null;
+            _setStreaming(false);
+          }
           if (!completer.isCompleted) completer.complete();
         },
+        cancelOnError: true,
       );
 
       await completer.future;
     } catch (e, st) {
-      _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
-      state = AsyncError(e, st);
+      if (!isStale()) {
+        _setStreaming(false);
+        state = AsyncError(e, st);
+      }
+    } finally {
+      if (identical(_pending, completer)) _pending = null;
     }
+    return completed && !isStale() ? latest : null;
   }
 
   void clearPlan() {
-    _streamSub?.cancel();
-    _ref.read(isPlanStreamingProvider(_tripId).notifier).state = false;
+    _cancelActiveRun();
+    _setStreaming(false);
     state = const AsyncData(null);
   }
 
   @override
   void dispose() {
-    _streamSub?.cancel();
+    // No `_ref` here: providers must not be read while disposing.
+    _cancelActiveRun();
     super.dispose();
   }
 }
 
-final planGeneratorProvider = StateNotifierProvider.family<PlanGeneratorNotifier,
-    AsyncValue<Map<String, dynamic>?>, String>((ref, tripId) {
+/// autoDispose: leaving the generator screen disposes the notifier, which
+/// cancels the Gemini stream instead of letting it run (and bill) unseen.
+final planGeneratorProvider = StateNotifierProvider.autoDispose.family<
+    PlanGeneratorNotifier,
+    AsyncValue<Map<String, dynamic>?>,
+    String>((ref, tripId) {
+  // Keep the streaming flag alive (and reset) together with the notifier.
+  ref.listen(isPlanStreamingProvider(tripId), (_, _) {});
   return PlanGeneratorNotifier(ref.watch(aiRepositoryProvider), ref, tripId);
 });
 
@@ -170,26 +203,36 @@ class LandmarkQANotifier extends StateNotifier<LandmarkQAState> {
 
   final AIRepository _repository;
 
+  /// Bumped by [clearChat]; an answer that arrives for an older chat is
+  /// dropped instead of landing as an orphan bubble in the cleared one.
+  int _chatGeneration = 0;
+
   Future<void> askQuestion(String question, Stop stop) async {
+    final generation = _chatGeneration;
     final updated = [...state.messages, QAMessage(text: question, isUser: true)];
     state = state.copyWith(messages: updated, isLoading: true, error: null);
 
     try {
       final answer = await _repository.askAboutLandmark(question, stop);
+      if (!mounted || generation != _chatGeneration) return;
       final withAnswer = [...state.messages, QAMessage(text: answer, isUser: false)];
       state = state.copyWith(messages: withAnswer, isLoading: false);
     } catch (e) {
+      if (!mounted || generation != _chatGeneration) return;
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
 
   void clearChat() {
+    _chatGeneration++;
     state = LandmarkQAState();
   }
 }
 
-final landmarkQAProvider =
-    StateNotifierProvider<LandmarkQANotifier, LandmarkQAState>((ref) {
+/// One chat per stop (keyed by `Stop.id`), dropped when its screen closes,
+/// so a pending answer for one stop can never show up in another's chat.
+final landmarkQAProvider = StateNotifierProvider.autoDispose
+    .family<LandmarkQANotifier, LandmarkQAState, String>((ref, stopId) {
   return LandmarkQANotifier(ref.watch(aiRepositoryProvider));
 });
 
@@ -234,6 +277,8 @@ class ReplanNotifier extends StateNotifier<ReplanState> {
     state = const ReplanState(isLoading: true);
     try {
       Map<String, dynamic>? finalPlan;
+      // The repository persists the final plan before the stream completes,
+      // so once this loop ends the new itinerary is already in the DB.
       await for (final partial in _repository.replanFromPositionStream(
         trip: trip,
         remainingStops: remainingStops,
@@ -243,14 +288,24 @@ class ReplanNotifier extends StateNotifier<ReplanState> {
       )) {
         finalPlan = partial;
       }
+      if (!mounted) return;
       if (finalPlan != null) {
-        // Bust the detail + home-list caches so the new plan surfaces
-        // immediately without the user needing to pull-to-refresh.
+        // Bust the detail + home-list caches (after the save) so the new
+        // plan surfaces without the user needing to pull-to-refresh.
         _ref.invalidate(tripDetailProvider(_tripId));
         _ref.invalidate(recentTripsProvider);
       }
+      final timeline = finalPlan?['timeline'];
+      if (timeline is! List || timeline.isEmpty) {
+        // Nothing usable came back — don't claim success.
+        state = const ReplanState(
+          error: 'Couldn\'t build a new plan from here. Please try again.',
+        );
+        return;
+      }
       state = const ReplanState(completed: true);
     } catch (e) {
+      if (!mounted) return;
       state = ReplanState(error: e.toString());
     }
   }

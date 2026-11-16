@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
+import 'package:travelino/features/home/presentation/providers/home_providers.dart';
+import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/profile.dart';
-import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/trip_collaborator.dart';
 
 final collaboratorsProvider =
@@ -22,12 +25,25 @@ final collaboratorProfilesProvider =
           .getCollaboratorProfiles(collaborators);
     });
 
-final tripByShareCodeProvider = FutureProvider.family<Trip?, String>((
-  ref,
-  code,
-) {
-  return ref.watch(collaborationRepositoryProvider).findTripByShareCode(code);
-});
+/// The invite preview for a share code. Signed-in users only (the RPC isn't
+/// callable anonymously). Auto-disposed so a reset or reused code is looked
+/// up afresh each time the join screen opens.
+final tripByShareCodeProvider =
+    FutureProvider.autoDispose.family<TripInvitePreview?, String>((ref, code) {
+      return ref
+          .watch(collaborationRepositoryProvider)
+          .findTripByShareCode(code);
+    });
+
+/// A failed collaboration action, with a message fit to show the user.
+class CollaborationException implements Exception {
+  const CollaborationException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
   CollaborationNotifier(this._repository, this._ref)
@@ -36,52 +52,69 @@ class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
   final CollaborationRepository _repository;
   final Ref _ref;
 
-  Future<void> addCollaborator(
-    String tripId,
-    String userId,
-    String role,
-  ) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(
-      () => _repository.addCollaborator(tripId, userId, role),
-    );
-    _ref.invalidate(collaboratorsProvider(tripId));
-  }
-
   Future<void> updateRole(String id, String role, String tripId) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(
-      () => _repository.updateCollaboratorRole(id, role),
-    );
+    state = await AsyncValue.guard(() async {
+      try {
+        await _repository.updateCollaboratorRole(id, role);
+      } catch (e) {
+        debugPrint('Failed to update collaborator $id role: $e');
+        throw const CollaborationException(
+          'Could not change their role. Please try again.',
+        );
+      }
+    });
     _ref.invalidate(collaboratorsProvider(tripId));
   }
 
+  /// Removes a collaborator, then resets the trip's invite code so the
+  /// removed person can't simply rejoin with the code they already have.
   Future<void> removeCollaborator(String id, String tripId) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() => _repository.removeCollaborator(id));
-    _ref.invalidate(collaboratorsProvider(tripId));
+    state = await AsyncValue.guard(() async {
+      try {
+        await _repository.removeCollaborator(id);
+      } catch (e) {
+        debugPrint('Failed to remove collaborator $id: $e');
+        throw const CollaborationException(
+          'Could not remove this collaborator. Please try again.',
+        );
+      } finally {
+        _ref.invalidate(collaboratorsProvider(tripId));
+      }
+
+      try {
+        await _repository.rotateShareCode(tripId);
+      } catch (e) {
+        debugPrint('Failed to reset invite code for trip $tripId: $e');
+        throw const CollaborationException(
+          'Collaborator removed, but the invite code could not be reset. '
+          'Tap "Reset code" so they can\'t rejoin with the old one.',
+        );
+      } finally {
+        _ref.invalidate(tripDetailProvider(tripId));
+      }
+    });
   }
 
-  Future<String?> generateShareCode(String tripId) async {
+  /// Creates the trip's invite code, or replaces it with a new one (the old
+  /// code stops working). Returns the new code, or null on failure (the
+  /// error is in [state]).
+  Future<String?> rotateShareCode(String tripId) async {
     state = const AsyncLoading();
     String? code;
     state = await AsyncValue.guard(() async {
-      code = await _repository.generateShareCode(tripId);
+      try {
+        code = await _repository.rotateShareCode(tripId);
+      } catch (e) {
+        debugPrint('Failed to create invite code for trip $tripId: $e');
+        throw const CollaborationException(
+          'Could not create an invite code. Please try again.',
+        );
+      }
     });
+    if (code != null) _ref.invalidate(tripDetailProvider(tripId));
     return code;
-  }
-
-  Future<TripCollaborator?> joinTrip(String tripId) async {
-    state = const AsyncLoading();
-    try {
-      final collaborator = await _repository.joinTrip(tripId);
-      state = const AsyncData(null);
-      _ref.invalidate(collaboratorsProvider(tripId));
-      return collaborator;
-    } catch (e, st) {
-      state = AsyncError(e, st);
-      rethrow;
-    }
   }
 
   Future<TripCollaborator?> joinTripByShareCode(String code) async {
@@ -91,11 +124,38 @@ class CollaborationNotifier extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData(null);
       _ref.invalidate(collaboratorsProvider(collaborator.tripId));
       _ref.invalidate(tripByShareCodeProvider(code));
+      // The joined trip now belongs in the trip lists and profile stats.
+      _ref.invalidate(recentTripsProvider);
+      _ref.invalidate(tripStatsProvider);
       return collaborator;
     } catch (e, st) {
       state = AsyncError(e, st);
       rethrow;
     }
+  }
+
+  /// Removes the signed-in user from a trip they joined. Throws a
+  /// [CollaborationException] on failure.
+  Future<void> leaveTrip(String tripId) async {
+    state = const AsyncLoading();
+    try {
+      await _repository.leaveTrip(tripId);
+    } catch (e, st) {
+      debugPrint('Failed to leave trip $tripId: $e');
+      const error = CollaborationException(
+        'Could not leave this trip. Please try again.',
+      );
+      state = AsyncError(error, st);
+      throw error;
+    }
+    state = const AsyncData(null);
+    _ref.invalidate(collaboratorsProvider(tripId));
+    _ref.invalidate(recentTripsProvider);
+    _ref.invalidate(tripStatsProvider);
+    // Its reminders (if any were scheduled here) no longer apply.
+    NotificationService.instance.cancelTripReminders(tripId).catchError(
+      (Object e) => debugPrint('Could not cancel reminders for $tripId: $e'),
+    );
   }
 }
 

@@ -15,7 +15,10 @@ class StopRepository {
         .from(_table)
         .select()
         .eq('trip_id', tripId)
-        .order('order_index');
+        .order('order_index')
+        // Deterministic tiebreak if two stops ever share an order_index.
+        .order('created_at')
+        .order('id');
 
     return (response as List)
         .map((e) => Stop.fromJson(e as Map<String, dynamic>))
@@ -61,24 +64,55 @@ class StopRepository {
     }
   }
 
+  /// Persists photo URLs found by a lazy lookup (e.g. Place Details photos),
+  /// so the lookup — and its API cost — happens once per stop, not on every
+  /// app launch. URLs must be key-less (see PlacePhotoUrls). Throws when no
+  /// row was updated (RLS turns a view-only collaborator's write into 0 rows,
+  /// not an error), so callers don't treat the photos as saved.
+  Future<void> setPhotoUrls(String stopId, List<String> photoUrls) async {
+    final updated = await _client
+        .from(_table)
+        .update({'photo_urls': photoUrls})
+        .eq('id', stopId)
+        .select('id');
+    if (updated.isEmpty) {
+      throw StateError('Photos for stop $stopId were not saved');
+    }
+  }
+
   Future<void> deleteStop(String id) async {
     await _client.from(_table).delete().eq('id', id);
   }
 
+  /// Sets `order_index` = list position for every stop in [stops], in one
+  /// atomic statement (all rows or none), so a dropped connection can't leave
+  /// half the trip re-indexed with duplicate indices.
   Future<void> reorderStops(String tripId, List<Stop> stops) async {
-    final updates = stops.asMap().entries.map(
-      (entry) => {
-        'id': entry.value.id,
-        'trip_id': tripId,
-        'order_index': entry.key,
-      },
-    );
-
-    for (final update in updates) {
+    if (stops.isEmpty) return;
+    try {
+      // Single UPDATE ... FROM unnest(p_stop_ids) WITH ORDINALITY.
+      await _client.rpc(
+        'reorder_stops',
+        params: {
+          'p_trip_id': tripId,
+          'p_stop_ids': [for (final s in stops) s.id],
+        },
+      );
+      return;
+    } on PostgrestException catch (e) {
+      // Fall through only while the RPC isn't deployed yet.
+      if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+    }
+    // Fallback for databases without the RPC (migration 031): per-row
+    // updates. Not atomic, but an UPDATE matches 0 rows for a stop deleted
+    // meanwhile, where an upsert would re-create it as a stub. Callers may
+    // pass already re-indexed copies, so every row is written.
+    for (var i = 0; i < stops.length; i++) {
       await _client
           .from(_table)
-          .update({'order_index': update['order_index']})
-          .eq('id', update['id'] as String);
+          .update({'order_index': i})
+          .eq('id', stops[i].id)
+          .eq('trip_id', tripId);
     }
   }
 
@@ -87,7 +121,7 @@ class StopRepository {
         .from(_table)
         .update({
           'is_selected': isSelected,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         })
         .eq('id', id);
   }
@@ -99,7 +133,7 @@ class StopRepository {
         .from(_table)
         .update({
           'is_selected': isSelected,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         })
         .inFilter('id', ids);
   }
@@ -109,7 +143,7 @@ class StopRepository {
         .from(_table)
         .update({
           'is_favorite': isFavorite,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         })
         .eq('id', stopId);
   }

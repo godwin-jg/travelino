@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 
 class Stop extends Equatable {
   const Stop({
@@ -66,13 +67,17 @@ class Stop extends Equatable {
       reviewCount: json['review_count'] as int?,
       averageRating: (json['average_rating'] as num?)?.toDouble(),
       openingHours: json['opening_hours'] as Map<String, dynamic>?,
-      photoUrls:
-          (json['photo_urls'] as List<dynamic>?)?.map((e) => e as String).toList() ?? [],
+      // Canonical (key-less, one width) so legacy rows share the cache entry
+      // of freshly built URLs for the same photo.
+      photoUrls: (json['photo_urls'] as List<dynamic>?)
+              ?.map((e) => PlacePhotoUrls.canonicalize(e as String))
+              .toList() ??
+          [],
       estimatedArrival: json['estimated_arrival'] != null
-          ? DateTime.parse(json['estimated_arrival'] as String)
+          ? DateTime.parse(json['estimated_arrival'] as String).toLocal()
           : null,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: DateTime.parse(json['updated_at'] as String),
+      createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+      updatedAt: DateTime.parse(json['updated_at'] as String).toLocal(),
       isFavorite: json['is_favorite'] as bool? ?? false,
     );
   }
@@ -96,9 +101,9 @@ class Stop extends Equatable {
       'average_rating': averageRating,
       'opening_hours': openingHours,
       'photo_urls': photoUrls,
-      'estimated_arrival': estimatedArrival?.toIso8601String(),
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'estimated_arrival': estimatedArrival?.toUtc().toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
       'is_favorite': isFavorite,
     };
   }

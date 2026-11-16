@@ -2,8 +2,10 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -27,14 +29,33 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     _loadDetails();
   }
 
+  /// What this sheet renders from Place Details: Basic fields plus the
+  /// Contact tier (hours, website, phone are one SKU). Rating/reviews come
+  /// from the Nearby Search result already in hand, so no Atmosphere fields.
+  static const _detailFields =
+      '${PlaceFields.withHours},website,formatted_phone_number';
+
   Future<void> _loadDetails() async {
+    // The user's own stops without a Google id can't be looked up; render
+    // what is already in hand instead of a request that always fails.
+    if (!isGooglePlaceId(widget.place.placeId)) {
+      setState(() {
+        _details = const <String, dynamic>{};
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final service = ref.read(placesServiceProvider);
-      final result = await service.getPlaceDetails(placeId: widget.place.placeId);
+      final result = await service.getPlaceDetails(
+        placeId: widget.place.placeId,
+        fields: _detailFields,
+      );
       if (mounted) {
         setState(() {
           _details = result;
@@ -147,28 +168,57 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     );
   }
 
+  /// Gallery photos (max 4) as canonical URLs, so they reuse the cached
+  /// Discover card download and the Landmark Q&A header (each distinct URL
+  /// would be a separately billed Place Photo request).
+  List<String> _photoUrls() {
+    final place = widget.place;
+    final d = _details ?? const <String, dynamic>{};
+    final placesService = ref.read(placesServiceProvider);
+    final photos = (d['photos'] as List?)?.whereType<Map>() ?? const <Map>[];
+    final photoUrls = photos
+        .map((p) => p['photo_reference'])
+        .whereType<String>()
+        .take(4)
+        .map((photoRef) => placesService.getPlacePhotoUrl(
+              photoReference: photoRef,
+              maxWidth: PlacePhotoUrls.small,
+            ))
+        .toList();
+    if (photoUrls.isEmpty && place.photoReference != null) {
+      photoUrls.add(placesService.getPlacePhotoUrl(
+        photoReference: place.photoReference!,
+        maxWidth: PlacePhotoUrls.small,
+      ));
+    }
+    return photoUrls;
+  }
+
+  /// Opening hours from Details, else whatever the place already carries
+  /// (e.g. an existing stop's stored weekday text).
+  Map<String, dynamic>? _openingHours() {
+    final fromDetails = _details?['opening_hours'];
+    if (fromDetails is Map) {
+      return fromDetails.map((k, v) => MapEntry(k.toString(), v));
+    }
+    final inHand = widget.place.openingHoursText;
+    if (inHand != null && inHand.isNotEmpty) {
+      return {'weekday_text': inHand};
+    }
+    return null;
+  }
+
   Widget _buildContent(ThemeData theme, ColorScheme colorScheme) {
     final place = widget.place;
     final d = _details!;
-    final photos = (d['photos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    final placesService = ref.watch(placesServiceProvider);
-    final photoUrls = photos
-        .take(4)
-        .map((p) {
-          final ref = p['photo_reference'] as String?;
-          return ref != null ? placesService.getPlacePhotoUrl(photoReference: ref, maxWidth: 400) : null;
-        })
-        .whereType<String>()
-        .toList();
-    if (photoUrls.isEmpty && place.photoReference != null) {
-      photoUrls.add(placesService.getPlacePhotoUrl(photoReference: place.photoReference!, maxWidth: 400));
-    }
+    final photoUrls = _photoUrls();
 
     final address = d['formatted_address'] as String?;
-    final openingHours = d['opening_hours'] as Map<String, dynamic>?;
+    final openingHours = _openingHours();
     final website = d['website'] as String?;
     final phone = d['formatted_phone_number'] as String?;
-    final mapsUrl = d['url'] as String?;
+    final mapsUrl = d['url'] as String? ??
+        'https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}';
 
     final bottomPadding = MediaQuery.of(context).padding.bottom + 16;
     return SingleChildScrollView(
@@ -298,8 +348,8 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
                 child: CachedNetworkImage(
                 imageUrl: urls[index],
                 fit: BoxFit.cover,
+                // Width only: both would squash the photo to 560x400.
                 memCacheWidth: 560,
-                memCacheHeight: 400,
                 placeholder: (_, __) => Container(
                   color: colorScheme.surfaceContainerHighest,
                   child: Center(
@@ -429,33 +479,15 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
 
   void _openDetails() {
     final place = widget.place;
-    final d = _details ?? const <String, dynamic>{};
-
-    final placesService = ref.read(placesServiceProvider);
-    final photoUrls = <String>[];
-    final photos = (d['photos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    for (final p in photos.take(5)) {
-      final photoRef = p['photo_reference'] as String?;
-      if (photoRef != null) {
-        photoUrls.add(
-          placesService.getPlacePhotoUrl(photoReference: photoRef, maxWidth: 800),
-        );
-      }
-    }
-    if (photoUrls.isEmpty && place.photoReference != null) {
-      photoUrls.add(
-        placesService.getPlacePhotoUrl(
-          photoReference: place.photoReference!,
-          maxWidth: 800,
-        ),
-      );
-    }
+    // Same URLs the gallery already downloaded — Landmark Q&A only shows the
+    // first one as a small header thumbnail.
+    final photoUrls = _photoUrls();
 
     final now = DateTime.now();
     final stop = Stop(
       id: place.placeId,
       tripId: '',
-      placeId: place.placeId,
+      placeId: isGooglePlaceId(place.placeId) ? place.placeId : null,
       name: place.name,
       lat: place.lat,
       lng: place.lng,
@@ -467,7 +499,7 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
       orderIndex: 0,
       reviewCount: place.userRatingsTotal,
       averageRating: place.rating,
-      openingHours: d['opening_hours'] as Map<String, dynamic>?,
+      openingHours: _openingHours(),
       photoUrls: photoUrls,
       createdAt: now,
       updatedAt: now,

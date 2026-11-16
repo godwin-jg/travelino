@@ -39,10 +39,10 @@ class JournalEntry extends Equatable {
       content: json['content'] as String?,
       photoUrl: json['photo_url'] as String?,
       aiSummary: json['ai_summary'] as String?,
-      recordedAt: json['recorded_at'] != null ? DateTime.parse(json['recorded_at'] as String) : DateTime.now(),
+      recordedAt: json['recorded_at'] != null ? DateTime.parse(json['recorded_at'] as String).toLocal() : DateTime.now(),
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     );
   }
 
@@ -56,10 +56,10 @@ class JournalEntry extends Equatable {
       'content': content,
       'photo_url': photoUrl,
       'ai_summary': aiSummary,
-      'recorded_at': recordedAt.toIso8601String(),
+      'recorded_at': recordedAt.toUtc().toIso8601String(),
       'lat': lat,
       'lng': lng,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
   }
 

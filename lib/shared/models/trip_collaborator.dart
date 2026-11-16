@@ -21,7 +21,7 @@ class TripCollaborator extends Equatable {
       tripId: json['trip_id'] as String,
       userId: json['user_id'] as String,
       role: json['role'] as String,
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     );
   }
 
@@ -31,7 +31,7 @@ class TripCollaborator extends Equatable {
       'trip_id': tripId,
       'user_id': userId,
       'role': role,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
   }
 

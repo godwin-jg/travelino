@@ -99,11 +99,11 @@ class Trip extends Equatable {
       durationDays: json['duration_days'] as int?,
       currency: json['currency'] as String?,
       templateId: json['template_id'] as String?,
-      startedAt: json['started_at'] != null ? DateTime.parse(json['started_at'] as String) : null,
+      startedAt: json['started_at'] != null ? DateTime.parse(json['started_at'] as String).toLocal() : null,
       completedAt:
-          json['completed_at'] != null ? DateTime.parse(json['completed_at'] as String) : null,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: DateTime.parse(json['updated_at'] as String),
+          json['completed_at'] != null ? DateTime.parse(json['completed_at'] as String).toLocal() : null,
+      createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+      updatedAt: DateTime.parse(json['updated_at'] as String).toLocal(),
     );
   }
 
@@ -129,10 +129,10 @@ class Trip extends Equatable {
       'duration_days': durationDays,
       'currency': currency,
       'template_id': templateId,
-      'started_at': startedAt?.toIso8601String(),
-      'completed_at': completedAt?.toIso8601String(),
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'started_at': startedAt?.toUtc().toIso8601String(),
+      'completed_at': completedAt?.toUtc().toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
     };
   }
 

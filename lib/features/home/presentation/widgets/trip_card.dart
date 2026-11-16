@@ -8,6 +8,7 @@ import 'package:travelino/core/providers/profile_currency_provider.dart';
 
 import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
+import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
 
@@ -45,6 +46,9 @@ class _TripCardState extends ConsumerState<TripCard> {
     });
 
     final countsAsync = ref.watch(tripStopCountsProvider(widget.trip.id));
+    // Trips the user joined via an invite are listed alongside their own.
+    final userId = ref.watch(currentUserProvider.select((u) => u?.id));
+    final isShared = userId != null && widget.trip.userId != userId;
     final title = widget.trip.title ?? '${widget.trip.startLocationName} → ${widget.trip.endLocationName}';
     final status = widget.trip.effectiveStatus;
     final fmt = DateFormat('MMM d, y');
@@ -160,6 +164,14 @@ class _TripCardState extends ConsumerState<TripCard> {
                             loading: () => const SizedBox.shrink(),
                             error: (_, __) => const SizedBox.shrink(),
                           ),
+                          if (isShared) ...[
+                            const SizedBox(width: 6),
+                            _FrostedBadge(
+                              color: Colors.black.withAlpha(140),
+                              icon: Icons.group_rounded,
+                              label: 'Shared',
+                            ),
+                          ],
                           if (widget.trip.aiItinerary != null) ...[
                             const SizedBox(width: 6),
                             _FrostedBadge(
@@ -308,7 +320,12 @@ class _TripCardState extends ConsumerState<TripCard> {
   Future<void> _updatePalette(String imageUrl) async {
     try {
       final palette = await PaletteCacheService().getPalette(
-        NetworkImage(imageUrl),
+        // Same provider + cache manager as the displayed image, so the
+        // palette reuses the cached file instead of downloading it again.
+        CachedNetworkImageProvider(
+          imageUrl,
+          cacheManager: HomeImageCacheManager.instance,
+        ),
         widget.trip.id,
       );
       if (mounted) {

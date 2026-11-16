@@ -6,14 +6,40 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:travelino/core/providers/profile_currency_provider.dart';
+import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 
+/// Ids of this trip's stops the user marked visited: drive mode's copy on
+/// this device plus the stop_visits rows it syncs, so a reinstall or a
+/// second device still counts them.
 final _visitedStopsProvider =
-    FutureProvider.family<Set<String>, String>((ref, tripId) async {
+    FutureProvider.autoDispose.family<Set<String>, String>((ref, tripId) async {
+  final client = ref.watch(supabaseClientProvider);
+  final stops = await ref.watch(tripStopsProvider(tripId).future);
   final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('visited_stops_$tripId')?.toSet() ?? {};
+  final visited = prefs.getStringList('visited_stops_$tripId')?.toSet() ?? {};
+
+  final userId = client.auth.currentUser?.id;
+  final stopIds = stops.map((s) => s.id).toList();
+  if (userId != null && stopIds.isNotEmpty) {
+    try {
+      final rows = await client
+          .from('stop_visits')
+          .select('stop_id')
+          .eq('user_id', userId)
+          .inFilter('stop_id', stopIds);
+      for (final row in rows) {
+        final id = row['stop_id'];
+        if (id is String) visited.add(id);
+      }
+    } catch (e) {
+      // Offline: the device's own record is the best we have.
+      debugPrint('Could not load stop visits for trip $tripId: $e');
+    }
+  }
+  return visited;
 });
 
 /// Post-trip summary screen — redesigned to fit perfectly within the viewport
@@ -44,22 +70,24 @@ class TripSummaryScreen extends ConsumerWidget {
           }
 
           final stops = stopsAsync.valueOrNull ?? const [];
-          final selected = stops.where((s) => s.isSelected).toList();
+          // Only stops the user actually marked visited count. With no visit
+          // data the stat is hidden rather than guessed from the plan.
           final visitedIds =
-              ref.watch(_visitedStopsProvider(tripId)).valueOrNull;
-          final visitedCount = (visitedIds != null && visitedIds.isNotEmpty)
-              ? stops.where((s) => visitedIds.contains(s.id)).length
-              : selected.length;
+              ref.watch(_visitedStopsProvider(tripId)).valueOrNull ?? const {};
+          final visitedCount =
+              stops.where((s) => visitedIds.contains(s.id)).length;
 
           final endTime = trip.completedAt ?? DateTime.now();
           final startTime = trip.startedAt;
-          final elapsed = startTime != null ? endTime.difference(startTime) : null;
+          final elapsed = startTime != null && endTime.isAfter(startTime)
+              ? endTime.difference(startTime)
+              : null;
 
           final itinerary = trip.aiItinerary;
           final distanceKm =
               (itinerary?['total_distance_km'] as num?)?.toDouble();
           final budget = trip.budget;
-          final spent = trip.budgetSpent;
+          final spent = selectedEntryFees(stops);
           final title =
               trip.title ?? '${trip.startLocationName} → ${trip.endLocationName}';
           final tips = (itinerary?['pro_tips'] as List?)
@@ -403,12 +431,13 @@ class _StatsBar extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     final columns = <Widget>[
-      _StatColumn(
-        icon: Icons.place_rounded,
-        value: visitedCount.toString(),
-        label: 'Stops',
-        iconColor: colorScheme.primary,
-      ),
+      if (visitedCount > 0)
+        _StatColumn(
+          icon: Icons.place_rounded,
+          value: visitedCount.toString(),
+          label: 'Stops',
+          iconColor: colorScheme.primary,
+        ),
       if (elapsed != null) ...[
         _StatColumn(
           icon: Icons.schedule_rounded,
@@ -436,6 +465,7 @@ class _StatsBar extends StatelessWidget {
         ),
       ],
     ];
+    if (columns.isEmpty) return const SizedBox.shrink();
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),

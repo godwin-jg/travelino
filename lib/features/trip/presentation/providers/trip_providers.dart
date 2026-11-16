@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/geocoding_service.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/notification_service.dart';
 import 'package:travelino/core/services/trip_cache_service.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
@@ -44,17 +46,22 @@ final tripDetailProvider =
   }
 });
 
-final budgetBurnRateProvider =
-    Provider.family<double, ({Trip trip, List<Stop> stops})>((ref, args) {
-  final budget = args.trip.budget;
-  if (budget == null || budget <= 0) return 0;
-  final totalFees = args.stops
-      .where((s) => s.isSelected)
-      .fold<double>(0, (sum, s) => sum + s.entryFee);
-  return (totalFees / budget * 100).clamp(0, 999);
-});
+/// Sum of the selected stops' entry fees — what the budget UI shows as
+/// "Spent". Derived from the stops on every read rather than stored, so it is
+/// right no matter which screen added, removed or (de)selected a stop.
+double selectedEntryFees(Iterable<Stop> stops) => stops
+    .where((s) => s.isSelected)
+    .fold<double>(0, (sum, s) => sum + s.entryFee);
 
-final estimatedArrivalTimesProvider = Provider.family<List<DateTime>,
+/// Local clock hour after which a multi-day trip stops for the night.
+const _dayEndHour = 20;
+
+// The derived providers below are autoDispose: callers key them by freshly
+// built lists (and sometimes DateTime.now()), so every rebuild makes a new
+// family member. Kept alive, each one would leak for the rest of the session.
+
+final estimatedArrivalTimesProvider = Provider.autoDispose.family<
+    List<DateTime>,
     ({Trip trip, List<Stop> stops, DateTime departureTime})>((ref, args) {
   const avgSpeedKmh = 60.0;
   final locationService = ref.watch(locationServiceProvider);
@@ -64,17 +71,29 @@ final estimatedArrivalTimesProvider = Provider.family<List<DateTime>,
   if (selected.isEmpty) return [];
 
   final arrivals = <DateTime>[];
-  var currentTime = args.departureTime;
+  final days = args.trip.durationDays ?? 1;
+  var day = 0;
+  var dayStart = args.departureTime.toLocal();
+  var currentTime = dayStart;
   var prevLat = args.trip.startLat;
   var prevLng = args.trip.startLng;
 
   for (final stop in selected) {
     final distKm =
         locationService.calculateDistance(prevLat, prevLng, stop.lat, stop.lng);
-    final travelHours = distKm / avgSpeedKmh;
-    currentTime =
-        currentTime.add(Duration(minutes: (travelHours * 60).round()));
-    arrivals.add(currentTime);
+    final travel = Duration(minutes: (distKm / avgSpeedKmh * 60).round());
+    var arrival = currentTime.add(travel);
+    // Multi-day trips break overnight: a stop that would be reached after the
+    // day ends is reached the next day instead, leaving at the same daily
+    // start time as day 1.
+    if (day < days - 1 && arrival.isAfter(_dayEnd(dayStart))) {
+      day++;
+      dayStart = DateTime(dayStart.year, dayStart.month, dayStart.day + 1,
+          dayStart.hour, dayStart.minute);
+      arrival = dayStart.add(travel);
+    }
+    arrivals.add(arrival);
+    currentTime = arrival;
     if (stop.estimatedDurationMinutes != null) {
       currentTime =
           currentTime.add(Duration(minutes: stop.estimatedDurationMinutes!));
@@ -86,7 +105,14 @@ final estimatedArrivalTimesProvider = Provider.family<List<DateTime>,
   return arrivals;
 });
 
-final fuelStopsNeededProvider = Provider.family<List<int>,
+DateTime _dayEnd(DateTime dayStart) {
+  final end =
+      DateTime(dayStart.year, dayStart.month, dayStart.day, _dayEndHour);
+  // A late departure still gets a full driving day.
+  return end.isAfter(dayStart) ? end : dayStart.add(const Duration(hours: 12));
+}
+
+final fuelStopsNeededProvider = Provider.autoDispose.family<List<int>,
     ({Vehicle vehicle, Trip trip, List<Stop> stops})>((ref, args) {
   final locationService = ref.watch(locationServiceProvider);
   final tankCapacity = args.vehicle.fuelTankCapacityLiters;
@@ -190,8 +216,8 @@ class TripProgress {
 /// truly skipped a stop would still see it marked as "visited" once they
 /// pass the next one) but it's monotonic for normal linear trips, which
 /// is all the UI needs.
-final tripProgressProvider =
-    Provider.family<TripProgress, ({Trip trip, List<Stop> stops})>((ref, args) {
+final tripProgressProvider = Provider.autoDispose
+    .family<TripProgress, ({Trip trip, List<Stop> stops})>((ref, args) {
   final selected = args.stops.where((s) => s.isSelected).toList()
     ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
   if (selected.isEmpty) return TripProgress.empty;
@@ -306,153 +332,252 @@ class TripPlanningState {
   }
 }
 
+/// The stops editor (/trip/:id/edit). It mirrors [tripStopsProvider], the
+/// list the plan view, map, drive mode, home and summary read: changes made
+/// on any of those screens show up here, and every edit made here re-fetches
+/// that list so the others pick it up too.
 class TripPlanningNotifier extends StateNotifier<TripPlanningState> {
   TripPlanningNotifier(this._ref, this._tripId)
-      : super(const TripPlanningState());
+      : super(const TripPlanningState(isLoading: true));
 
   final Ref _ref;
   final String _tripId;
 
-  Future<void> loadStops() async {
-    state = state.copyWith(isLoading: true, error: null);
-    final cache = _ref.read(tripCacheServiceProvider);
-    try {
-      final stops =
-          await _ref.read(stopRepositoryProvider).getStopsForTrip(_tripId);
-      // Keep stops in route order. reorderStop reindexes by list position and
-      // estimatedArrivalTimesProvider accumulates along orderIndex, so the
-      // rendered list must match orderIndex for arrival times to read in
-      // ascending order rather than appearing scrambled.
-      final ordered = [...stops]
-        ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
-      cache.cacheStops(_tripId, ordered);
-      state =
-          state.copyWith(stops: ordered, isLoading: false, hasLoaded: true);
-    } catch (e) {
-      final cached = cache.getCachedStops(_tripId);
-      if (cached != null) {
-        final ordered = [...cached]
-          ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
-        state =
-            state.copyWith(stops: ordered, isLoading: false, hasLoaded: true);
-      } else {
-        state = state.copyWith(isLoading: false, hasLoaded: true, error: e.toString());
+  /// Optimistic edits whose write hasn't settled. Server snapshots that
+  /// arrive meanwhile may predate an edit, so they aren't applied; every
+  /// edit re-fetches [tripStopsProvider] when it settles, so the latest list
+  /// still lands once nothing is in flight.
+  int _inFlight = 0;
+
+  /// Reorders are written one at a time, in order, and a drag that has been
+  /// superseded by a later one is skipped. Each write carries the full
+  /// order, so two quick drags can't interleave their row updates.
+  Future<void> _reorderQueue = Future.value();
+  int _reorderSeq = 0;
+
+  static List<Stop> _ordered(Iterable<Stop> stops) =>
+      [...stops]..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+
+  void _onStops(AsyncValue<List<Stop>> next) {
+    if (!mounted) return;
+    if (next.isLoading) {
+      // A refresh is in progress and the fresh list follows. A brand-new
+      // editor shows the previous list meanwhile instead of a blank one.
+      if (!state.hasLoaded && next.hasValue && _inFlight == 0) {
+        state = state.copyWith(
+          stops: _ordered(next.requireValue.where((s) => s.tripId == _tripId)),
+          isLoading: true,
+        );
       }
+      return;
+    }
+    final cache = _ref.read(tripCacheServiceProvider);
+    if (next.hasError) {
+      // Keep showing the last good list rather than replacing it.
+      if (state.hasLoaded && state.error == null) return;
+      // Offline fallback, but never with another trip's stops: edits here
+      // would hit that trip's rows. First the list the failed refresh kept,
+      // then the per-trip cache.
+      final previous = next.valueOrNull;
+      final cached = cache.getCachedStops(_tripId);
+      final fallback = previous != null
+          ? previous.where((s) => s.tripId == _tripId)
+          : (cached != null && cached.every((s) => s.tripId == _tripId)
+              ? cached
+              : null);
+      if (fallback != null) {
+        state = TripPlanningState(stops: _ordered(fallback), hasLoaded: true);
+      } else {
+        state = TripPlanningState(hasLoaded: true, error: next.error.toString());
+      }
+      return;
+    }
+    // Keep stops in route order. reorderStop reindexes by list position and
+    // estimatedArrivalTimesProvider accumulates along orderIndex, so the
+    // rendered list must match orderIndex for arrival times to read in
+    // ascending order rather than appearing scrambled.
+    final ordered =
+        _ordered(next.requireValue.where((s) => s.tripId == _tripId));
+    if (_inFlight == 0) {
+      state = TripPlanningState(stops: ordered, hasLoaded: true);
+    }
+    // Best-effort: a cache failure must never surface from this listener.
+    try {
+      cache.cacheStops(_tripId, ordered);
+    } catch (e) {
+      debugPrint('Stop cache write failed for trip $_tripId: $e');
     }
   }
 
-  Future<void> recalculateBudgetSpent() async {
-    final selectedStops = state.stops.where((s) => s.isSelected);
-    final totalEntryFees =
-        selectedStops.fold<double>(0, (sum, s) => sum + s.entryFee);
-    try {
-      await _ref
-          .read(tripDetailRepositoryProvider)
-          .updateBudgetSpent(_tripId, totalEntryFees);
-      _ref.invalidate(tripDetailProvider(_tripId));
-      _ref.invalidate(recentTripsProvider);
-    } catch (_) {}
+  /// Ends an optimistic edit and re-syncs every reader of [tripStopsProvider]
+  /// with what the server now holds (also after a failure, which may have
+  /// been partial).
+  void _settle() {
+    _inFlight--;
+    _ref.invalidate(tripStopsProvider(_tripId));
   }
 
-  Future<void> toggleSelection(String stopId) async {
-    final idx = state.stops.indexWhere((s) => s.id == stopId);
-    if (idx == -1) return;
+  /// Applies [change] to the current list. A no-op once the provider was
+  /// disposed (e.g. invalidated) while a write was in flight.
+  void _updateStops(List<Stop> Function(List<Stop> current) change) {
+    if (mounted) state = state.copyWith(stops: change(state.stops));
+  }
 
-    final stop = state.stops[idx];
-    final updated = stop.copyWith(isSelected: !stop.isSelected);
+  // The edit methods below return false when the write failed. The local
+  // change is then rolled back, and the caller tells the user.
 
-    final newStops = List<Stop>.from(state.stops);
-    newStops[idx] = updated;
-    state = state.copyWith(stops: newStops);
+  Future<bool> toggleSelection(String stopId) async {
+    final stop = state.stops.where((s) => s.id == stopId).firstOrNull;
+    if (stop == null) return true;
+    final newValue = !stop.isSelected;
+    _updateStops((current) => [
+          for (final s in current)
+            s.id == stopId ? s.copyWith(isSelected: newValue) : s,
+        ]);
 
+    _inFlight++;
     try {
       await _ref
           .read(stopRepositoryProvider)
-          .toggleStopSelection(stopId, updated.isSelected);
-      await recalculateBudgetSpent();
+          .toggleStopSelection(stopId, newValue);
+      return true;
     } catch (_) {
-      newStops[idx] = stop;
-      state = state.copyWith(stops: newStops);
+      // Roll back only this stop, against the current list, so edits made
+      // while the request was in flight survive.
+      _updateStops((current) => [
+            for (final s in current)
+              s.id == stopId ? s.copyWith(isSelected: stop.isSelected) : s,
+          ]);
+      return false;
+    } finally {
+      _settle();
     }
   }
 
-  Future<void> reorderStop(int oldIndex, int newIndex) async {
-    if (oldIndex == newIndex) return;
-    final newStops = List<Stop>.from(state.stops);
-    final item = newStops.removeAt(oldIndex);
-    newStops.insert(newIndex, item);
-
-    final reindexed = <Stop>[];
-    for (var i = 0; i < newStops.length; i++) {
-      reindexed.add(newStops[i].copyWith(orderIndex: i));
+  Future<bool> reorderStop(int oldIndex, int newIndex) {
+    final stops = [...state.stops];
+    if (oldIndex == newIndex || oldIndex < 0 || oldIndex >= stops.length) {
+      return Future.value(true);
     }
-    state = state.copyWith(stops: reindexed);
+    final item = stops.removeAt(oldIndex);
+    stops.insert(newIndex.clamp(0, stops.length), item);
 
-    try {
-      await _ref.read(stopRepositoryProvider).reorderStops(_tripId, reindexed);
-    } catch (_) {}
+    final reindexed = [
+      for (var i = 0; i < stops.length; i++) stops[i].copyWith(orderIndex: i),
+    ];
+    _updateStops((_) => reindexed);
+
+    _inFlight++;
+    final ticket = ++_reorderSeq;
+    final write = _reorderQueue.then((_) async {
+      try {
+        if (ticket == _reorderSeq) {
+          await _ref
+              .read(stopRepositoryProvider)
+              .reorderStops(_tripId, reindexed);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _settle();
+      }
+    });
+    _reorderQueue = write;
+    return write;
   }
 
   /// Bulk-toggle all stops of [category].
   /// Pass `null` to target every stop ("All").
   /// If every affected stop is already selected → deselects all; otherwise
   /// selects all. Single DB round-trip via [StopRepository.bulkSetSelection].
-  Future<void> bulkToggleCategory(String? category) async {
-    final affected = category == null
-        ? state.stops
-        : state.stops.where((s) => s.category == category).toList();
-    if (affected.isEmpty) return;
-
-    final allSelected = affected.every((s) => s.isSelected);
-    final newValue = !allSelected;
-
-    final oldStops = state.stops;
-    final newStops = state.stops
-        .map((s) => (category == null || s.category == category)
-            ? s.copyWith(isSelected: newValue)
-            : s)
+  Future<bool> bulkToggleCategory(String? category) async {
+    final affected = state.stops
+        .where((s) => category == null || s.category == category)
         .toList();
-    state = state.copyWith(stops: newStops);
+    if (affected.isEmpty) return true;
 
+    final newValue = !affected.every((s) => s.isSelected);
+    final previous = {for (final s in affected) s.id: s.isSelected};
+    _updateStops((current) => [
+          for (final s in current)
+            previous.containsKey(s.id) ? s.copyWith(isSelected: newValue) : s,
+        ]);
+
+    _inFlight++;
     try {
       await _ref
           .read(stopRepositoryProvider)
-          .bulkSetSelection(affected.map((s) => s.id).toList(),
-              isSelected: newValue);
-      await recalculateBudgetSpent();
+          .bulkSetSelection(previous.keys.toList(), isSelected: newValue);
+      return true;
     } catch (_) {
-      state = state.copyWith(stops: oldStops);
+      _updateStops((current) => [
+            for (final s in current)
+              previous.containsKey(s.id)
+                  ? s.copyWith(isSelected: previous[s.id])
+                  : s,
+          ]);
+      return false;
+    } finally {
+      _settle();
     }
   }
 
-  Future<void> deleteStop(String stopId) async {
-    final oldStops = state.stops;
-    final newStops = oldStops.where((s) => s.id != stopId).toList();
-    state = state.copyWith(stops: newStops);
+  Future<bool> deleteStop(String stopId) async {
+    final idx = state.stops.indexWhere((s) => s.id == stopId);
+    if (idx == -1) return true;
+    final removed = state.stops[idx];
+    _updateStops((current) => [...current]..removeAt(idx));
 
+    _inFlight++;
     try {
       await _ref.read(stopRepositoryProvider).deleteStop(stopId);
-      _ref.invalidate(tripStopsProvider(_tripId));
-      await recalculateBudgetSpent();
+      return true;
     } catch (_) {
-      state = state.copyWith(stops: oldStops);
+      // Put back just the deleted stop where it was.
+      _updateStops((current) => current.any((s) => s.id == stopId)
+          ? current
+          : ([...current]..insert(idx.clamp(0, current.length), removed)));
+      return false;
+    } finally {
+      _settle();
     }
   }
 
-  Future<void> updateTripStatus(String status) async {
+  /// Persists a status change. Returns false when the write failed, so the
+  /// caller can tell the user and stay put instead of moving on as if it
+  /// worked. Transitions the trip has already made are a successful no-op
+  /// (see [TripDetailRepository.updateTripStatus]).
+  Future<bool> updateTripStatus(String status) async {
     try {
       await _ref
           .read(tripDetailRepositoryProvider)
           .updateTripStatus(_tripId, status);
-      _ref.invalidate(tripDetailProvider(_tripId));
-      _ref.invalidate(recentTripsProvider);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('updateTripStatus($status) failed for trip $_tripId: $e');
+      return false;
+    }
+    _ref.invalidate(tripDetailProvider(_tripId));
+    _ref.invalidate(recentTripsProvider);
+    if (status == 'completed') {
+      // Meal and departure reminders only make sense while the trip runs.
+      try {
+        await NotificationService.instance.cancelTripReminders(_tripId);
+      } catch (e) {
+        debugPrint('cancelTripReminders failed for trip $_tripId: $e');
+      }
+    }
+    return true;
   }
 }
 
 final tripPlanningProvider = StateNotifierProvider.family<TripPlanningNotifier,
     TripPlanningState, String>((ref, tripId) {
   final notifier = TripPlanningNotifier(ref, tripId);
-  notifier.loadStops();
+  ref.listen<AsyncValue<List<Stop>>>(
+    tripStopsProvider(tripId),
+    (_, next) => notifier._onStops(next),
+    fireImmediately: true,
+  );
   return notifier;
 });
