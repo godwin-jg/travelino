@@ -71,7 +71,7 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("   HTTP", sy
 echo "== quota rows recorded for this user"
 curl -s -H "apikey: $SR" -H "Authorization: Bearer $SR" \
   "$U/rest/v1/api_usage_daily?user_id=eq.$UID_&select=bucket,units,day" |
-  python3 -c 'import json,sys; rows=json.load(sys.stdin); print("   " + (", ".join(f"{r[\"bucket\"]}={r[\"units\"]}" for r in rows) if isinstance(rows,list) else str(rows)[:200]))'
+  python3 -c 'import json,sys; rows=json.load(sys.stdin); print("   " + (", ".join("%s=%s" % (r["bucket"], r["units"]) for r in rows) if isinstance(rows,list) else str(rows)[:200]))'
 
 echo "== delete the account through the app's delete_user RPC"
 code=$(curl -s -o "$J/del.json" -w '%{http_code}' -X POST -H "apikey: $A" -H "Authorization: Bearer $TOKEN" \
