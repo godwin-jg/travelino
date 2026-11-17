@@ -24,6 +24,7 @@ import 'package:travelino/features/plans/presentation/widgets/plan_teaser_carous
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 /// Human-friendly distance formatter — "820 m" for short hops, "12.4 km"
 /// for road distances, "45 km" once we round to the nearest km. Used by
@@ -797,6 +798,20 @@ class _TripPhotoSlideshowState extends State<_TripPhotoSlideshow> {
   Widget build(BuildContext context) {
     if (widget.urls.isEmpty) return widget.fallback;
     final url = widget.urls[_index];
+    // Licence credit for a Wikimedia Commons photo (stops from our OSM
+    // places table carry those), for whichever slide is showing.
+    final credit = PhotoCreditLabel.forImageUrl(url, onPhoto: true);
+    if (credit == null) return _slides(url);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _slides(url),
+        Positioned(right: 8, bottom: 6, child: credit),
+      ],
+    );
+  }
+
+  Widget _slides(String url) {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 800),
       // Expand both the incoming and outgoing images to fill the photo strip,

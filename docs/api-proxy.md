@@ -203,7 +203,11 @@ need no Supabase, Docker or network beyond 127.0.0.1.
 
 ## Quotas
 
-Units per UTC day. A quota resets at 00:00 UTC. Seeded by migration 034:
+Units per UTC day. A quota resets at 00:00 UTC. The table below is what
+migration 034 seeded. Migration 036 (see `docs/monetization.md`) adds Pro limits
+(`per_user_daily_pro`), the `ai_plans` and `billing_verify` buckets, raises the free
+gemini_heavy limit to 20, and requires redeploying the proxy after it is applied.
+Seeded by migration 034:
 
 | Bucket | Per user / day | Global / day | Counts |
 |---|---|---|---|

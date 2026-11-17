@@ -354,15 +354,23 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
   /// Rating is weighted by log of review volume so a well-loved, well-reviewed
   /// spot beats a lone 5★/1-review outlier.
   List<DiscoveredPlace> _topPlaces(List<DiscoveredPlace> places, int n) {
+    // rankingRating / rankingReviewCount give places from our own OSM table
+    // (no Google rating) their notability equivalents; with the raw rating
+    // they all scored 0 and the picks were arbitrary.
     double score(DiscoveredPlace p) {
-      final rating = p.rating ?? 0;
-      final reviews = (p.userRatingsTotal ?? 0).toDouble();
-      final weight = reviews > 0 ? math.log(reviews) / math.ln10 : 0;
+      final rating = p.rankingRating;
+      final reviews = p.rankingReviewCount;
+      final weight = reviews > 1 ? math.log(reviews) / math.ln10 : 0;
       return rating * (1 + weight);
     }
 
-    final ranked = [...places]..sort((a, b) => score(b).compareTo(score(a)));
-    return ranked.take(n).toList();
+    // List.sort isn't stable: break ties by the incoming (ranked) order.
+    final ranked = places.indexed.toList()
+      ..sort((a, b) {
+        final byScore = score(b.$2).compareTo(score(a.$2));
+        return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+      });
+    return [for (final (_, place) in ranked.take(n)) place];
   }
 
   RouteOption _fallbackRoute(LatLng city) => RouteOption(

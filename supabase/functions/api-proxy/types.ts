@@ -9,7 +9,8 @@ export type Bucket =
   | "geocode"
   | "gemini_heavy"
   | "gemini_light"
-  | "unsplash";
+  | "unsplash"
+  | "ai_plans";
 
 /** One row of `public.consume_api_quota(p_user_id, p_bucket, p_units)`. */
 export interface QuotaRow {
@@ -22,6 +23,23 @@ export interface QuotaRow {
   global_limit?: number | null;
   /** ISO timestamp of the next reset (midnight UTC). */
   resets_at?: string | null;
+}
+
+/**
+ * One row of `public.consume_ai_plan_quota(p_user_id)` (migration 036): the
+ * `ai_plans` bucket, charged once per plan session.
+ */
+export interface PlanQuotaRow {
+  allowed: boolean;
+  /** 'user' | 'global' when not allowed. */
+  scope?: string | null;
+  used?: number | null;
+  limit?: number | null;
+  resets_at?: string | null;
+  /** 1 when this request started a session, 0 when it joined one (or was refused). */
+  units?: number | null;
+  /** The session the request belongs to; null when refused. */
+  session_id?: string | null;
 }
 
 /** The subset of an Unsplash photo the app reads (same shape as Unsplash's API). */
@@ -68,6 +86,16 @@ export interface Deps {
   verifyUser(token: string): Promise<string | null>;
   /** Calls public.consume_api_quota. Negative units refund. Rejects on DB errors. */
   consumeQuota(userId: string, bucket: Bucket, units: number): Promise<QuotaRow>;
+  /**
+   * Calls public.consume_ai_plan_quota: starts (1 unit) or joins (0 units) the
+   * user's AI plan session. Rejects on DB errors.
+   */
+  consumePlanQuota(userId: string): Promise<PlanQuotaRow>;
+  /**
+   * Calls public.refund_ai_plan_quota: gives back a session start that served
+   * nothing. Resolves to whether it refunded. Rejects on DB errors.
+   */
+  refundPlanQuota(userId: string, sessionId: string): Promise<boolean>;
   unsplashCache: UnsplashCache;
   env: Env;
   now(): Date;

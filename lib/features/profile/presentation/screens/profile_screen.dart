@@ -8,6 +8,8 @@ import 'package:travelino/core/providers/profile_currency_provider.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
+import 'package:travelino/features/billing/presentation/providers/billing_providers.dart';
+import 'package:travelino/features/billing/presentation/widgets/pro_profile_tile.dart';
 import 'package:travelino/features/collaboration/data/collaboration_repository.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/journal/data/photo_sanitizer.dart';
@@ -102,7 +104,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         content: const Text(
           'This permanently deletes your account and its data, including '
           'your trips, journal entries and photos, and vehicles. '
-          'This cannot be undone.',
+          'This cannot be undone.\n\n'
+          'If you subscribe to Travelino Pro, deleting your account does not '
+          'cancel the subscription. Cancel it first in Google Play → '
+          'Payments & subscriptions.',
         ),
         actions: [
           TextButton(
@@ -206,6 +211,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ref.invalidate(vehiclesProvider);
               ref.invalidate(currentProfileProvider);
               ref.invalidate(tripStatsProvider);
+              ref.read(entitlementsProvider.notifier).refresh();
+              ref.read(quotaStatusProvider.notifier).refresh();
               try {
                 await ref.read(currentProfileProvider.future);
               } catch (_) {
@@ -360,6 +367,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 16),
 
+              // Plan, today's AI trip plans, and the way to Pro (/pro).
+              const ProProfileTile(),
+
               // Shared trips: invite links aren't tappable in most chat
               // apps, so invitees can type the code in here instead.
               Card(
@@ -453,6 +463,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     AnalyticsOptOutTile(),
                     Divider(height: 1),
                     NotificationRemindersTile(),
+                    // Google's consent choices for ads, when UMP requires
+                    // the entry point (GDPR, US state regulations).
+                    AdPrivacyOptionsTile(leadingDivider: true),
                   ],
                 ),
               ),

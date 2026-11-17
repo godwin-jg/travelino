@@ -1,0 +1,378 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API 0.7.62.11 87bfad18",
+ "osm3s": {
+  "timestamp_osm_base": "2026-11-17T07:04:08Z",
+  "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+ },
+ "elements": [
+  {
+   "type": "node",
+   "id": 411451909,
+   "lat": 12.4238524,
+   "lon": 76.6553081,
+   "tags": {
+    "name": "Ranganathittu Bird Sanctuary",
+    "tourism": "attraction",
+    "wikidata": "Q3846171",
+    "wikipedia": "en:Ranganathittu Bird Sanctuary"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 9329660,
+   "center": {
+    "lat": 12.3974342,
+    "lon": 76.6890765
+   },
+   "tags": {
+    "boundary": "protected_area",
+    "leisure": "nature_reserve",
+    "name": "Ranganathittu Bird Sanctuary",
+    "protect_class": "4",
+    "wikidata": "Q3846171"
+   }
+  },
+  {
+   "type": "way",
+   "id": 656323590,
+   "center": {
+    "lat": 12.3052544,
+    "lon": 76.6560736
+   },
+   "tags": {
+    "castle_type": "palace",
+    "historic": "castle",
+    "name": "Mysore Palace",
+    "wikidata": "Q456575",
+    "wikimedia_commons": "Category:Mysore Palace",
+    "wikipedia": "en:Mysore Palace"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 5422792,
+   "center": {
+    "lat": 12.2724738,
+    "lon": 76.6707252
+   },
+   "tags": {
+    "amenity": "place_of_worship",
+    "building": "yes",
+    "name": "Sri Chamundeshwari Temple",
+    "religion": "hindu",
+    "wikidata": "Q1061529",
+    "wikipedia": "en:Chamundeshwari Temple"
+   }
+  },
+  {
+   "type": "way",
+   "id": 28275837,
+   "center": {
+    "lat": 12.3210355,
+    "lon": 76.6583029
+   },
+   "tags": {
+    "amenity": "place_of_worship",
+    "building": "church",
+    "name": "St. Philomena's Church",
+    "religion": "christian",
+    "wikidata": "Q1436463",
+    "wikimedia_commons": "Category:St. Philomena's Church, Mysore",
+    "wikipedia": "en:St. Philomena's Cathedral, Mysore"
+   }
+  },
+  {
+   "type": "way",
+   "id": 151380454,
+   "center": {
+    "lat": 12.4281143,
+    "lon": 76.5737994
+   },
+   "tags": {
+    "leisure": "garden",
+    "name": "Brindavan Gardens",
+    "wikidata": "Q3520916",
+    "wikipedia": "en:Brindavan Gardens"
+   }
+  },
+  {
+   "type": "way",
+   "id": 151380456,
+   "center": {
+    "lat": 12.4209336,
+    "lon": 76.5744301
+   },
+   "tags": {
+    "leisure": "garden",
+    "name": "Brindavan Gardens",
+    "wikidata": "Q3520916",
+    "wikipedia": "en:Brindavan Gardens"
+   }
+  },
+  {
+   "type": "way",
+   "id": 151811090,
+   "center": {
+    "lat": 12.2757724,
+    "lon": 76.8816131
+   },
+   "tags": {
+    "historic": "archaeological_site",
+    "name": "Keshava Temple",
+    "name:en": "Keshava Temple",
+    "religion": "hindu",
+    "wikidata": "Q3537502",
+    "wikipedia": "en:Chennakeshava Temple, Somanathapura"
+   }
+  },
+  {
+   "type": "node",
+   "id": 3668309489,
+   "lat": 12.2750725,
+   "lon": 76.6709592,
+   "tags": {
+    "historic": "monument",
+    "name": "Mahishasura",
+    "tourism": "artwork",
+    "wikidata": "Q663318",
+    "wikimedia_commons": "Category:Mahishasura",
+    "wikipedia": "en:Mahishasura"
+   }
+  },
+  {
+   "type": "way",
+   "id": 28950421,
+   "center": {
+    "lat": 12.3007753,
+    "lon": 76.6675761
+   },
+   "tags": {
+    "name": "Sri Chamarajendra Zoological Garden",
+    "tourism": "zoo",
+    "wikidata": "Q3523523"
+   }
+  },
+  {
+   "type": "way",
+   "id": 85568390,
+   "center": {
+    "lat": 12.2710812,
+    "lon": 76.6112293
+   },
+   "tags": {
+    "name": "Lingambudhi Kere",
+    "name:en": "Lingambudhi Lake",
+    "natural": "water",
+    "water": "lake",
+    "wikidata": "Q6553754"
+   }
+  },
+  {
+   "type": "way",
+   "id": 1010810236,
+   "center": {
+    "lat": 12.3580063,
+    "lon": 76.6110679
+   },
+   "tags": {
+    "name": "Hebbal Lake",
+    "natural": "water",
+    "water": "lake",
+    "wikidata": "Q106238322",
+    "wikipedia": "en:Hebbal Lake, Mysore"
+   }
+  },
+  {
+   "type": "way",
+   "id": 28207860,
+   "center": {
+    "lat": 12.2538816,
+    "lon": 76.6549461
+   },
+   "tags": {
+    "name": "Dalavayi Kere",
+    "natural": "water",
+    "water": "reservoir"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1575083830,
+   "lat": 12.2724017,
+   "lon": 76.6703937,
+   "tags": {
+    "name": "Chamundi Hill",
+    "natural": "peak",
+    "tourism": "viewpoint"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1651387846,
+   "lat": 12.66257,
+   "lon": 76.6519733,
+   "tags": {
+    "name": "Yadavagiri",
+    "natural": "peak"
+   }
+  },
+  {
+   "type": "way",
+   "id": 152310576,
+   "center": {
+    "lat": 12.6577495,
+    "lon": 76.6474252
+   },
+   "tags": {
+    "building": "yes",
+    "historic": "archaeological_site",
+    "name": "Raya Gopura",
+    "tourism": "attraction"
+   }
+  },
+  {
+   "type": "way",
+   "id": 152310579,
+   "center": {
+    "lat": 12.6577365,
+    "lon": 76.6475823
+   },
+   "tags": {
+    "building": "yes",
+    "historic": "archaeological_site",
+    "name": "Raya Gopura",
+    "tourism": "attraction"
+   }
+  },
+  {
+   "type": "way",
+   "id": 142758504,
+   "center": {
+    "lat": 12.4194046,
+    "lon": 76.696668
+   },
+   "tags": {
+    "historic": "memorial",
+    "leisure": "garden",
+    "name": "Daria Daulat Bagh",
+    "tourism": "hotspot"
+   }
+  },
+  {
+   "type": "way",
+   "id": 28240152,
+   "center": {
+    "lat": 12.3539709,
+    "lon": 76.633591
+   },
+   "tags": {
+    "leisure": "water_park",
+    "name": "GRS Fantasy Park",
+    "tourism": "theme_park"
+   }
+  },
+  {
+   "type": "way",
+   "id": 670561818,
+   "center": {
+    "lat": 12.3269782,
+    "lon": 76.4059156
+   },
+   "tags": {
+    "boundary": "protected_area",
+    "leisure": "nature_reserve",
+    "name": "Arabithittu WLS",
+    "protect_class": "4",
+    "wikidata": "Q110078183",
+    "wikipedia": "en:Arabithittu Wildlife Sanctuary"
+   }
+  },
+  {
+   "type": "node",
+   "id": 542404091,
+   "lat": 12.2918606,
+   "lon": 76.6321792,
+   "tags": {
+    "name": "Kaveri Kala Kuteera",
+    "tourism": "museum"
+   }
+  },
+  {
+   "type": "way",
+   "id": 316324348,
+   "center": {
+    "lat": 12.3067913,
+    "lon": 76.6496845
+   },
+   "tags": {
+    "building": "yes",
+    "name": "Jaganmohan Palace and Art Gallery",
+    "tourism": "gallery"
+   }
+  },
+  {
+   "type": "node",
+   "id": 666631038,
+   "lat": 12.4248759,
+   "lon": 76.67927,
+   "tags": {
+    "historic": "monument",
+    "name": "Ranganatha Temple"
+   }
+  },
+  {
+   "type": "node",
+   "id": 623632105,
+   "lat": 12.2794688,
+   "lon": 76.6680017,
+   "tags": {
+    "amenity": "place_of_worship",
+    "name": "Nandi Statue",
+    "religion": "hindu",
+    "tourism": "artwork"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1153369419,
+   "lat": 12.3048676,
+   "lon": 76.6530862,
+   "tags": {
+    "amenity": "place_of_worship",
+    "name": "Lakshmiramana Temple",
+    "religion": "hindu"
+   }
+  },
+  {
+   "type": "node",
+   "id": 6779117311,
+   "lat": 12.5231141,
+   "lon": 76.8934534,
+   "tags": {
+    "leisure": "park",
+    "name": "Ane park"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5725420321,
+   "lat": 12.4203482,
+   "lon": 76.6886281,
+   "tags": {
+    "historic": "monument",
+    "name": "Armoury House"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5727601821,
+   "lat": 12.4243742,
+   "lon": 76.6771174,
+   "tags": {
+    "historic": "monument",
+    "name": "Armoury House"
+   }
+  }
+ ]
+}

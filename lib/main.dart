@@ -16,6 +16,9 @@ import 'core/services/notification_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/data/auth_repository.dart';
+import 'features/billing/data/ads_service.dart';
+import 'features/billing/presentation/providers/billing_providers.dart';
+import 'features/billing/presentation/widgets/monetization_scope.dart';
 import 'shared/widgets/offline_banner.dart';
 
 Future<void> main() async {
@@ -46,6 +49,18 @@ Future<void> main() async {
     // app cache, which resolves stored key-less photo URLs via the proxy.
     AppImageCacheManager.install();
     await SupabaseService.init();
+    // Google's UMP consent info (requested on every launch) tells analytics
+    // whether this is a region where it needs the user's opt-in (GDPR).
+    // Only while that isn't known yet (first launch) is it briefly awaited,
+    // so analytics and session replay start in this session where allowed.
+    final adsConsent = AdsConsent();
+    final consentInfo = adsConsent.updateConsentInfo();
+    if (await Analytics.consentRegion() == AnalyticsConsentRegion.unknown) {
+      await consentInfo.timeout(
+        const Duration(milliseconds: 1500),
+        onTimeout: () => null,
+      );
+    }
     await _initPostHog();
     // Plugin init only — no permission prompt yet. That happens the first
     // time the user actually starts a trip, at which point a dialog in
@@ -56,7 +71,10 @@ Future<void> main() async {
     // Also drop reminders for trips completed/deleted elsewhere.
     unawaited(_refreshScheduledNotifications());
 
-    runApp(const ProviderScope(child: TravelinoApp()));
+    runApp(ProviderScope(
+      overrides: [adsConsentProvider.overrideWith((ref) => adsConsent)],
+      child: const TravelinoApp(),
+    ));
   } catch (e, st) {
     debugPrint('Initialization failed: $e\n$st');
     runApp(_InitErrorApp(error: e.toString()));
@@ -81,6 +99,10 @@ Future<void> _refreshScheduledNotifications() async {
 /// Initializes PostHog analytics + mobile session replay, then keeps the
 /// identified user in sync with Supabase auth. No-ops cleanly if the API key
 /// isn't configured, so the app still runs without analytics.
+///
+/// PostHog is only set up once collection is allowed (see [Analytics]):
+/// right away where no consent is needed (unless the user opted out), and
+/// only after the user opts in where it is (GDPR regions).
 Future<void> _initPostHog() async {
   final apiKey = dotenv.env['POSTHOG_API_KEY'] ?? '';
   if (apiKey.isEmpty) {
@@ -88,41 +110,42 @@ Future<void> _initPostHog() async {
     return;
   }
 
-  final config = PostHogConfig(apiKey)
-    ..host = 'https://us.i.posthog.com'
-    ..captureApplicationLifecycleEvents = true
-    ..sessionReplay = true
-    // Honour an analytics opt-out the user made in an earlier session.
-    ..optOut = await Analytics.isOptedOut();
-  // Replays must never carry PII: every text (emails, passwords even when
-  // revealed, names, journal notes, addresses) and every image (journal
-  // photos, avatars, map tiles) is masked in the recording.
-  config.sessionReplayConfig.maskAllTexts = true;
-  config.sessionReplayConfig.maskAllImages = true;
-  config.sessionReplayConfig.throttleDelay = const Duration(milliseconds: 1000);
-  // Client-side replay sampling (0..1). It takes precedence over the PostHog
-  // project setting, so replay cost doesn't depend on a dashboard toggle:
-  // record 10% of sessions unless POSTHOG_REPLAY_SAMPLE_RATE says otherwise.
-  final sampleRate =
-      double.tryParse(dotenv.env['POSTHOG_REPLAY_SAMPLE_RATE'] ?? '') ?? 0.1;
-  config.sessionReplayConfig.sampleRate = sampleRate.clamp(0.0, 1.0);
-
-  await Posthog().setup(config);
+  PostHogConfig config() {
+    final config = PostHogConfig(apiKey)
+      ..host = 'https://us.i.posthog.com'
+      ..captureApplicationLifecycleEvents = true
+      ..sessionReplay = true;
+    // Replays must never carry PII: every text (emails, passwords even when
+    // revealed, names, journal notes, addresses) and every image (journal
+    // photos, avatars, map tiles) is masked in the recording.
+    config.sessionReplayConfig.maskAllTexts = true;
+    config.sessionReplayConfig.maskAllImages = true;
+    config.sessionReplayConfig.throttleDelay =
+        const Duration(milliseconds: 1000);
+    // Client-side replay sampling (0..1). It takes precedence over the
+    // PostHog project setting, so replay cost doesn't depend on a dashboard
+    // toggle: record 10% of sessions unless POSTHOG_REPLAY_SAMPLE_RATE says
+    // otherwise.
+    final sampleRate =
+        double.tryParse(dotenv.env['POSTHOG_REPLAY_SAMPLE_RATE'] ?? '') ?? 0.1;
+    config.sessionReplayConfig.sampleRate = sampleRate.clamp(0.0, 1.0);
+    return config;
+  }
 
   // Tie sessions/events to the signed-in user by opaque id only (no email or
   // other person properties); clear identity on sign-out.
   final auth = Supabase.instance.client.auth;
-  final current = auth.currentUser;
-  if (current != null) {
-    await Posthog().identify(userId: current.id);
-  }
+  await Analytics.start(
+    config: config,
+    currentUserId: () => auth.currentUser?.id,
+  );
   auth.onAuthStateChange.listen(
     (state) {
       final user = state.session?.user;
       if (state.event == AuthChangeEvent.signedIn && user != null) {
-        Posthog().identify(userId: user.id);
+        Analytics.identify(user.id);
       } else if (state.event == AuthChangeEvent.signedOut) {
-        Posthog().reset();
+        Analytics.reset();
       }
     },
     // Auth errors are handled (and shown) by _DeepLinkHandler.
@@ -187,8 +210,17 @@ class TravelinoApp extends ConsumerWidget {
             children: [
               const OfflineBanner(),
               Expanded(
-                  child: _DeepLinkHandler(
-                      child: child ?? const SizedBox.shrink())),
+                child: _DeepLinkHandler(
+                  // Billing, consent, and the daily-limit sheet. Above the
+                  // Router like the deep-link handler, so it shows sheets
+                  // through GoRouter's root navigator.
+                  child: MonetizationScope(
+                    navigatorKey: rootNavigatorKey,
+                    openPaywall: (source) => router.push('/pro?source=$source'),
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ),
             ],
           );
         },

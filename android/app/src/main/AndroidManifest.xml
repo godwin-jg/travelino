@@ -36,6 +36,14 @@
             android:name="com.google.android.geo.API_KEY"
             android:value="${GOOGLE_MAPS_API_KEY}"/>
 
+        <!-- AdMob app id for rewarded ads (google_mobile_ads). Set by
+             android/app/build.gradle.kts from ADMOB_APP_ID_ANDROID (.env);
+             Google's sample id when unset. Play Billing's BILLING permission
+             and the Ads SDK's AD_ID permission come from the plugins. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${ADMOB_APP_ID}"/>
+
         <!-- flutter_local_notifications (v16+) no longer declares these.
              Without them scheduled notifications never show and are not
              restored after a reboot or app update. -->

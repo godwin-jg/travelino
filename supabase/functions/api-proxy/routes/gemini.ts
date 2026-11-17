@@ -9,7 +9,15 @@ import {
   readBodyLimited,
   upstreamError,
 } from "../http.ts";
-import { charge, refund, refundAfterFetchError } from "../quota.ts";
+import {
+  charge,
+  chargePlanSession,
+  refund,
+  refundAfterFetchError,
+  refundPlanSession,
+  refundPlanSessionAfterFetchError,
+} from "../quota.ts";
+import type { PlanCharge } from "../quota.ts";
 import type { Bucket, Ctx, Env } from "../types.ts";
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -214,8 +222,21 @@ export async function handleGemini(ctx: Ctx, path: string): Promise<Response | n
   const body = sanitizeGeminiBody(parsed, realModel, maxOutputTokens(ctx.deps.env));
   if (body instanceof Response) return body;
 
+  // Heavy (plan) requests first spend the user's AI plan session (bucket
+  // ai_plans: one unit per session, see migration 036); gemini_heavy still
+  // counts every request as the backstop.
+  let plan: PlanCharge | null = null;
+  if (logical.bucket === "gemini_heavy") {
+    const planned = await chargePlanSession(ctx);
+    if (planned instanceof Response) return planned;
+    plan = planned;
+  }
+
   const denied = await charge(ctx, logical.bucket, 1);
-  if (denied) return denied;
+  if (denied) {
+    await refundPlanSession(ctx, plan);
+    return denied;
+  }
 
   const stream = method === "streamGenerateContent";
   const upstream = `${GEMINI_BASE}/${encodeURIComponent(realModel)}:${method}${
@@ -231,11 +252,15 @@ export async function handleGemini(ctx: Ctx, path: string): Promise<Response | n
   } catch (e) {
     // A timeout stays charged; see GEMINI_HEADERS_TIMEOUT_MS.
     await refundAfterFetchError(ctx, logical.bucket, 1, e);
+    await refundPlanSessionAfterFetchError(ctx, plan, e);
     return upstreamError();
   }
 
   if (res.status !== 200) {
-    if (res.status >= 500) await refund(ctx, logical.bucket, 1);
+    if (res.status >= 500) {
+      await refund(ctx, logical.bucket, 1);
+      await refundPlanSession(ctx, plan);
+    }
     try {
       return await passThroughError(res, apiKey);
     } catch {

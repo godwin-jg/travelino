@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/location_service.dart';
@@ -15,6 +16,7 @@ import 'package:travelino/features/explore/presentation/widgets/place_detail_she
 import 'package:travelino/features/home/presentation/widgets/place_search_bar.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_teaser_providers.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
@@ -382,7 +384,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     child: _NearbyEmpty(vibe: selectedVibe),
                   );
                 }
-                return SliverPadding(
+                final grid = SliverPadding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                   sliver: SliverGrid(
@@ -401,6 +403,19 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                       childCount: places.length,
                     ),
                   ),
+                );
+                if (!OsmPlaceMaps.containsOsm(places)) return grid;
+                // OSM-derived places need the ODbL credit under the list.
+                return SliverMainAxisGroup(
+                  slivers: [
+                    grid,
+                    const SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: OsmAttribution(),
+                      ),
+                    ),
+                  ],
                 );
               },
               loading: () => SliverToBoxAdapter(
@@ -919,12 +934,20 @@ class _PlaceCard extends ConsumerWidget {
     final types = place['types'] as List<dynamic>? ?? const [];
     final openNow =
         (place['opening_hours'] as Map<String, dynamic>?)?['open_now'] as bool?;
-    final isPopular = (ratingsTotal ?? 0) > 500;
+    // An entry from the OSM places table (see OsmPlaceMaps): famous when
+    // Wikipedia covers it widely, since it has no Google review count.
+    final isOsm = OsmPlaceMaps.isOsm(place);
+    final isPopular = (ratingsTotal ?? 0) > 500 ||
+        (isOsm && OsmPlaceMaps.toDiscoveredPlace(place).isMustVisit);
     final isHiddenGem = ref.watch(hiddenGemServiceProvider).isHiddenGem(place);
+    final localName = isOsm ? OsmPlaceMaps.localName(place) : null;
 
-    String? photoUrl;
+    // An OSM place's Commons photo is shown directly (no key, no Google
+    // cost) with its credit; otherwise the Google photo.
+    String? photoUrl = isOsm ? OsmPlaceMaps.imageUrl(place) : null;
+    final credit = photoUrl == null ? null : OsmPlaceMaps.imageCredit(place);
     Map<String, dynamic>? photoMeta;
-    if (photos != null && photos.isNotEmpty) {
+    if (photoUrl == null && photos != null && photos.isNotEmpty) {
       photoMeta = photos.first as Map<String, dynamic>;
       final photoRef = photoMeta['photo_reference'];
       if (photoRef is String && photoRef.isNotEmpty) {
@@ -938,7 +961,9 @@ class _PlaceCard extends ConsumerWidget {
       }
     }
 
-    final category = _inferDisplayCategory(types.cast<String>());
+    final category = isOsm
+        ? OsmPlaceMaps.displayLabel(place)
+        : _inferDisplayCategory(types.cast<String>());
     final distanceText = _distanceText(ref);
 
     return _PressableScale(
@@ -1048,6 +1073,18 @@ class _PlaceCard extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  // The local-language name under the English one.
+                  if (localName != null)
+                    Text(
+                      localName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
+                      ),
+                    ),
                   const SizedBox(height: 5),
                   Row(
                     children: [
@@ -1095,6 +1132,10 @@ class _PlaceCard extends ConsumerWidget {
                       ],
                     ],
                   ),
+                  if (credit != null) ...[
+                    const SizedBox(height: 4),
+                    PhotoCreditLabel(credit: credit, onPhoto: true),
+                  ],
                 ],
               ),
             ),

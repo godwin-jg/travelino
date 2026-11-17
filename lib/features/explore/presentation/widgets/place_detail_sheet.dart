@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
 import 'package:travelino/core/services/analytics.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
@@ -17,8 +18,10 @@ import 'package:travelino/features/home/presentation/providers/home_providers.da
 import 'package:travelino/features/map/data/stop_repository.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
+import 'package:travelino/shared/models/photo_credit.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 /// Opens the place detail sheet for a tapped Explore card. This replaces the
 /// old "tap a place → immediately build a road trip" behaviour: browsing users
@@ -66,10 +69,20 @@ class PlaceDetailSheet extends ConsumerWidget {
         place['vicinity'] as String? ?? place['formatted_address'] as String?;
     final openNow =
         (place['opening_hours'] as Map<String, dynamic>?)?['open_now'] as bool?;
-    final category = _inferDisplayCategory(types);
+    // An entry from the OSM places table: its own category, names,
+    // description, Wikipedia article and Commons photo (no Google fetch).
+    final isOsm = OsmPlaceMaps.isOsm(place);
+    final category =
+        isOsm ? OsmPlaceMaps.displayLabel(place) : _inferDisplayCategory(types);
+    final localName = isOsm ? OsmPlaceMaps.localName(place) : null;
+    final description = isOsm ? OsmPlaceMaps.description(place) : null;
+    final wikipedia =
+        isOsm ? OsmLinks.wikipediaUri(OsmPlaceMaps.wikipedia(place)) : null;
 
-    String? photoUrl;
-    if (photos != null && photos.isNotEmpty) {
+    String? photoUrl = isOsm ? OsmPlaceMaps.imageUrl(place) : null;
+    final PhotoCredit? credit =
+        photoUrl == null ? null : OsmPlaceMaps.imageCredit(place);
+    if (photoUrl == null && photos != null && photos.isNotEmpty) {
       final photoRef =
           (photos.first as Map<String, dynamic>)['photo_reference'];
       if (photoRef is String && photoRef.isNotEmpty) {
@@ -142,7 +155,12 @@ class PlaceDetailSheet extends ConsumerWidget {
                             ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  if (credit != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: PhotoCreditLabel(credit: credit, maxLines: 2),
+                    ),
+                  SizedBox(height: credit != null ? 8 : 16),
                   // Name
                   Text(
                     name,
@@ -150,6 +168,17 @@ class PlaceDetailSheet extends ConsumerWidget {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
+                  // The local-language name under the English one.
+                  if (localName != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        localName,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 8),
                   // Rating · category · open-now
                   Wrap(
@@ -204,6 +233,16 @@ class PlaceDetailSheet extends ConsumerWidget {
                         ),
                     ],
                   ),
+                  if (description != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      '${description[0].toUpperCase()}'
+                      '${description.substring(1)}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
                   if (address != null) ...[
                     const SizedBox(height: 12),
                     Row(
@@ -224,6 +263,29 @@ class PlaceDetailSheet extends ConsumerWidget {
                           ),
                         ),
                       ],
+                    ),
+                  ],
+                  if (isOsm) ...[
+                    const SizedBox(height: 8),
+                    if (wikipedia != null)
+                      _LinkRow(
+                        icon: Icons.menu_book_outlined,
+                        label: 'Read on Wikipedia',
+                        url: wikipedia.toString(),
+                      ),
+                    if (_location.lat != null && _location.lng != null)
+                      _LinkRow(
+                        icon: Icons.map_outlined,
+                        label: 'Open in Google Maps',
+                        url: OsmLinks.googleMapsUri(
+                          lat: _location.lat!,
+                          lng: _location.lng!,
+                        ).toString(),
+                      ),
+                    // Shows OSM-derived data: ODbL credit.
+                    const OsmAttribution(
+                      alignment: Alignment.centerLeft,
+                      padding: EdgeInsets.symmetric(vertical: 8),
                     ),
                   ],
                 ],
@@ -378,7 +440,7 @@ class PlaceDetailSheet extends ConsumerWidget {
       name: name,
       lat: loc.lat ?? 0.0,
       lng: loc.lng ?? 0.0,
-      category: category?.toLowerCase(),
+      category: _stopCategory(place, category),
       entryFee: 0,
       vibeTags: const [],
       isHiddenGem: false,
@@ -449,6 +511,31 @@ class PlaceDetailSheet extends ConsumerWidget {
   static String _compactCount(int n) {
     if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
     return n.toString();
+  }
+
+  /// A `stops.category` the database accepts: an OSM entry's own category,
+  /// else the display label ('Temple', 'Heritage', ...) mapped onto the
+  /// stop categories. (The lower-cased label alone, e.g. 'heritage', fails
+  /// the stops category check.)
+  static String? _stopCategory(Map<String, dynamic> place, String? label) {
+    if (OsmPlaceMaps.isOsm(place)) return OsmPlaceMaps.stopCategory(place);
+    switch (label) {
+      case null:
+        return null;
+      case 'Temple':
+        return 'temple';
+      case 'Museum':
+        return 'museum';
+      case 'Park':
+        return 'park';
+      case 'Food':
+        return 'restaurant';
+      case 'Nature':
+      case 'Attraction':
+        return 'viewpoint';
+      default:
+        return 'other';
+    }
   }
 
   static String? _inferDisplayCategory(List<String> types) {
@@ -534,7 +621,7 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
           name: widget.name,
           lat: loc.lat!,
           lng: loc.lng!,
-          category: widget.category?.toLowerCase(),
+          category: PlaceDetailSheet._stopCategory(widget.place, widget.category),
           entryFee: 0,
           vibeTags: const [],
           isHiddenGem: false,
@@ -551,7 +638,7 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
         tripId: trip.id,
         source: 'explore',
         placeName: widget.name,
-        category: widget.category?.toLowerCase(),
+        category: PlaceDetailSheet._stopCategory(widget.place, widget.category),
       );
       container.invalidate(tripStopsProvider(trip.id));
       if (!mounted) return;
@@ -728,6 +815,45 @@ class _AddToTripSheetState extends ConsumerState<_AddToTripSheet> {
 // ---------------------------------------------------------------------------
 // Small UI pieces
 // ---------------------------------------------------------------------------
+
+/// A tappable external link (Wikipedia, Google Maps): plain URLs, no API
+/// call.
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({required this.icon, required this.label, required this.url});
+
+  final IconData icon;
+  final String label;
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.primary;
+    return InkWell(
+      onTap: () => openAttributionLink(context, url),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Icon(Icons.open_in_new_rounded, size: 16, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _Pill extends StatelessWidget {
   const _Pill({

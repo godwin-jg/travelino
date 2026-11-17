@@ -28,6 +28,44 @@ val mapsApiKey: String =
         ?: project.findProperty("GOOGLE_MAPS_API_KEY")?.toString()
         ?: ""
 
+// Public KEY=value settings from the project's .env (the same file the app
+// bundles; it never holds secrets).
+fun loadDotEnv(): Map<String, String> {
+    val f = rootProject.file("../.env")
+    if (!f.exists()) return emptyMap()
+    return f.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+        .associate {
+            val key = it.substringBefore("=").trim()
+            val value = it.substringAfter("=").trim().removeSurrounding("\"").removeSurrounding("'")
+            key to value
+        }
+}
+
+// AdMob app id (public, not a secret): ADMOB_APP_ID_ANDROID in .env, then
+// android/local.properties, the environment, or -PADMOB_APP_ID_ANDROID.
+// Without one, Google's sample app id is used so the Ads SDK still starts
+// (it crashes the app without any id); rewarded ads stay off in release
+// builds until the real ids are set (see .env.example).
+val admobSampleAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobAppId: String =
+    listOf(
+        loadDotEnv()["ADMOB_APP_ID_ANDROID"],
+        loadProperties("local.properties").getProperty("ADMOB_APP_ID_ANDROID"),
+        System.getenv("ADMOB_APP_ID_ANDROID"),
+        project.findProperty("ADMOB_APP_ID_ANDROID")?.toString(),
+    ).firstOrNull { !it.isNullOrBlank() }?.trim()
+        ?: run {
+            if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+                logger.warn(
+                    "WARNING: ADMOB_APP_ID_ANDROID is not set - the release build uses " +
+                        "Google's sample AdMob app id. Set it in .env before publishing.",
+                )
+            }
+            admobSampleAppId
+        }
+
 android {
     namespace = "com.travelino.travelino"
     compileSdk = flutter.compileSdkVersion
@@ -51,6 +89,7 @@ android {
         versionName = flutter.versionName
 
         manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = mapsApiKey
+        manifestPlaceholders["ADMOB_APP_ID"] = admobAppId
     }
 
     signingConfigs {

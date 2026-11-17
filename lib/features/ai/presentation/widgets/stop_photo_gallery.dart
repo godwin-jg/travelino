@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 /// Opens a full-screen, swipeable photo viewer for a single stop.
 Future<void> showStopPhotoGallery(
@@ -39,6 +40,12 @@ class _StopPhotoGalleryState extends State<_StopPhotoGallery> {
   @override
   Widget build(BuildContext context) {
     final count = widget.imageUrls.length;
+    // A Wikimedia Commons photo (a stop made from an OSM place) shows its
+    // licence credit, linking to the file page.
+    final credit = PhotoCreditLabel.forImageUrl(
+      widget.imageUrls[_index.clamp(0, count - 1)],
+      onPhoto: true,
+    );
     return Dialog.fullscreen(
       backgroundColor: Colors.black,
       child: Stack(
@@ -121,6 +128,13 @@ class _StopPhotoGalleryState extends State<_StopPhotoGallery> {
               ),
             ),
           ),
+          if (credit != null)
+            Positioned(
+              left: 12,
+              bottom: MediaQuery.of(context).padding.bottom +
+                  (count > 1 ? 40 : 20),
+              child: credit,
+            ),
           // Page dots.
           if (count > 1)
             Positioned(

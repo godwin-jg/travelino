@@ -1,0 +1,1187 @@
+{
+ "entities": {
+  "Q456575": {
+   "type": "item",
+   "id": "Q456575",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "3dbc401781a658292d7eb89b419f7d043a0919c2",
+       "datavalue": {
+        "value": "Mysore Palace Morning.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "346223a24e3f8963e177c34c94de7b72210b304b",
+       "datavalue": {
+        "value": "মহীশূর প্রাসাদ সিড়ির গোড়ায় রক্ষিত স্ট্যাচু.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "c52edf96ba92b7cf18796b2d54dd75a88872b557",
+       "datavalue": {
+        "value": "মহীশূর প্রাসাদের দুটি গম্বুজ চ.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "e8b50ace73787914866e9686edce3c4ad1378633",
+       "datavalue": {
+        "value": "মহীশূর প্রাসাদের হাতি ফটক.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "2bcd316ccc426c5f1999d64181e742e7299aaed4",
+       "datavalue": {
+        "value": {
+         "latitude": 12.303888888889,
+         "longitude": 76.654444444444,
+         "altitude": null,
+         "precision": 0.00027777777777778,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "a9269c53b6be27acc2f06780b28d0bcf4b794bbb",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 16560,
+         "id": "Q16560"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "aswiki": {
+     "site": "aswiki",
+     "title": "মহীশূৰ প্ৰাসাদ"
+    },
+    "bhwiki": {
+     "site": "bhwiki",
+     "title": "मैसूर महल"
+    },
+    "bnwiki": {
+     "site": "bnwiki",
+     "title": "মহীশূর প্রাসাদ"
+    },
+    "brwiki": {
+     "site": "brwiki",
+     "title": "Palez Maisor"
+    },
+    "ckbwiki": {
+     "site": "ckbwiki",
+     "title": "کۆشکی میسۆر"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Mysore Palace"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Amba Vilas"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Mysore Palace"
+    },
+    "eswiki": {
+     "site": "eswiki",
+     "title": "Palacio Real de Mysore"
+    },
+    "fawiki": {
+     "site": "fawiki",
+     "title": "قصر میسور"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Palais de Mysore"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "अम्बा विलास महल"
+    },
+    "huwiki": {
+     "site": "huwiki",
+     "title": "Maiszúri palota"
+    },
+    "kawiki": {
+     "site": "kawiki",
+     "title": "მაისურის სასახლე"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಮೈಸೂರು ಅರಮನೆ"
+    },
+    "maiwiki": {
+     "site": "maiwiki",
+     "title": "मैसूर महल"
+    },
+    "mlwiki": {
+     "site": "mlwiki",
+     "title": "മൈസൂർ കൊട്ടാരം"
+    },
+    "mrwiki": {
+     "site": "mrwiki",
+     "title": "मैसुरु पॅलेस"
+    },
+    "pawiki": {
+     "site": "pawiki",
+     "title": "ਮੈਸੂਰ ਮਹਿਲ"
+    },
+    "pnbwiki": {
+     "site": "pnbwiki",
+     "title": "امبا ولاس محل"
+    },
+    "ptwiki": {
+     "site": "ptwiki",
+     "title": "Palácio de Maiçor"
+    },
+    "ruwiki": {
+     "site": "ruwiki",
+     "title": "Майсурский дворец"
+    },
+    "slwiki": {
+     "site": "slwiki",
+     "title": "Palača Misore"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "மைசூர் அரண்மனை"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "మైసూర్ రాజభవనం"
+    },
+    "ukwiki": {
+     "site": "ukwiki",
+     "title": "Майсурський палац"
+    },
+    "urwiki": {
+     "site": "urwiki",
+     "title": "امبا ولاس محل"
+    },
+    "uzwiki": {
+     "site": "uzwiki",
+     "title": "Mysore saroyi"
+    },
+    "zhwiki": {
+     "site": "zhwiki",
+     "title": "迈索尔王宫"
+    }
+   }
+  },
+  "Q1061529": {
+   "type": "item",
+   "id": "Q1061529",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "f78e904eaddc05763fb3ecbc74bcea2b2f8566db",
+       "datavalue": {
+        "value": "Chamundeshwari Temple.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "04bbf44d0804a3405bedbb9b4dcaa2f8e0d0e5e3",
+       "datavalue": {
+        "value": {
+         "latitude": 12.272475,
+         "longitude": 76.670703,
+         "altitude": null,
+         "precision": 2.77777777778e-06,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "248f10b3c0f6683172ae965d50fe3a34c65820ef",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 44539,
+         "id": "Q44539"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "bnwiki": {
+     "site": "bnwiki",
+     "title": "চামুণ্ডেশ্বরী মন্দির"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Chamundeshwari Temple"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Chamundeshwari-Tempel"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Chamundeshwari Temple"
+    },
+    "fawiki": {
+     "site": "fawiki",
+     "title": "عبادتگاه چماندشواری"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "चामुण्डेश्वरी मंदिर"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಚಾಮುಂಡೇಶ್ವರಿ ದೇವಸ್ಥಾನ, ಮೈಸೂರು"
+    },
+    "sawiki": {
+     "site": "sawiki",
+     "title": "चामुण्डेश्वरीमन्दिरम्, मैसूरु"
+    },
+    "slwiki": {
+     "site": "slwiki",
+     "title": "Tempelj Čamundešvari"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "சாமுண்டீஸ்வரி கோயில்"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "చాముండేశ్వరి దేవాలయం (మైసూరు)"
+    },
+    "ttwiki": {
+     "site": "ttwiki",
+     "title": "Чамундешвари Гыйбадәтханәсе"
+    }
+   }
+  },
+  "Q663318": {
+   "type": "item",
+   "id": "Q663318",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "0103ff8b7b7cb4bdb1b67ab775fe61737516068a",
+       "datavalue": {
+        "value": "Mahishasura statue at the Chamundeswari Temple, Mysuru, Karnataka, India (2007) 1.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "ec88e17fe5d8ddee2466b43d9e989ae6caa3d4ce",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 177413,
+         "id": "Q177413"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "aswiki": {
+     "site": "aswiki",
+     "title": "মহিষাসুৰ"
+    },
+    "bnwiki": {
+     "site": "bnwiki",
+     "title": "মহিষাসুর (হিন্দু পুরাণ)"
+    },
+    "cawiki": {
+     "site": "cawiki",
+     "title": "Mahishàsura"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Mahiṣāsura"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Mahishasura"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Mahishasura"
+    },
+    "eswiki": {
+     "site": "eswiki",
+     "title": "Majishá"
+    },
+    "fawiki": {
+     "site": "fawiki",
+     "title": "مهیش‌اسورا"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Mahishasura"
+    },
+    "guwiki": {
+     "site": "guwiki",
+     "title": "મહિષાસુર"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "महिषासुर"
+    },
+    "idwiki": {
+     "site": "idwiki",
+     "title": "Mahisasura"
+    },
+    "itwiki": {
+     "site": "itwiki",
+     "title": "Mahiṣāsura"
+    },
+    "jawiki": {
+     "site": "jawiki",
+     "title": "マヒシャ"
+    },
+    "kkwiki": {
+     "site": "kkwiki",
+     "title": "Махишасура"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಮಹಿಷಾಸುರ"
+    },
+    "kowiki": {
+     "site": "kowiki",
+     "title": "마히샤수라"
+    },
+    "ltwiki": {
+     "site": "ltwiki",
+     "title": "Mahiša"
+    },
+    "mlwiki": {
+     "site": "mlwiki",
+     "title": "മഹിഷാസുരൻ"
+    },
+    "mniwiki": {
+     "site": "mniwiki",
+     "title": "ꯃꯍꯤꯁꯥꯁꯨꯔ"
+    },
+    "mrwiki": {
+     "site": "mrwiki",
+     "title": "महिषासुर"
+    },
+    "newiki": {
+     "site": "newiki",
+     "title": "महिषासुर"
+    },
+    "newwiki": {
+     "site": "newwiki",
+     "title": "महिषासुर"
+    },
+    "nnwiki": {
+     "site": "nnwiki",
+     "title": "Mahisjasura"
+    },
+    "pawiki": {
+     "site": "pawiki",
+     "title": "ਮਹਿਸ਼ਾਸੁਰ"
+    },
+    "plwiki": {
+     "site": "plwiki",
+     "title": "Mahiszasura"
+    },
+    "ptwiki": {
+     "site": "ptwiki",
+     "title": "Mahishasura"
+    },
+    "ruwiki": {
+     "site": "ruwiki",
+     "title": "Махишасура"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "மகிடாசூரன்"
+    },
+    "tcywiki": {
+     "site": "tcywiki",
+     "title": "ಮಹಿಷಾಸುರೆ"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "మహిషాసురుడు"
+    },
+    "tlwiki": {
+     "site": "tlwiki",
+     "title": "Mahishasura"
+    },
+    "urwiki": {
+     "site": "urwiki",
+     "title": "مہیشاسر"
+    },
+    "zhwiki": {
+     "site": "zhwiki",
+     "title": "摩希刹"
+    }
+   }
+  },
+  "Q3520916": {
+   "type": "item",
+   "id": "Q3520916",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "d62548455d03f432ee28e92d009c1abb23d8d92c",
+       "datavalue": {
+        "value": "Brindavan Gardens.JPG",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "300a2aed9593ca3ca8299ad2d72c075c1ab2ad20",
+       "datavalue": {
+        "value": {
+         "latitude": 12.42611111,
+         "longitude": 76.57611111,
+         "altitude": null,
+         "precision": 0.00027777777777778,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "bedfb4a38f5e74ad3b48ded077d1416e7ef7e9e8",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 22698,
+         "id": "Q22698"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Brindavan Gardens"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Brindavan Gardens"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "वृंदावन उद्यान"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಬೃಂದಾವನ ಉದ್ಯಾನ"
+    },
+    "mlwiki": {
+     "site": "mlwiki",
+     "title": "ബൃന്ദാവൻ ഗാർഡൻസ്"
+    },
+    "orwiki": {
+     "site": "orwiki",
+     "title": "ବୃନ୍ଦାବନ ଗାର୍ଡେନ"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "பிருந்தாவன் தோட்டம்"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "బృందావనం (మైసూరు)"
+    },
+    "urwiki": {
+     "site": "urwiki",
+     "title": "برنداون گارڈنز"
+    }
+   }
+  },
+  "Q3846171": {
+   "type": "item",
+   "id": "Q3846171",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "7db4dded7fdac7ea8b9fea3733ff9d7e59dd8442",
+       "datavalue": {
+        "value": "Islands River Ranganathittu Srirangapatna Jan24 A7C 09120.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "3fba6e2c2e2c9430204bd48d41e90e65ef48e370",
+       "datavalue": {
+        "value": {
+         "latitude": 12.4,
+         "longitude": 76.65,
+         "altitude": null,
+         "precision": 0.016666666666667,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "9200f9770ae44df8a0b072ea5d3a4becfa290848",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 473972,
+         "id": "Q473972"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "bnwiki": {
+     "site": "bnwiki",
+     "title": "রঙ্গনাথিট্টু পক্ষী অভয়ারণ্য"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Ranganathittu"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Ranganathittu Bird Sanctuary"
+    },
+    "enwikivoyage": {
+     "site": "enwikivoyage",
+     "title": "Ranganathittu Bird Sanctuary"
+    },
+    "eowiki": {
+     "site": "eowiki",
+     "title": "Ranganathittu"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "रंगाथिटटु पक्षी विहार"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ರಂಗನತಿಟ್ಟು ಪಕ್ಷಿಧಾಮ"
+    },
+    "mlwiki": {
+     "site": "mlwiki",
+     "title": "രംഗനതിട്ടു പക്ഷിസങ്കേതം"
+    },
+    "sawiki": {
+     "site": "sawiki",
+     "title": "रङ्गनतिट्टुपक्षिधाम"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "ரங்கன்திட்டு பறவைகள் காப்பகம்"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "రంగనతిట్టు పక్షుల సంరక్షణా కేంద్రం"
+    },
+    "urwiki": {
+     "site": "urwiki",
+     "title": "رنگاناتھیتو طیور گاہ"
+    }
+   }
+  },
+  "Q1436463": {
+   "type": "item",
+   "id": "Q1436463",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "ffd13f2551e78da2ccb059626047263f725993b5",
+       "datavalue": {
+        "value": "Beautiful Exterior view of St. Philomena’s Cathedral, Mysuru, Karnataka.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "a0a4faaff47af74704a06c1375989a1a774fb5e7",
+       "datavalue": {
+        "value": {
+         "latitude": 12.321121,
+         "longitude": 76.658322,
+         "altitude": null,
+         "precision": 2.77777777778e-06,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "126baf87d4a2fbbdb4c982d0da4f5d4045e91608",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 2977,
+         "id": "Q2977"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "fe3e98790529edca4e494c5b753fa3abef71052c",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 16970,
+         "id": "Q16970"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "arzwiki": {
+     "site": "arzwiki",
+     "title": "كاتدرائيه القديس فيلومينا ميسور"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:St. Philomena's Church, Mysore"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Kathedrale von Mysuru"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "St. Philomena's Cathedral, Mysore"
+    },
+    "eswiki": {
+     "site": "eswiki",
+     "title": "Catedral de Santa Filomena (Mysore)"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Cathédrale Sainte-Philomène de Mysore"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "सेंट फिलोमेना कैथेड्रल, मैसूर"
+    },
+    "idwiki": {
+     "site": "idwiki",
+     "title": "Katedral Mysore"
+    },
+    "itwiki": {
+     "site": "itwiki",
+     "title": "Cattedrale di Santa Filomena"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಸಂತ ಫಿಲೋಮಿನಾ ಚರ್ಚ್"
+    },
+    "plwiki": {
+     "site": "plwiki",
+     "title": "Kościół św. Filomeny w Mysore"
+    },
+    "slwiki": {
+     "site": "slwiki",
+     "title": "Stolnica sv. Filomene, Misore"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "புனித பிலோமினா தேவாலயம், மைசூர்"
+    },
+    "tlwiki": {
+     "site": "tlwiki",
+     "title": "Katedral ni Santa Filomena, Mysore"
+    },
+    "zhwiki": {
+     "site": "zhwiki",
+     "title": "聖菲洛默納主教座堂"
+    }
+   }
+  },
+  "Q3537502": {
+   "type": "item",
+   "id": "Q3537502",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "2cac5cd34f667981ac5442f18f04555a2a175c6e",
+       "datavalue": {
+        "value": "View of Chennakesava temple at Somanathpura, from the porch entrance.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "f41cedab17cc85acd24a1c15727458f8187acbfb",
+       "datavalue": {
+        "value": {
+         "latitude": 12.27573677,
+         "longitude": 76.88155573,
+         "altitude": null,
+         "precision": 1e-08,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "248f10b3c0f6683172ae965d50fe3a34c65820ef",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 44539,
+         "id": "Q44539"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "arzwiki": {
+     "site": "arzwiki",
+     "title": "معبد تشيناكسافا فى سوماناتابورا"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Chennakesava Temple, Somanathapura"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Chennakeshava Temple, Somanathapura"
+    },
+    "eswiki": {
+     "site": "eswiki",
+     "title": "Templo de Chennakeshava, Somanathapura"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Sri Channakeshara (temple)"
+    },
+    "hawiki": {
+     "site": "hawiki",
+     "title": "Haikali na Chennakeshava, Somanathapura"
+    },
+    "hewiki": {
+     "site": "hewiki",
+     "title": "מקדש קשווה"
+    },
+    "hiwiki": {
+     "site": "hiwiki",
+     "title": "चेन्नाकेशव मंदिर, सोमनाथपुर"
+    },
+    "hrwiki": {
+     "site": "hrwiki",
+     "title": "Chennakeshava hram u Somanathapuri"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಶ್ರೀ ಚೆನ್ನಕೇಶವ ದೇವಸ್ಥಾನ"
+    },
+    "mlwiki": {
+     "site": "mlwiki",
+     "title": "ചെന്നകേശവക്ഷേത്രം, സോമനാഥപുര"
+    },
+    "mrwiki": {
+     "site": "mrwiki",
+     "title": "चेन्नकेशव मंदिर (सोमनाथपुरा)"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "சென்னகேசவர் கோயில், சோமநாதபுரம்"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "చెన్నకేశవ ఆలయం (సోమనాథపుర)"
+    },
+    "thwiki": {
+     "site": "thwiki",
+     "title": "เจนนเกศวเทวสถาน (โสมนาถปุระ)"
+    },
+    "trwiki": {
+     "site": "trwiki",
+     "title": "Keşava Tapınağı"
+    },
+    "ukwiki": {
+     "site": "ukwiki",
+     "title": "Храм Ченнакешава (Соманатхапура)"
+    },
+    "zhwiki": {
+     "site": "zhwiki",
+     "title": "科萨瓦庙 (松纳特普尔)"
+    }
+   }
+  },
+  "Q3523523": {
+   "type": "item",
+   "id": "Q3523523",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "8cac31692f30a96048c7326cdfb31dfef46d9d75",
+       "datavalue": {
+        "value": "Entrance of Mysore Zoo.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "f6aa07a50925a2196ff0a3037c3d702f838a1541",
+       "datavalue": {
+        "value": {
+         "latitude": 12.3008,
+         "longitude": 76.6677,
+         "altitude": null,
+         "precision": 2.77777777778e-06,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "523ae01766866583d73f4a0cc87df4ecfff7cd87",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 43501,
+         "id": "Q43501"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "arzwiki": {
+     "site": "arzwiki",
+     "title": "جنينة حيوانات ميسور"
+    },
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Category:Mysore Zoo"
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Mysore Zoo"
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Mysore Zoo"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಶ್ರೀ ಚಾಮರಾಜೇಂದ್ರ ಮೃಗಾಲಯ"
+    },
+    "siwiki": {
+     "site": "siwiki",
+     "title": "මයිසූර් සත්තුවත්ත"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "ஸ்ரீ சாமராஜேந்திர விலங்கியல் தோட்டம்"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "మైసూరు జంతుప్రదర్శన శాల"
+    },
+    "urwiki": {
+     "site": "urwiki",
+     "title": "میسور چڑیا گھر"
+    }
+   }
+  },
+  "Q6553754": {
+   "type": "item",
+   "id": "Q6553754",
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "4c0710b812675af8ac349e9496f84a7bb862059d",
+       "datavalue": {
+        "value": "Lingambudhi Lake when filled.jpeg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P625": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P625",
+       "hash": "860311043a3148a4829d95e4998a6241ab8494a7",
+       "datavalue": {
+        "value": {
+         "latitude": 12.269372222222,
+         "longitude": 76.611977777778,
+         "altitude": null,
+         "precision": 0.00027777777777778,
+         "globe": "http://www.wikidata.org/entity/Q2"
+        },
+        "type": "globecoordinate"
+       },
+       "datatype": "globe-coordinate"
+      },
+      "rank": "normal"
+     }
+    ],
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "hash": "c2a3f5d683e961979fa421f24aad190c5a7c25ff",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 23397,
+         "id": "Q23397"
+        },
+        "type": "wikibase-entityid"
+       },
+       "datatype": "wikibase-item"
+      },
+      "rank": "normal"
+     }
+    ]
+   },
+   "sitelinks": {
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Lingambudhi Lake"
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Lac Lingambudhi"
+    },
+    "knwiki": {
+     "site": "knwiki",
+     "title": "ಲಿಂಗಾಂಬುಧಿ ಕೆರೆ"
+    },
+    "pawiki": {
+     "site": "pawiki",
+     "title": "ਲਿੰਗਮਬੁੱਧੀ ਝੀਲ"
+    },
+    "pnbwiki": {
+     "site": "pnbwiki",
+     "title": "لنگمبدھی جھیل"
+    },
+    "tawiki": {
+     "site": "tawiki",
+     "title": "லிங்கம்பதி ஏரி"
+    },
+    "tewiki": {
+     "site": "tewiki",
+     "title": "లింగంబుధి సరస్సు"
+    }
+   }
+  }
+ },
+ "success": 1
+}

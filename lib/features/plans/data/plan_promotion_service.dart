@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:travelino/core/services/app_image_cache.dart';
-import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/plans/data/plan_privacy.dart';
@@ -45,7 +44,6 @@ class PlanPromotionService {
   }) async {
     try {
       final client = _ref.read(supabaseClientProvider);
-      final placesService = _ref.read(placesServiceProvider);
 
       final cityKey = _dedupCityKey(teaser.cityName);
       if (cityKey == null) {
@@ -70,13 +68,13 @@ class PlanPromotionService {
       final hubLng = hub.lng;
 
       // Key-less photo URLs only: these rows are world-readable, and the key
-      // is injected at download time by the app image cache.
-      String? photoUrl(DiscoveredPlace p) => p.photoReference == null
-          ? null
-          : PlacePhotoUrls.stripKey(placesService.getPlacePhotoUrl(
-              photoReference: p.photoReference!,
-              maxWidth: PlacePhotoUrls.large,
-            ));
+      // is injected at download time by the app image cache. A place from
+      // our OSM table carries a Commons photo instead of a Place Photo
+      // reference (stripKey leaves non-Google URLs unchanged).
+      String? photoUrl(DiscoveredPlace p) {
+        final url = p.photoUrl;
+        return url == null ? null : PlacePhotoUrls.stripKey(url);
+      }
 
       // Enriched anchor stops, same shape Phase 1 expects on adopt.
       final stops = places.map((p) {

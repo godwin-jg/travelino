@@ -60,21 +60,18 @@ class PlanPlaceRef {
     this.openingHoursText,
   });
 
-  /// Builds a ref from a discovered place. The photo URL is key-less (see
-  /// [PlacePhotoUrls]) and therefore safe to persist.
+  /// Builds a ref from a discovered place. The photo URL is the place's one
+  /// canonical photo URL ([DiscoveredPlace.photoUrl]): for an OSM place its
+  /// Wikimedia Commons thumbnail, else the key-less Place Photo URL (see
+  /// [PlacePhotoUrls]). Both are safe to persist. An OSM place keeps its
+  /// `osm:` id as the place id, so the stop made from it stores that id.
   factory PlanPlaceRef.fromDiscoveredPlace(DiscoveredPlace place) {
-    final photoReference = place.photoReference;
     return PlanPlaceRef(
       name: place.name,
       placeId: place.placeId,
       lat: place.lat,
       lng: place.lng,
-      photoUrl: photoReference == null || photoReference.isEmpty
-          ? null
-          : PlacePhotoUrls.build(
-              photoReference,
-              maxWidth: PlacePhotoUrls.large,
-            ),
+      photoUrl: place.photoUrl,
       rating: place.rating,
       reviewCount: place.userRatingsTotal,
       openingHoursText: place.openingHoursText,
@@ -135,8 +132,9 @@ class PlanPlaceRef {
 
   final String name;
 
-  /// Google place_id. `existing_<stopId>` (how route discovery passes stops
-  /// the trip already has) is understood as a reference to that stop.
+  /// Google place_id, or the `osm:` id of a place from the OSM places table.
+  /// `existing_<stopId>` (how route discovery passes stops the trip already
+  /// has) is understood as a reference to that stop.
   final String? placeId;
   final double? lat;
   final double? lng;

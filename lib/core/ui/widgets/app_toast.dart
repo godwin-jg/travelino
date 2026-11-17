@@ -17,8 +17,7 @@ class AppToast {
     Duration duration = const Duration(seconds: 3),
   }) {
     // Dismiss any existing toast
-    _currentToast?.remove();
-    _currentToast = null;
+    _removeCurrent();
 
     final overlay = Overlay.of(context);
     late OverlayEntry entry;
@@ -30,7 +29,9 @@ class AppToast {
         backgroundColor: backgroundColor,
         duration: duration,
         onDismiss: () {
-          entry.remove();
+          // A newer toast may already have removed this one; removing an
+          // OverlayEntry twice throws.
+          if (entry.mounted) entry.remove();
           if (_currentToast == entry) _currentToast = null;
         },
       ),
@@ -40,9 +41,12 @@ class AppToast {
     overlay.insert(entry);
   }
 
-  static void dismiss() {
-    _currentToast?.remove();
+  static void dismiss() => _removeCurrent();
+
+  static void _removeCurrent() {
+    final current = _currentToast;
     _currentToast = null;
+    if (current != null && current.mounted) current.remove();
   }
 }
 

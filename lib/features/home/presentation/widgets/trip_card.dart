@@ -11,6 +11,7 @@ import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/features/auth/presentation/providers/auth_providers.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
 import 'package:travelino/shared/models/trip.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 
 class TripCard extends ConsumerStatefulWidget {
@@ -145,6 +146,13 @@ class _TripCardState extends ConsumerState<TripCard> {
                         label: _statusLabel(status),
                       ),
                     ),
+
+                    // Licence credit for a Wikimedia Commons cover photo
+                    // (stops from our OSM places table carry those).
+                    if (PhotoCreditLabel.forImageUrl(coverAsync.valueOrNull,
+                            onPhoto: true)
+                        case final credit?)
+                      Positioned(top: 46, right: 12, child: credit),
 
                     // Stop count + plan-ready badges — top left
                     Positioned(

@@ -19,6 +19,8 @@ import 'package:travelino/features/ai/presentation/widgets/plan_route_map.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_stat_row.dart';
 import 'package:travelino/features/ai/presentation/widgets/plan_timeline_card.dart';
 import 'package:travelino/features/ai/presentation/widgets/stop_photo_gallery.dart';
+import 'package:travelino/features/billing/data/affiliate_partners.dart';
+import 'package:travelino/features/billing/presentation/widgets/affiliate_links.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/journal/presentation/providers/journal_providers.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
@@ -505,6 +507,49 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
     );
   }
 
+  /// "Find stays" under hotel events and "Book tickets & tours" under
+  /// attractions, from the enabled affiliate partners (renders nothing when
+  /// none applies). Dates are only filled in for a trip that has started.
+  Widget? _affiliateLinksFor(
+    Trip trip,
+    Map<String, dynamic> event, {
+    required bool isLast,
+  }) {
+    final kind = switch (event['type']) {
+      'hotel' => AffiliateKind.stay,
+      'attraction' => AffiliateKind.activity,
+      _ => null,
+    };
+    if (kind == null) return null;
+    final title = (event['title']?.toString() ?? '').trim();
+    final query = kind == AffiliateKind.stay ? stayQueryFromTitle(title) : title;
+    var lat = _jsonNum(event['lat'])?.toDouble();
+    var lng = _jsonNum(event['lng'])?.toDouble();
+    if (lat == null || lng == null || (lat == 0 && lng == 0)) {
+      lat = null;
+      lng = null;
+    }
+    DateTime? checkIn;
+    final started = trip.startedAt;
+    if (kind == AffiliateKind.stay && started != null) {
+      final day = (_jsonInt(event['day']) ?? 1).clamp(1, 366);
+      final date = DateTime(started.year, started.month, started.day + day - 1);
+      final now = DateTime.now();
+      if (!date.isBefore(DateTime(now.year, now.month, now.day))) checkIn = date;
+    }
+    return AffiliateLinksRow(
+      kind: kind,
+      target: AffiliateLinkTarget(
+        query: query.isEmpty ? trip.endLocationName : query,
+        lat: lat,
+        lng: lng,
+        checkIn: checkIn,
+      ),
+      destination: (lat: trip.endLat, lng: trip.endLng),
+      showRail: !isLast,
+    );
+  }
+
   /// Timeline event types that are places the trip visits (and can remove).
   static const _placeTypes = {
     'attraction',
@@ -967,6 +1012,8 @@ class _PlanViewScreenState extends ConsumerState<PlanViewScreen> {
               footer: actions,
               currencyCode: tripCurrency,
               profileCurrencyCode: profileCurrency,
+              belowCard: (event, isLast) =>
+                  _affiliateLinksFor(trip, event, isLast: isLast),
               onMoreFor: (event) {
                 final data = _stopDataForEvent(event, allStops);
                 final removable = _placeTypes.contains(event['type']);
@@ -1800,6 +1847,7 @@ class _DayGroupedTimeline extends StatefulWidget {
     required this.onMoreFor,
     required this.moreIconFor,
     this.bottomContent,
+    this.belowCard,
     this.currencyCode = 'USD',
     this.profileCurrencyCode = 'USD',
   });
@@ -1812,6 +1860,10 @@ class _DayGroupedTimeline extends StatefulWidget {
   final Widget? bottomContent;
   final VoidCallback? Function(Map<String, dynamic> event) onMoreFor;
   final IconData Function(Map<String, dynamic> event) moreIconFor;
+
+  /// Extra content under an event's card (affiliate links); [isLast] is
+  /// true for the timeline's last event.
+  final Widget? Function(Map<String, dynamic> event, bool isLast)? belowCard;
   final String currencyCode;
   final String profileCurrencyCode;
 
@@ -1958,9 +2010,16 @@ class _DayGroupedTimelineState extends State<_DayGroupedTimeline> {
               currencyCode: widget.currencyCode,
               profileCurrencyCode: widget.profileCurrencyCode,
             );
+            final below =
+                widget.belowCard?.call(event, globalIdx == totalEvents - 1);
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-              child: card,
+              child: below == null
+                  ? card
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [card, below],
+                    ),
             );
           },
           childCount: events.length,

@@ -6,6 +6,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
 import 'package:travelino/core/services/location_service.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 import 'package:travelino/features/map/data/stop_repository.dart';
@@ -97,13 +98,16 @@ final tripCoverImageUrlProvider =
     if (stop.photoUrls.isNotEmpty) return stop.photoUrls.first;
   }
 
-  // Second pass: look up stops that have a placeId, a few in parallel per
-  // round (latency) but stopping at the first round that yields a photo
+  // Second pass: look up stops that have a Google placeId (an OSM place's
+  // photo, if it has one, is already stored on the stop), a few in parallel
+  // per round (latency) but stopping at the first round that yields a photo
   // (cost). Found photos are persisted, so this runs once per stop.
   const maxLookups = 6;
   const perRound = 3;
-  final candidates =
-      stops.where((s) => s.placeId != null).take(maxLookups).toList();
+  final candidates = stops
+      .where((s) => PlacesService.isGooglePlaceId(s.placeId))
+      .take(maxLookups)
+      .toList();
   for (var i = 0; i < candidates.length; i += perRound) {
     final round = candidates.skip(i).take(perRound).toList();
     final urls = await _lookupStopPhotos(ref, round);
@@ -127,7 +131,7 @@ final tripPhotoUrlsProvider =
   for (final stop in stops) {
     if (stop.photoUrls.isNotEmpty) {
       urls.add(stop.photoUrls.first);
-    } else if (stop.placeId != null) {
+    } else if (PlacesService.isGooglePlaceId(stop.placeId)) {
       needLookup.add(stop);
     }
   }
@@ -174,17 +178,40 @@ NearbyQuery nearbyQueryFor({
 
 double _snap(double degrees) => (degrees * 100).roundToDouble() / 100;
 
+/// The trip map's nearby list for [NearbyQuery]: the OSM places table first
+/// (free); Google Nearby Search only when it has fewer than
+/// [osmNearbyMinResults] places for the request, or for categories it
+/// doesn't hold (food, fuel, lodging, parking, markets). See
+/// [osmFirstNearby].
 final nearbyPlacesProvider =
     FutureProvider.autoDispose.family<List<Map<String, dynamic>>, NearbyQuery>(
         (ref, query) async {
   final service = ref.watch(placesServiceProvider);
-  return service.searchNearby(
+  final osm = ref.watch(osmPlacesServiceProvider);
+  return nearbyPlacesFor(places: service, osm: osm, query: query);
+});
+
+/// What [nearbyPlacesProvider] loads for [query] (testable without a
+/// container).
+Future<List<Map<String, dynamic>>> nearbyPlacesFor({
+  required PlacesService places,
+  required OsmPlacesService? osm,
+  required NearbyQuery query,
+}) {
+  return osmFirstNearby(
+    osm: osm,
     lat: query.lat,
     lng: query.lng,
-    radius: AppConstants.defaultSearchRadius,
-    category: query.category,
+    radiusMeters: AppConstants.defaultSearchRadius,
+    filter: OsmCategoryFilter.forStopCategory(query.category),
+    searchGoogle: () => places.searchNearby(
+      lat: query.lat,
+      lng: query.lng,
+      radius: AppConstants.defaultSearchRadius,
+      category: query.category,
+    ),
   );
-});
+}
 
 final selectedRouteIndexProvider = StateProvider<int>((ref) => 0);
 

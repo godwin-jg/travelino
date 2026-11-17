@@ -15,15 +15,18 @@ import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/ui/ui.dart';
+import 'package:travelino/features/ai/data/place_dedupe.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/data/route_discovery_service.dart';
 import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
 import 'package:travelino/features/trip/presentation/providers/trip_providers.dart';
+import 'package:travelino/shared/models/photo_credit.dart';
 import 'package:travelino/shared/models/stop.dart';
 import 'package:travelino/shared/models/trip.dart';
 import 'package:travelino/shared/models/vehicle.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 class RouteDiscoveryScreen extends ConsumerStatefulWidget {
   const RouteDiscoveryScreen({
@@ -209,31 +212,45 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   List<DiscoveredPlace> _existingStopsAsPlaces() {
     // Waypoints the user already added on the previous screen are pre-selected
     // — they explicitly chose those. Discovered suggestions start deselected.
-    // They carry their real Google place_id (so details, photos and plan
-    // apply work) and the hours / photo already stored on the stop; stops
-    // without a Google id get a local key that is never sent to Places.
+    // They carry their real place id (so details, photos and plan apply
+    // work) and the hours / photo already stored on the stop; stops without
+    // one get a local key that is never sent to Places. A stop made from an
+    // OSM place keeps its `osm:` id (so the same OSM place found again is
+    // recognised as this stop) and its stored Commons photo, and is never
+    // looked up on Google.
     final seenPlaceIds = <String>{};
     return widget.stops
         .where((s) => s.isSelected)
         // The same place added twice would share a selection key / Hero tag.
         .where((s) => !isGooglePlaceId(s.placeId) || seenPlaceIds.add(s.placeId!))
         .map(
-          (s) => DiscoveredPlace(
-            placeId: isGooglePlaceId(s.placeId)
-                ? s.placeId!
-                : '$existingStopPlaceIdPrefix${s.id}',
-            name: s.name,
-            lat: s.lat,
-            lng: s.lng,
-            category: s.category,
-            rating: s.averageRating,
-            userRatingsTotal: s.reviewCount,
-            photoReference: _photoReferenceOf(s),
-            openingHoursText: _weekdayTextOf(s),
-            onRouteIndices: [0, 1, 2],
-            distanceFromRouteKm: 0,
-            isSelected: true,
-          ),
+          (s) {
+            final isOsm =
+                s.placeId?.startsWith(PlacesService.osmPlaceIdPrefix) ?? false;
+            final commonsPhoto = isOsm
+                ? s.photoUrls.where(CommonsUrls.isCommonsImage).firstOrNull
+                : null;
+            return DiscoveredPlace(
+              placeId: isGooglePlaceId(s.placeId)
+                  ? s.placeId!
+                  : '$existingStopPlaceIdPrefix${s.id}',
+              name: s.name,
+              lat: s.lat,
+              lng: s.lng,
+              category: s.category,
+              rating: s.averageRating,
+              userRatingsTotal: s.reviewCount,
+              photoReference: _photoReferenceOf(s),
+              openingHoursText: _weekdayTextOf(s),
+              onRouteIndices: [0, 1, 2],
+              distanceFromRouteKm: 0,
+              isSelected: true,
+              source: isOsm
+                  ? DiscoveredPlace.sourceOsm
+                  : DiscoveredPlace.sourceGoogle,
+              imageUrl: commonsPhoto,
+            );
+          },
         )
         .toList();
   }
@@ -257,15 +274,37 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
   }
 
   /// Selection list for a fresh result: the user's own stops first, then
-  /// the discovered places (minus any that duplicate one of those stops).
+  /// the discovered places (minus any that duplicate one of those stops:
+  /// the same id, or the same place under another source's id, e.g. a
+  /// Google stop that discovery found in the OSM table; see [PlaceDedupe]).
   /// Seeded even when discovery found nothing, so existing stops stay
   /// visible and selectable.
   List<DiscoveredPlace> _seedPlaces(RouteDiscoveryResult result) {
     final existing = _existingStopsAsPlaces();
     final existingIds = existing.map((p) => p.placeId).toSet();
+    // A stop can be anything (a hotel next to a fort, "Palace View
+    // Restaurant"): only an equal name makes a suggestion that stop.
+    final existingKeys = [
+      for (final p in existing) DedupeKey.of(p, exactNameOnly: true),
+    ];
+    bool isExistingStop(DiscoveredPlace p) {
+      if (existingIds.contains(p.placeId)) return true;
+      final key = DedupeKey.of(p);
+      for (var i = 0; i < existing.length; i++) {
+        if (p.isOsm) {
+          // An OSM suggestion for a place the trip already has.
+          if (PlaceDedupe.sameOsmAndGoogle(key, existingKeys[i])) return true;
+        } else if (existing[i].isOsm) {
+          // A Google suggestion for a stop made from an OSM place.
+          if (PlaceDedupe.sameOsmAndGoogle(existingKeys[i], key)) return true;
+        }
+      }
+      return false;
+    }
+
     return [
       ...existing,
-      ...result.places.where((p) => !existingIds.contains(p.placeId)),
+      ...result.places.where((p) => !isExistingStop(p)),
     ];
   }
 
@@ -1010,6 +1049,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
                             ),
                           ),
 
+                        // OSM-derived places need the ODbL credit.
+                        if (filteredPlaces.any((p) => p.isOsm))
+                          const SliverToBoxAdapter(child: OsmAttribution()),
+
                         const SliverToBoxAdapter(child: SizedBox(height: 100)),
                       ],
                     ),
@@ -1254,6 +1297,14 @@ class _LoadingViewState extends ConsumerState<_LoadingView>
               SliverToBoxAdapter(
                 child: _LatestFindsRail(places: progress.places),
               ),
+              // OSM-derived places need the ODbL credit.
+              if (progress.places.any((p) => p.isOsm))
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: OsmAttribution(),
+                  ),
+                ),
             ] else
               SliverToBoxAdapter(
                 child: _WarmupState(pulse: _pulseController),
@@ -1304,24 +1355,16 @@ class _DiscoveryBackdropState extends ConsumerState<_DiscoveryBackdrop> {
     if (oldWidget.places.length != widget.places.length) _syncPhotos();
   }
 
-  // Prefer the best-rated places — their photos tend to be the most appealing.
-  // Append (don't rebuild) so the currently shown image never jumps.
+  // Prefer the best-rated places — their photos tend to be the most appealing
+  // (OSM places by their notability equivalent). Append (don't rebuild) so
+  // the currently shown image never jumps.
   void _syncPhotos() {
-    final service = ref.read(placesServiceProvider);
-    final ranked = widget.places
-        .where((p) => p.photoReference != null)
-        .toList()
-      ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+    final ranked = widget.places.where((p) => p.photoUrl != null).toList()
+      ..sort((a, b) => b.rankingRating.compareTo(a.rankingRating));
     // The same canonical URL the rail and the result cards use, so it costs
-    // no extra (billed) Place Photo request. Decoded small: it's a
-    // 16 %-opacity backdrop.
-    final urls = ranked
-        .take(12)
-        .map((p) => service.getPlacePhotoUrl(
-              photoReference: p.photoReference!,
-              maxWidth: PlacePhotoUrls.small,
-            ))
-        .toList();
+    // no extra (billed) Place Photo request (an OSM photo costs nothing).
+    // Decoded small: it's a 16 %-opacity backdrop.
+    final urls = ranked.take(12).map((p) => p.photoUrl!).toList();
     for (final url in urls) {
       if (!_photoUrls.contains(url)) _photoUrls.add(url);
     }
@@ -1851,11 +1894,12 @@ class _LatestFindsRailState extends ConsumerState<_LatestFindsRail> {
   }
 
   void _sync() {
-    // Rank by quality (rating, then review volume) and cap to the best pool.
+    // Rank by quality (rating, then review volume; OSM places by their
+    // notability equivalents) and cap to the best pool.
     final ranked = [...widget.places]..sort((a, b) {
-        final byRating = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        final byRating = b.rankingRating.compareTo(a.rankingRating);
         if (byRating != 0) return byRating;
-        return (b.userRatingsTotal ?? 0).compareTo(a.userRatingsTotal ?? 0);
+        return b.rankingReviewCount.compareTo(a.rankingReviewCount);
       });
     final pool = ranked.take(_poolCap).toList();
     final poolIds = pool.map((p) => p.placeId).toSet();
@@ -1881,8 +1925,6 @@ class _LatestFindsRailState extends ConsumerState<_LatestFindsRail> {
 
   @override
   Widget build(BuildContext context) {
-    final placesService = ref.read(placesServiceProvider);
-
     return SizedBox(
       height: 210,
       child: ListView.separated(
@@ -1894,7 +1936,6 @@ class _LatestFindsRailState extends ConsumerState<_LatestFindsRail> {
           return _StreamingPlaceCard(
             key: ValueKey(_display[i].placeId),
             place: _display[i],
-            placesService: placesService,
           );
         },
       ),
@@ -1906,11 +1947,9 @@ class _StreamingPlaceCard extends StatefulWidget {
   const _StreamingPlaceCard({
     super.key,
     required this.place,
-    required this.placesService,
   });
 
   final DiscoveredPlace place;
-  final PlacesService placesService;
 
   @override
   State<_StreamingPlaceCard> createState() => _StreamingPlaceCardState();
@@ -1940,14 +1979,11 @@ class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final p = widget.place;
-    final photoUrl = p.photoReference != null
-        ? widget.placesService.getPlacePhotoUrl(
-            photoReference: p.photoReference!,
-            // Same canonical URL as the result cards → one download per
-            // photo; decoded at the card's size below.
-            maxWidth: PlacePhotoUrls.small,
-          )
-        : null;
+    // Same canonical URL as the result cards → one download per photo
+    // (an OSM place's Commons photo is free); decoded at the card's size
+    // below. Too small for a readable credit: the result card and the
+    // detail sheet carry it.
+    final photoUrl = p.photoUrl;
     final categoryIcon = _iconForCategory(p.category);
 
     return FadeTransition(
@@ -2068,7 +2104,8 @@ class _StreamingPlaceCardState extends State<_StreamingPlaceCard>
                       )
                     else
                       Text(
-                        'New find',
+                        // An unrated OSM place that Wikipedia covers widely.
+                        p.isMustVisit ? 'Must visit' : 'New find',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: cs.primary,
                           fontWeight: FontWeight.w700,
@@ -3232,19 +3269,16 @@ class _PlaceCardState extends State<_PlaceCard> {
   @override
   void didUpdateWidget(covariant _PlaceCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.place.photoReference != widget.place.photoReference) {
+    if (oldWidget.place.photoUrl != widget.place.photoUrl) {
       _updatePalette();
     }
   }
 
   /// The one photo URL this card uses — for the image AND the palette — the
   /// canonical URL (same as the loading rail / detail sheet), so each place
-  /// photo is downloaded and billed once.
-  String? get _photoUrl {
-    final photoRef = widget.place.photoReference;
-    if (photoRef == null || photoRef.isEmpty) return null;
-    return PlacePhotoUrls.build(photoRef, maxWidth: PlacePhotoUrls.small);
-  }
+  /// photo is downloaded and billed once. An OSM place's Commons photo costs
+  /// nothing.
+  String? get _photoUrl => widget.place.photoUrl;
 
   Future<void> _updatePalette() async {
     final imageUrl = _photoUrl;
@@ -3440,6 +3474,20 @@ class _PlaceCardState extends State<_PlaceCard> {
                       ],
                     ],
                   ),
+                  // The local-language name under the English one.
+                  if (widget.place.localName != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        widget.place.localName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -3472,6 +3520,15 @@ class _PlaceCardState extends State<_PlaceCard> {
                         ),
                     ],
                   ),
+                  // A Commons photo's licence credit.
+                  if (_photoUrl != null && widget.place.photoCredit != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: PhotoCreditLabel(
+                        credit: widget.place.photoCredit!,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
                 ],
               ),
             ),

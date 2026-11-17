@@ -9,6 +9,7 @@ import 'package:travelino/core/router/back_navigation.dart';
 import 'package:travelino/core/router/main_shell.dart';
 import 'package:travelino/features/auth/presentation/screens/forgot_password_screen.dart';
 import 'package:travelino/features/auth/presentation/screens/reset_password_screen.dart';
+import 'package:travelino/features/billing/presentation/screens/paywall_screen.dart';
 import 'package:travelino/features/onboarding/presentation/screens/onboarding_screen.dart';
 import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/data/plan_teaser.dart';
@@ -175,11 +176,21 @@ double? _asDouble(Object? value) {
   return value is num ? value.toDouble() : null;
 }
 
+/// GoRouter's root navigator. Widgets above the Router (MaterialApp.router's
+/// builder, e.g. MonetizationScope) show sheets, dialogs and toasts through
+/// it, over every tab.
+final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+
+/// Only short identifiers reach analytics as the paywall's source.
+String _paywallSource(String? raw) =>
+    raw != null && RegExp(r'^[a-z_]{1,32}$').hasMatch(raw) ? raw : 'direct';
+
 final routerProvider = Provider<GoRouter>((ref) {
   final authNotifier = _AuthNotifier();
   ref.onDispose(() => authNotifier.dispose());
 
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/home',
     refreshListenable: authNotifier,
     observers: [PosthogObserver()],
@@ -331,6 +342,16 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/memories',
         pageBuilder: (context, state) =>
             _slideFadePage(state: state, child: const MemoriesScreen()),
+      ),
+      // Travelino Pro: from Profile and the daily-limit sheet.
+      GoRoute(
+        path: '/pro',
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: PaywallScreen(
+            source: _paywallSource(state.uri.queryParameters['source']),
+          ),
+        ),
       ),
       GoRoute(
         path: '/trip/new',

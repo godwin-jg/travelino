@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/providers/user_location_provider.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 
 /// Currently selected vibe filter on the Explore tab.
@@ -33,6 +34,53 @@ const vibeToPlaceTypes = <String, List<String>>{
   // park + tourist_attraction with keyword "nature".
   'Nature': ['park', 'natural_feature'],
 };
+
+/// What each vibe asks the OSM places table for (see [exploreOsmFilterFor]
+/// and [OsmCategoryFilter.vibes]). A vibe without an entry (Foodie: the
+/// table holds sights, not food) goes straight to Google.
+const exploreOsmFilters = OsmCategoryFilter.vibes;
+
+/// The OSM filter for Explore's [vibe] (null vibe = everything); null when
+/// the table has nothing for it.
+OsmCategoryFilter? exploreOsmFilterFor(String? vibe) {
+  if (vibe == null || !vibeToPlaceTypes.containsKey(vibe)) {
+    return OsmCategoryFilter.all;
+  }
+  return exploreOsmFilters[vibe];
+}
+
+/// Explore's search radius around the pinned city or GPS cell.
+const exploreSearchRadiusMeters = 30000.0;
+
+/// Places for Explore around ([lat], [lng]) and [vibe]: the OSM table first
+/// (free); Google Nearby Search (one billed request per vibe type) only
+/// when it has fewer than [osmNearbyMinResults] places for the request,
+/// merged and deduplicated (see [osmFirstNearby]). Anywhere the table has
+/// no data yet, this is the Google search Explore always made.
+Future<List<Map<String, dynamic>>> exploreNearbyPlaces({
+  required PlacesService places,
+  required OsmPlacesService? osm,
+  required double lat,
+  required double lng,
+  String? vibe,
+}) {
+  final types = vibe != null && vibeToPlaceTypes.containsKey(vibe)
+      ? vibeToPlaceTypes[vibe]!
+      : const ['tourist_attraction'];
+  return osmFirstNearby(
+    osm: osm,
+    lat: lat,
+    lng: lng,
+    radiusMeters: exploreSearchRadiusMeters,
+    filter: exploreOsmFilterFor(vibe),
+    searchGoogle: () => places.searchNearby(
+      lat: lat,
+      lng: lng,
+      radius: exploreSearchRadiusMeters,
+      types: types,
+    ),
+  );
+}
 
 typedef ExploreCenter = ({double lat, double lng});
 
@@ -113,10 +161,13 @@ class ExploreGpsCenterNotifier extends AutoDisposeNotifier<ExploreCenter?> {
   }
 }
 
-/// Nearby places based on user/searched location and optional vibe filter.
+/// Nearby places based on user/searched location and optional vibe filter
+/// (OSM first, see [exploreNearbyPlaces]). Entries from the OSM table are
+/// marked `OsmPlaceMaps.isOsm`.
 final exploreNearbyProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final placesService = ref.watch(placesServiceProvider);
+  final osm = ref.watch(osmPlacesServiceProvider);
   final searchLocation = ref.watch(exploreSearchLocationProvider);
   final selectedVibe = ref.watch(selectedExploreVibeProvider);
 
@@ -126,16 +177,12 @@ final exploreNearbyProvider =
       : ref.watch(exploreGpsCenterProvider);
   if (center == null) return const [];
 
-  final types =
-      selectedVibe != null && vibeToPlaceTypes.containsKey(selectedVibe)
-          ? vibeToPlaceTypes[selectedVibe]!
-          : ['tourist_attraction'];
-
-  return placesService.searchNearby(
+  return exploreNearbyPlaces(
+    places: placesService,
+    osm: osm,
     lat: center.lat,
     lng: center.lng,
-    radius: 30000,
-    types: types,
+    vibe: selectedVibe,
   );
 });
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:travelino/features/plans/data/plan_template.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 /// Large, full-width featured card for the top trending plan.
 class PlanTemplateCard extends StatelessWidget {
@@ -59,6 +60,11 @@ class PlanTemplateCard extends StatelessWidget {
                     )
                   else
                     _fallbackCover(colorScheme),
+                  // Licence credit for a Wikimedia Commons cover photo.
+                  if (PhotoCreditLabel.forImageUrl(template.coverImageUrl,
+                          onPhoto: true)
+                      case final credit?)
+                    Positioned(right: 8, bottom: 8, child: credit),
                   // Adoption social proof
                   if (template.adoptionCount > 0)
                     Positioned(

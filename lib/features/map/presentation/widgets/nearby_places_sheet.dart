@@ -6,12 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/constants/app_constants.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/map/data/hidden_gem_service.dart';
 import 'package:travelino/features/map/presentation/providers/discovery_providers.dart';
 import 'package:travelino/features/map/presentation/providers/map_providers.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 class NearbyPlacesSheet extends ConsumerStatefulWidget {
   const NearbyPlacesSheet({
@@ -76,9 +78,11 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
     }
   }
 
-  /// Builds a [DiscoveredPlace] from a raw Google Places result so the rich
-  /// [PlaceDetailSheet] (photos, hours, links) can preview it before adding.
+  /// Builds a [DiscoveredPlace] from a raw Google Places result (or an OSM
+  /// entry, see [OsmPlaceMaps]) so the rich [PlaceDetailSheet] (photos,
+  /// hours, links) can preview it before adding.
   DiscoveredPlace _toDiscoveredPlace(Map<String, dynamic> place) {
+    if (OsmPlaceMaps.isOsm(place)) return OsmPlaceMaps.toDiscoveredPlace(place);
     final loc = (place['geometry'] as Map?)?['location'] as Map?;
     final photos = place['photos'] as List?;
     final photoRef = (photos != null && photos.isNotEmpty)
@@ -143,6 +147,7 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
   };
 
   String? _categoryForPlace(Map<String, dynamic> place) {
+    if (OsmPlaceMaps.isOsm(place)) return OsmPlaceMaps.stopCategory(place);
     final types = place['types'] as List?;
     if (types == null) return null;
     for (final t in types) {
@@ -326,15 +331,26 @@ class _NearbyPlacesSheetState extends ConsumerState<NearbyPlacesSheet> {
                         ),
                       );
                     }
+                    // OSM-derived places need the ODbL credit under the list.
+                    final hasOsm = OsmPlaceMaps.containsOsm(places);
                     return ListView.builder(
                       controller: scrollController,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      itemCount: places.length,
+                      itemCount: places.length + (hasOsm ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (index == places.length) {
+                          return const Padding(
+                            padding: EdgeInsets.only(bottom: 16),
+                            child: OsmAttribution(),
+                          );
+                        }
                         final place = places[index];
                         final isHiddenGem = hiddenGemService.isHiddenGem(place);
                         final reviewCount = (place['user_ratings_total'] as num?)?.toInt() ?? 0;
-                        final isPopular = reviewCount > 500;
+                        final isPopular = reviewCount > 500 ||
+                            (OsmPlaceMaps.isOsm(place) &&
+                                OsmPlaceMaps.toDiscoveredPlace(place)
+                                    .isMustVisit);
                         final gemScore = hiddenGemService.calculateGemScore(place);
                         return _NearbyPlaceItem(
                           place: place,
@@ -436,12 +452,20 @@ class _NearbyPlaceItem extends StatelessWidget {
     final name = place['name'] as String? ?? 'Unknown';
     final rating = (place['rating'] as num?)?.toDouble();
     final reviewCount = (place['user_ratings_total'] as num?)?.toInt();
-    final vicinity = place['vicinity'] as String? ?? '';
+    final isOsm = OsmPlaceMaps.isOsm(place);
+    // OSM places have no address: their description stands in for it.
+    final vicinity = place['vicinity'] as String? ??
+        (isOsm ? OsmPlaceMaps.description(place) : null) ??
+        '';
+    final localName = isOsm ? OsmPlaceMaps.localName(place) : null;
     final openNow = (place['opening_hours'] as Map?)?['open_now'] as bool?;
     final photos = place['photos'] as List?;
 
-    String? photoUrl;
-    if (photos != null && photos.isNotEmpty) {
+    // An OSM place's Commons photo is used directly (no key, no Google
+    // cost) and credited below; otherwise the Google photo, if any.
+    String? photoUrl = isOsm ? OsmPlaceMaps.imageUrl(place) : null;
+    final credit = photoUrl == null ? null : OsmPlaceMaps.imageCredit(place);
+    if (photoUrl == null && photos != null && photos.isNotEmpty) {
       final ref = photos.first['photo_reference'] as String?;
       if (ref != null) {
         photoUrl = placesService.getPlacePhotoUrl(
@@ -590,6 +614,16 @@ class _NearbyPlaceItem extends StatelessWidget {
                       style: theme.textTheme.titleSmall
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
+                    if (localName != null) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        localName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ],
                     const SizedBox(height: 5),
                     Row(
                       children: [
@@ -637,6 +671,7 @@ class _NearbyPlaceItem extends StatelessWidget {
                             ?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ],
+                    if (credit != null) PhotoCreditLabel(credit: credit),
                   ],
                 ),
               ),

@@ -4,8 +4,9 @@
 #   tool/deploy_api_proxy.sh [--secrets FILE] [--skip-secrets] [--skip-tests] [--yes]
 #
 # Steps: 1) find the linked project, 2) type-check + test the function,
-# 3) upload secrets from a local, git-ignored file, 4) confirm migration
-# 034_api_proxy.sql is applied, 5) deploy (JWT verification stays on).
+# 3) upload secrets from a local, git-ignored file, 4) confirm migrations
+# 034_api_proxy.sql and 036_monetization.sql are applied, 5) deploy (JWT
+# verification stays on).
 #
 # Env: SUPABASE_PROJECT_REF overrides the linked project;
 #      API_PROXY_SECRETS_FILE overrides the secrets file
@@ -24,7 +25,7 @@ ASSUME_YES=0
 die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -102,10 +103,12 @@ fi
 
 # ── 4. database ──────────────────────────────────────────────────────────────
 step "Database"
-echo "The function needs migration supabase/migrations/034_api_proxy.sql"
-echo "(quota tables, consume_api_quota, unsplash_cache). Without it every proxied"
-echo "call fails closed with 503. Apply it with:  supabase db push"
-confirm "Is 034_api_proxy.sql applied on $REF?" ||
+echo "The function needs migrations supabase/migrations/034_api_proxy.sql"
+echo "(quota tables, consume_api_quota, unsplash_cache) and 036_monetization.sql"
+echo "(Pro limits, consume_ai_plan_quota for plan sessions). Without 034 every proxied"
+echo "call fails closed with 503; without 036 every AI plan request does."
+echo "Apply them with:  supabase db push"
+confirm "Are 034_api_proxy.sql and 036_monetization.sql applied on $REF?" ||
   die "apply the migration first (supabase db push), then re-run with --skip-secrets"
 
 # ── 5. deploy ────────────────────────────────────────────────────────────────

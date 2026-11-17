@@ -545,7 +545,12 @@ class GeminiService {
     Map<String, dynamic>? vehicle,
   ) {
     prompt.writeln(
-      'Selected places (place_id|name|lat|lng|category|rating|review_count):',
+      'Selected places (place_id|name|lat|lng|category|rating|review_count|fame):',
+    );
+    prompt.writeln(
+      '("fame" is given for places without a rating: must_visit = a famous '
+      'landmark, treat it like a top-rated place; notable = well known; '
+      'local = little known. An empty rating is not a bad rating.)',
     );
     for (final p in selectedPlaces) {
       final placeId = p['place_id'] ?? '';
@@ -557,7 +562,9 @@ class GeminiService {
       final reviews = p['review_count'] != null
           ? p['review_count'].toString()
           : '';
-      prompt.writeln('$placeId|$name|$lat|$lng|$category|$rating|$reviews');
+      final fame = p['fame']?.toString() ?? '';
+      prompt.writeln(
+          '$placeId|$name|$lat|$lng|$category|$rating|$reviews|$fame');
     }
 
     if (vehicle != null) {
@@ -905,7 +912,7 @@ class GeminiService {
         '3. Shift the upcoming day-$currentDay events forward so the very next event starts near $currentTimeStr. Keep the original "day" numbers (today stays day $currentDay); only re-time later days if today\'s changes spill over.',
       )
       ..writeln(
-        '4. If the new times conflict with a remaining place\'s opening hours ("opening_hours" when provided, otherwise its typical hours), or if daylight runs out, drop the lowest-priority place (based on review_count/rating) so the schedule remains realistic.',
+        '4. If the new times conflict with a remaining place\'s opening hours ("opening_hours" when provided, otherwise its typical hours), or if daylight runs out, drop the lowest-priority place (lowest review_count/rating; a place with no rating is not low priority by default, judge it by how well known it is) so the schedule remains realistic.',
       )
       ..writeln(
         '5. Ensure the sequence of places mostly respects the original logic, unless rerouting from the current location drastically saves time.',

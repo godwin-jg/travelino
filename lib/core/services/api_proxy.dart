@@ -126,16 +126,39 @@ abstract final class ApiProxy {
   }
 
   /// `${SUPABASE_URL}/functions/v1/api-proxy`, without a trailing slash.
-  static Uri get baseUri {
+  static Uri get baseUri => functionUri('api-proxy');
+
+  /// `${SUPABASE_URL}/functions/v1/<name>` (e.g. `billing`), without a
+  /// trailing slash. Throws a [StateError] when SUPABASE_URL is not set.
+  static Uri functionUri(String name) {
     final raw = _env('SUPABASE_URL')?.trim() ?? '';
     if (raw.isEmpty) {
-      throw StateError('SUPABASE_URL is not set; the API proxy is unreachable.');
+      throw StateError(
+        'SUPABASE_URL is not set; the $name function is unreachable.',
+      );
     }
     final base = Uri.parse(raw);
     final path = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)
         : base.path;
-    return base.replace(path: '$path$functionPath', query: null);
+    return base.replace(path: '$path/functions/v1/$name', query: null);
+  }
+
+  static final _quotaExceeded =
+      StreamController<ApiQuotaExceededException>.broadcast();
+
+  /// One event per proxied request that the proxy refused with a daily
+  /// quota 429 (Maps, Unsplash and Gemini calls alike), as it is received.
+  /// The app's upgrade sheet listens to it (lib/features/billing); callers
+  /// still get the error as before. Events may come in bursts (parallel
+  /// searches), so listeners must not react to every one.
+  static Stream<ApiQuotaExceededException> get quotaExceeded =>
+      _quotaExceeded.stream;
+
+  /// Reports a quota refusal on [quotaExceeded]. Called by
+  /// [ApiProxyInterceptor] and [ProxyGenerativeHttpClient] (and tests).
+  static void reportQuotaExceeded(ApiQuotaExceededException error) {
+    if (_quotaExceeded.hasListener) _quotaExceeded.add(error);
   }
 
   /// Absolute URL of a proxy [route] such as `maps/place/details/json`.
@@ -307,11 +330,13 @@ abstract final class ApiProxy {
         final resetsAt = DateTime.tryParse(
           error?['resets_at']?.toString() ?? '',
         )?.toLocal();
+        final tier = _nonEmpty(error?['tier'])?.toLowerCase();
         return ApiQuotaExceededException(
           bucket: error?['bucket']?.toString() ?? '',
           scope: scope,
           resetsAt: resetsAt,
           message: message ?? ApiQuotaExceededException.defaultMessage(scope),
+          tier: tier,
         );
       default:
         return ApiProxyException(
@@ -398,11 +423,16 @@ class ApiQuotaExceededException extends ApiProxyException {
     required this.scope,
     required this.resetsAt,
     required String message,
+    this.tier,
   }) : super(message, statusCode: 429, reason: 'quota_exceeded');
 
   final String bucket;
   final String scope;
   final DateTime? resetsAt;
+
+  /// The user's tier the limit belongs to (`free` or `pro`), when the proxy
+  /// says so (optional `error.tier`); null otherwise.
+  final String? tier;
 
   bool get isGlobal => scope != 'user';
 
@@ -478,6 +508,25 @@ class ApiProxyInterceptor extends Interceptor {
       if (key.isNotEmpty) options.queryParameters[directKeyParam] = key;
     }
     handler.next(options);
+  }
+
+  /// Reports the proxy's daily-quota refusals on [ApiProxy.quotaExceeded]
+  /// (once per refused request); the error itself passes on unchanged.
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final response = err.response;
+    if (response?.statusCode == 429 &&
+        ApiProxy.isProxyUri(response!.requestOptions.uri)) {
+      final error = ApiProxy.errorFromBody(
+        response.statusCode,
+        response.data,
+        fromProxy: true,
+      );
+      if (error is ApiQuotaExceededException) {
+        ApiProxy.reportQuotaExceeded(error);
+      }
+    }
+    handler.next(err);
   }
 }
 
@@ -561,6 +610,9 @@ class ProxyGenerativeHttpClient extends http.BaseClient {
       bytes,
       fromProxy: true,
     );
+    if (error is ApiQuotaExceededException) {
+      ApiProxy.reportQuotaExceeded(error);
+    }
     if (error != null) throw error;
     return http.StreamedResponse(
       Stream.value(bytes),

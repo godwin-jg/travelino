@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:travelino/core/theme/category_colors.dart';
 import 'package:travelino/core/utils/currency_utils.dart';
 import 'package:travelino/shared/models/stop.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 class StopInfoCard extends ConsumerWidget {
   const StopInfoCard({
@@ -234,11 +235,14 @@ class StopInfoCard extends ConsumerWidget {
       height: 160,
       width: double.infinity,
       child: stop.photoUrls.length == 1
-          ? CachedNetworkImage(
-              imageUrl: stop.photoUrls.first,
-              fit: BoxFit.cover,
-              placeholder: (_, __) => placeholder(),
-              errorWidget: (_, __, ___) => errorTile(),
+          ? _withCommonsCredit(
+              stop.photoUrls.first,
+              CachedNetworkImage(
+                imageUrl: stop.photoUrls.first,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => placeholder(),
+                errorWidget: (_, __, ___) => errorTile(),
+              ),
             )
           : ListView.separated(
               scrollDirection: Axis.horizontal,
@@ -247,18 +251,35 @@ class StopInfoCard extends ConsumerWidget {
               separatorBuilder: (_, __) => const SizedBox(width: 4),
               itemBuilder: (context, index) => SizedBox(
                 width: 220,
-                child: CachedNetworkImage(
-                  imageUrl: stop.photoUrls[index],
-                  fit: BoxFit.cover,
-                  // Photos are fetched at one canonical width; decode at
-                  // tile size.
-                  memCacheWidth:
-                      (220 * MediaQuery.devicePixelRatioOf(context)).round(),
-                  placeholder: (_, __) => placeholder(),
-                  errorWidget: (_, __, ___) => errorTile(),
+                child: _withCommonsCredit(
+                  stop.photoUrls[index],
+                  CachedNetworkImage(
+                    imageUrl: stop.photoUrls[index],
+                    fit: BoxFit.cover,
+                    // Photos are fetched at one canonical width; decode at
+                    // tile size.
+                    memCacheWidth:
+                        (220 * MediaQuery.devicePixelRatioOf(context)).round(),
+                    placeholder: (_, __) => placeholder(),
+                    errorWidget: (_, __, ___) => errorTile(),
+                  ),
                 ),
               ),
             ),
+    );
+  }
+
+  /// A Wikimedia Commons photo (a stop made from an OSM place) carries its
+  /// licence credit, linking to the file page.
+  Widget _withCommonsCredit(String url, Widget image) {
+    final credit = PhotoCreditLabel.forImageUrl(url, onPhoto: true);
+    if (credit == null) return image;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        image,
+        Positioned(right: 8, bottom: 8, child: credit),
+      ],
     );
   }
 

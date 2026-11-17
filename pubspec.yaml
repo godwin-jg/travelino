@@ -60,6 +60,23 @@ dependencies:
   app_links: ^7.0.0
   posthog_flutter: ^5.28.0
 
+  # Monetization (lib/features/billing, docs/monetization.md)
+  # Google Play Billing. in_app_purchase_android 0.5.0 bundles Play Billing
+  # Library 8.0.0 (0.4.x had 7.1.1); Play requires PBL 8+ for app updates
+  # since Aug 31 2026, so the lower bound stays at 0.5.0. Later 0.5.x need
+  # Flutter 3.44 / Dart 3.12 (0.5.5 bundles PBL 9.1.0).
+  in_app_purchase: ^3.3.1
+  in_app_purchase_android: ^0.5.0
+  # BillingService talks to InAppPurchasePlatform (a fake one in tests);
+  # already resolved by in_app_purchase.
+  in_app_purchase_platform_interface: ^1.4.1
+  # Rewarded ads + the UMP consent SDK (GMA Android 25.5.0, iOS 13.11.0,
+  # UMP Android 4.0.0 / iOS 3.1.0). Pinned: native SDK bumps change behaviour.
+  google_mobile_ads: 9.2.0
+  # SHA-256 of the user id for Play's obfuscated account id; already
+  # resolved transitively, pinned to the locked version.
+  crypto: ^3.0.7
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

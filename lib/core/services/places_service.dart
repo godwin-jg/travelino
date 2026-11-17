@@ -71,6 +71,36 @@ class PlacesService {
   /// Legacy Nearby Search rejects a larger radius (and so does the proxy).
   static const _maxNearbyRadius = 50000.0;
 
+  /// Ids of places from Travelino's own OSM-derived places table
+  /// (`osm:n123`, `osm:w456`, `osm:r789`).
+  static const osmPlaceIdPrefix = 'osm:';
+
+  /// Local key route discovery gives a stop without a Google id.
+  static const _existingStopPrefix = 'existing_';
+
+  /// Google place ids are URL-safe tokens: never whitespace, a scheme or
+  /// path separator, or a query.
+  static final _googlePlaceIdPattern = RegExp(r'^[^\s:/?#]+$');
+
+  /// A stop's own UUID, which callers have passed as a place id before.
+  static final _uuidPattern = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
+  /// Whether [placeId] is a Google place_id that may be sent to Place
+  /// Details. False for `osm:` ids (the OSM places table), the local
+  /// `existing_<stopId>` keys, stop UUIDs and anything that isn't a Google
+  /// token: Google would bill the call and then reject the id.
+  static bool isGooglePlaceId(String? placeId) {
+    final id = placeId?.trim();
+    if (id == null || id.isEmpty) return false;
+    if (id.startsWith(osmPlaceIdPrefix) || id.startsWith(_existingStopPrefix)) {
+      return false;
+    }
+    return _googlePlaceIdPattern.hasMatch(id) && !_uuidPattern.hasMatch(id);
+  }
+
   // --- In-memory caches with TTL ---
   static final _nearbyCache =
       <String, _CacheEntry<List<Map<String, dynamic>>>>{};
@@ -318,11 +348,21 @@ class PlacesService {
   /// [sessionToken] — pass the autocomplete session token when this call
   /// resolves an autocomplete pick, so Google bills the keystrokes as one
   /// session instead of per request.
+  ///
+  /// A [placeId] that isn't a Google id ([isGooglePlaceId]: an `osm:` id
+  /// from the OSM places table, a local stop key) returns an empty map
+  /// without any request. Plan View's photo gallery, the trip photo lookups
+  /// and Landmark Q&A rely on this for stops made from OSM places.
   Future<Map<String, dynamic>> getPlaceDetails({
     required String placeId,
     String fields = PlaceFields.full,
     String? sessionToken,
   }) async {
+    if (!isGooglePlaceId(placeId)) {
+      debugPrint('[PlacesService] Not a Google place id, no Details call: '
+          '$placeId');
+      return <String, dynamic>{};
+    }
     final cacheKey = '$placeId|$fields';
     final cached = _detailsCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
@@ -463,11 +503,30 @@ class PlacesService {
   /// Always the one canonical width ([PlacePhotoUrls.canonicalWidth]), so
   /// each photo is fetched (and billed) once per device; [maxWidth] is only a
   /// display hint. Decode small at the call site (`memCacheWidth`).
+  ///
+  /// Returns '' (no URL, so nothing is ever requested) for a reference that
+  /// can't be a Google photo reference: empty, an `osm:` id or a URL (an OSM
+  /// place's Commons photo is shown from its own URL, never through here).
   String getPlacePhotoUrl({
     required String photoReference,
     int maxWidth = PlacePhotoUrls.small,
   }) {
+    if (!isGooglePhotoReference(photoReference)) {
+      debugPrint('[PlacesService] Not a Google photo reference, no Place '
+          'Photo URL: $photoReference');
+      return '';
+    }
     return PlacePhotoUrls.build(photoReference, maxWidth: maxWidth);
+  }
+
+  /// Whether [photoReference] may be sent to Place Photo (see
+  /// [getPlacePhotoUrl]).
+  static bool isGooglePhotoReference(String? photoReference) {
+    final ref = photoReference?.trim();
+    return ref != null &&
+        ref.isNotEmpty &&
+        !ref.startsWith(osmPlaceIdPrefix) &&
+        !ref.contains('://');
   }
 
   // ---------------------------------------------------------------------------

@@ -1,7 +1,14 @@
 /** Production dependencies: Supabase auth, the quota RPC and the Unsplash cache table. */
 import { createClient, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { SafeError } from "./http.ts";
-import type { Deps, Env, QuotaRow, UnsplashCacheEntry, UnsplashPhoto } from "./types.ts";
+import type {
+  Deps,
+  Env,
+  PlanQuotaRow,
+  QuotaRow,
+  UnsplashCacheEntry,
+  UnsplashPhoto,
+} from "./types.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -52,6 +59,27 @@ export function createProductionDeps(env: Env): Deps {
         throw new SafeError("consume_api_quota returned no row");
       }
       return row as QuotaRow;
+    },
+
+    async consumePlanQuota(userId) {
+      if (!admin) throw new SafeError("SUPABASE_SERVICE_ROLE_KEY not set");
+      const { data, error } = await admin.rpc("consume_ai_plan_quota", { p_user_id: userId });
+      if (error) throw new SafeError(`consume_ai_plan_quota failed (${error.code ?? "no code"})`);
+      const row: unknown = Array.isArray(data) ? data[0] : data;
+      if (typeof row !== "object" || row === null || !("allowed" in row)) {
+        throw new SafeError("consume_ai_plan_quota returned no row");
+      }
+      return row as PlanQuotaRow;
+    },
+
+    async refundPlanQuota(userId, sessionId) {
+      if (!admin) throw new SafeError("SUPABASE_SERVICE_ROLE_KEY not set");
+      const { data, error } = await admin.rpc("refund_ai_plan_quota", {
+        p_user_id: userId,
+        p_session_id: sessionId,
+      });
+      if (error) throw new SafeError(`refund_ai_plan_quota failed (${error.code ?? "no code"})`);
+      return data === true;
     },
 
     unsplashCache: {

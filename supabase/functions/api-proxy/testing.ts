@@ -1,6 +1,14 @@
 // Shared fakes for the *_test.ts files. Not part of the deployed function.
 import { handle } from "./handler.ts";
-import type { Bucket, Deps, FetchFn, LogEntry, QuotaRow, UnsplashCacheEntry } from "./types.ts";
+import type {
+  Bucket,
+  Deps,
+  FetchFn,
+  LogEntry,
+  PlanQuotaRow,
+  QuotaRow,
+  UnsplashCacheEntry,
+} from "./types.ts";
 
 export const USER_ID = "11111111-2222-4333-8444-555555555555";
 export const OTHER_USER_ID = "99999999-2222-4333-8444-555555555555";
@@ -84,6 +92,83 @@ export class FakeQuota {
   net(bucket: Bucket): number {
     return this.used(USER_ID, bucket);
   }
+
+  // ── AI plan sessions: twin of consume_ai_plan_quota / refund_ai_plan_quota ──
+  // Kept apart from `calls` (consume_api_quota only); counters share `users`
+  // and `globals` under the bucket "ai_plans".
+
+  plan = { perUser: 5, global: 1000, enabled: true, minutes: 5, maxRequests: 4 };
+  sessions = new Map<string, { id: string; last: number; requests: number }>();
+  planCalls: { userId: string; allowed: boolean; units: number; sessionId: string | null }[] = [];
+  planRefunds: { userId: string; sessionId: string; refunded: boolean }[] = [];
+  planFailure: Error | null = null;
+  /** The plan-session clock (the SQL function reads now()). */
+  clock = new Date("2026-11-17T12:00:00Z");
+  #seq = 0;
+
+  consumePlan(userId: string): PlanQuotaRow {
+    if (this.planFailure) throw this.planFailure;
+    const key = `${userId}|ai_plans`;
+    const now = this.clock.getTime();
+    const result = (
+      allowed: boolean,
+      scope: string | null,
+      units: number,
+      sessionId: string | null,
+    ) => {
+      this.planCalls.push({ userId, allowed, units, sessionId });
+      return {
+        allowed,
+        scope,
+        used: this.users.get(key) ?? 0,
+        limit: this.plan.perUser,
+        resets_at: RESETS_AT,
+        units,
+        session_id: sessionId,
+      };
+    };
+    const used = this.users.get(key) ?? 0;
+    const global = this.globals.get("ai_plans") ?? 0;
+    const open = this.sessions.get(userId);
+    if (
+      open && open.requests > 0 && open.requests < this.plan.maxRequests &&
+      open.last > now - this.plan.minutes * 60_000
+    ) {
+      // Join: a zero-unit check.
+      if (!this.plan.enabled || global > this.plan.global) return result(false, "global", 0, null);
+      if (used > this.plan.perUser) return result(false, "user", 0, null);
+      open.requests++;
+      open.last = Math.max(open.last, now);
+      return result(true, null, 0, open.id);
+    }
+    if (!this.plan.enabled) return result(false, "global", 0, null);
+    if (used + 1 > this.plan.perUser) return result(false, "user", 0, null);
+    if (global + 1 > this.plan.global) return result(false, "global", 0, null);
+    this.users.set(key, used + 1);
+    this.globals.set("ai_plans", global + 1);
+    const id = `00000000-0000-4000-8000-${String(++this.#seq).padStart(12, "0")}`;
+    this.sessions.set(userId, { id, last: now, requests: 1 });
+    return result(true, null, 1, id);
+  }
+
+  refundPlan(userId: string, sessionId: string): boolean {
+    if (this.planFailure) throw this.planFailure;
+    const open = this.sessions.get(userId);
+    const refunded = open !== undefined && open.id === sessionId && open.requests === 1;
+    if (refunded) {
+      this.sessions.delete(userId);
+      const key = `${userId}|ai_plans`;
+      this.users.set(key, Math.max(0, (this.users.get(key) ?? 0) - 1));
+      this.globals.set("ai_plans", Math.max(0, (this.globals.get("ai_plans") ?? 0) - 1));
+    }
+    this.planRefunds.push({ userId, sessionId, refunded });
+    return refunded;
+  }
+
+  /** ai_plans units (sessions started) currently charged to [userId]. */
+  plans(userId = USER_ID): number {
+    return this.used(userId, "ai_plans");
+  }
 }
 
 export interface FetchCall {
@@ -162,6 +247,20 @@ export function harness(opts: HarnessOptions = {}): Harness {
     consumeQuota(userId, bucket, units) {
       try {
         return Promise.resolve(quota.consume(userId, bucket, units));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    },
+    consumePlanQuota(userId) {
+      try {
+        return Promise.resolve(quota.consumePlan(userId));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    },
+    refundPlanQuota(userId, sessionId) {
+      try {
+        return Promise.resolve(quota.refundPlan(userId, sessionId));
       } catch (e) {
         return Promise.reject(e);
       }

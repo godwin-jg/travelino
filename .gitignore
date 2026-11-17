@@ -81,5 +81,9 @@ run_migration.sh
 # Supabase CLI local cache (version pin file; not app source)
 supabase/.temp/
 
+# OSM places import (tool/osm_import.py): request cache, state and data files
+tool/.osm_work/
+*.osm.jsonl
+
 # Splash video — large (~5MB), currently unused; un-ignore when the splash is wired up
 assets/logo/travelino_splash.mp4

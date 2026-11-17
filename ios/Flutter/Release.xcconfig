@@ -1,3 +1,6 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
+// AdMob app id (Info.plist GADApplicationIdentifier): Google's sample app id
+// unless Secrets.xcconfig (included below, git-ignored) sets ADMOB_APP_ID_IOS.
+ADMOB_APP_ID_IOS = ca-app-pub-3940256099942544~1458002511
 #include? "Secrets.xcconfig"

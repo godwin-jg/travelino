@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:travelino/core/services/api_proxy.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
+import 'package:travelino/features/ai/data/place_dedupe.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 
@@ -39,11 +41,57 @@ class PlaceSearchUnavailableException implements Exception {
   String toString() => proxyError?.message ?? defaultMessage;
 }
 
+/// Finds places to visit along a trip's route(s), or around a city stay.
+///
+/// OSM first: with an [OsmPlacesService], the route is sampled every
+/// ~[_osmSampleIntervalKm] and sent in ONE `osm_places_along_route` call
+/// (a city stay: one `osm_places_nearby` call per search circle). The route
+/// is covered by the Google Nearby Search probes as before (~50 km apart);
+/// a probe whose stretch already has [_minOsmPlacesPerProbe] OSM places of
+/// the kinds the trip's vibes want (city stays:
+/// [_minOsmPlacesPerRadialProbe]) is not searched on Google, except for the
+/// vibe types the table has nothing for (food, campgrounds). Everything else about the Google pipeline is unchanged:
+/// at most [_maxRequestsPerDiscovery] requests, cancellation, the proxy
+/// refusal stop. Google results that are an OSM place (see [PlaceDedupe])
+/// are merged into it: the OSM entry keeps its id, photo and credit and
+/// takes Google's rating and hours. Where the table has no data (regions
+/// not imported yet, or the call fails) every probe is thin, so the Google
+/// pipeline runs exactly as it did without OSM.
 class RouteDiscoveryService {
-  RouteDiscoveryService(this._directions, this._places);
+  RouteDiscoveryService(
+    this._directions,
+    this._places, {
+    OsmPlacesService? osm,
+  }) : _osm = osm;
 
   final DirectionsService _directions;
   final PlacesService _places;
+
+  /// Travelino's OSM places table; null = Google only.
+  final OsmPlacesService? _osm;
+
+  /// Spacing of the route points sent to `osm_places_along_route` (widened
+  /// on very long routes to stay within [OsmPlacesService.maxRoutePoints]).
+  static const _osmSampleIntervalKm = 5.0;
+
+  /// Most OSM places one route call returns (the RPC's cap).
+  static const _osmRouteLimit = OsmPlacesService.maxLimit;
+
+  /// Most OSM places one city-stay circle returns.
+  static const _osmRadialLimit = 150;
+
+  /// A Google probe stretch (~50 km of road) with at least this many OSM
+  /// places is not searched on Google.
+  static const _minOsmPlacesPerProbe = 4;
+
+  /// A city stay draws all its suggestions from one area, so its circles
+  /// need as many OSM places as an Explore request ([osmNearbyMinResults]).
+  static const _minOsmPlacesPerRadialProbe = osmNearbyMinResults;
+
+  /// Search types the OSM table has nothing for (it holds sights, not food
+  /// or campsites): still searched at every probe when the traveller's vibe
+  /// asks for them.
+  static const _googleOnlyTypes = {'restaurant', 'cafe', 'campground'};
 
   static const _nonTouristTypes = {
     // Health & services
@@ -196,10 +244,13 @@ class RouteDiscoveryService {
   /// Discovers places along the route(s) from [origin] to [destination] (or
   /// around [destination] when both are equal).
   ///
-  /// At most [_maxRequestsPerDiscovery] Nearby Search requests are made.
-  /// [isCancelled] is checked before each queued request and after each
-  /// response: once it returns true no further request is issued, no
-  /// callback is invoked, and the places found so far are returned.
+  /// The OSM table is asked first (see the class comment); Google probes run
+  /// only where it is thin. At most [_maxRequestsPerDiscovery] Nearby Search
+  /// requests are made. [onProbeProgress] counts the OSM call as one step.
+  /// [isCancelled] is checked after the OSM call, before each queued request
+  /// and after each response: once it returns true no further request is
+  /// issued, no callback is invoked, and the places found so far are
+  /// returned.
   ///
   /// Once the API proxy refuses one request for the whole bucket (daily
   /// quota used up, signed out), no further request is sent; the places
@@ -298,14 +349,64 @@ class RouteDiscoveryService {
     }
 
     final placeMap = <String, DiscoveredPlace>{};
+    final osmMatcher = _OsmMatcher();
+    var richProbes = const <_Probe>{};
+    var progressOffset = 0;
+    final osm = _osm;
+    if (osm != null) {
+      onProbeProgress?.call(0, 1);
+      // Buffer: the search radius, within the RPC's cap.
+      final bufferMeters = min(
+        attributionKm.values.fold<double>(0, max) * 1000,
+        OsmPlacesService.maxRouteBufferMeters.toDouble(),
+      );
+      final rows = await _osmAlongRoutes(osm, routes, origin, bufferMeters);
+      progressOffset = 1;
+      if (rows != null) {
+        _addOsmPlaces(
+          [for (final row in rows) row.toDiscoveredPlace()],
+          routes: routes,
+          attributionKm: attributionKm,
+          placeMap: placeMap,
+          matcher: osmMatcher,
+          onPlaceDiscovered: cancelled() ? null : onPlaceDiscovered,
+          origin: origin,
+          destination: destination,
+        );
+        richProbes = _richProbes(
+          probes,
+          _osmPlacesForVibes(osmMatcher, rows, vibeTags),
+          minPlaces: _minOsmPlacesPerProbe,
+        );
+      }
+      if (cancelled()) {
+        return RouteDiscoveryResult(
+          routes: routes,
+          places: _rankAndBalancePlaces(
+            placeMap.values.toList(),
+            vibeTags: vibeTags,
+            origin: origin,
+            destination: destination,
+          ),
+        );
+      }
+    }
+
     final notice = await _runRequests(
-      requests: _planRequests(probes, searchTypes, anchor: destination),
+      requests: _planRequests(
+        probes,
+        searchTypes,
+        anchor: destination,
+        richProbes: richProbes,
+      ),
       routes: routes,
       attributionKm: attributionKm,
       placeMap: placeMap,
       isCancelled: cancelled,
       onPlaceDiscovered: onPlaceDiscovered,
       onProbeProgress: onProbeProgress,
+      osmMatcher: osmMatcher,
+      progressOffset: progressOffset,
     );
 
     final places = _rankAndBalancePlaces(
@@ -320,6 +421,215 @@ class RouteDiscoveryService {
     // pre-decided and fought the Google Maps-style "tap to add" mental model.)
 
     return RouteDiscoveryResult(routes: routes, places: places, notice: notice);
+  }
+
+  /// One `osm_places_along_route` call for all [routes] (see
+  /// [_osmRoutePoints]). Null when it failed (or there was nothing to
+  /// sample): every probe then counts as thin.
+  Future<List<OsmPlace>?> _osmAlongRoutes(
+    OsmPlacesService osm,
+    List<RouteOption> routes,
+    LatLng origin,
+    double bufferMeters,
+  ) async {
+    final points = _osmRoutePoints(routes, origin);
+    if (points.isEmpty || bufferMeters <= 0) return null;
+    try {
+      return await osm.fetchAlongRoute(
+        points: points,
+        bufferMeters: bufferMeters,
+        limit: _osmRouteLimit,
+      );
+    } catch (e) {
+      debugPrint(
+        '[RouteDiscovery] OSM places unavailable, Google covers the route: $e',
+      );
+      return null;
+    }
+  }
+
+  /// One `osm_places_nearby` call per city-stay search circle. Null when
+  /// every call failed.
+  Future<List<OsmPlace>?> _osmNearbyProbes(
+    OsmPlacesService osm,
+    List<LatLng> points,
+    double radiusMeters,
+  ) async {
+    Future<List<OsmPlace>?> around(LatLng point) async {
+      try {
+        return await osm.fetchNearby(
+          lat: point.latitude,
+          lng: point.longitude,
+          radiusMeters: radiusMeters,
+          limit: _osmRadialLimit,
+        );
+      } catch (e) {
+        debugPrint('[RouteDiscovery] OSM places unavailable here: $e');
+        return null;
+      }
+    }
+
+    final results = await Future.wait(points.map(around));
+    if (results.every((r) => r == null)) return null;
+    final byId = <String, OsmPlace>{};
+    for (final result in results) {
+      for (final row in result ?? const <OsmPlace>[]) {
+        byId.putIfAbsent(row.id, () => row);
+      }
+    }
+    return byId.values.toList();
+  }
+
+  /// The added OSM places that count towards a stretch's coverage: those
+  /// the trip's vibes care about ([OsmCategoryFilter.forVibes]; every place
+  /// for a trip without a specific vibe). A Spiritual trip passing four
+  /// forts and no temple still gets Google's temple searches there.
+  List<DiscoveredPlace> _osmPlacesForVibes(
+    _OsmMatcher matcher,
+    List<OsmPlace> rows,
+    List<String> vibeTags,
+  ) {
+    final filter = OsmCategoryFilter.forVibes(vibeTags);
+    if (filter.isAll) return matcher.places;
+    final wanted = {
+      for (final row in rows)
+        if (filter.accepts(row)) row.id,
+    };
+    return [
+      for (final place in matcher.places)
+        if (wanted.contains(place.placeId)) place,
+    ];
+  }
+
+  /// Route points for the OSM call: every ~[_osmSampleIntervalKm] along
+  /// each route, skipping the first [_skipOriginRadiusKm] (as the Google
+  /// probes do) and points of an alternative route close to one already
+  /// taken (alternatives share most of their corridor). The spacing widens
+  /// until at most [OsmPlacesService.maxRoutePoints] remain.
+  List<LatLng> _osmRoutePoints(List<RouteOption> routes, LatLng origin) {
+    var interval = _osmSampleIntervalKm;
+    while (true) {
+      final points = <LatLng>[];
+      for (final route in routes) {
+        final earlierRoutes = List<LatLng>.of(points);
+        for (final p in _resample(route.polylinePoints, interval)) {
+          if (_haversineKm(p, origin) <= _skipOriginRadiusKm) continue;
+          if (earlierRoutes.any((q) => _haversineKm(p, q) < interval / 2)) {
+            continue;
+          }
+          points.add(p);
+        }
+      }
+      if (points.length <= OsmPlacesService.maxRoutePoints) return points;
+      interval *= points.length / OsmPlacesService.maxRoutePoints * 1.05;
+    }
+  }
+
+  /// Points every [intervalKm] along [polyline] (interpolated inside long
+  /// straight stretches), plus its first and last point.
+  static List<LatLng> _resample(List<LatLng> polyline, double intervalKm) {
+    if (polyline.isEmpty) return const [];
+    final out = <LatLng>[polyline.first];
+    // Distance travelled since the last emitted point.
+    var sinceLast = 0.0;
+    for (var i = 1; i < polyline.length; i++) {
+      final a = polyline[i - 1];
+      final b = polyline[i];
+      final segment = _haversineKm(a, b);
+      if (segment <= 0) continue;
+      var at = intervalKm - sinceLast;
+      while (at <= segment) {
+        final f = at / segment;
+        out.add(LatLng(
+          a.latitude + (b.latitude - a.latitude) * f,
+          a.longitude + (b.longitude - a.longitude) * f,
+        ));
+        at += intervalKm;
+      }
+      sinceLast = segment - (at - intervalKm);
+    }
+    if (out.last != polyline.last) out.add(polyline.last);
+    return out;
+  }
+
+  /// Adds the OSM places [found], each attributed to every route within
+  /// its search radius ([attributionKm], as for Google results); a place
+  /// near none of them is dropped, and so is a duplicate row of a place
+  /// already added (the most notable row is kept). On a road trip a place
+  /// within [_skipOriginRadiusKm] of [origin] (and nearer it than
+  /// [destination]) is dropped too, as the Google probes skip that area:
+  /// the traveller knows it.
+  void _addOsmPlaces(
+    List<DiscoveredPlace> found, {
+    required List<RouteOption> routes,
+    required Map<int, double> attributionKm,
+    required Map<String, DiscoveredPlace> placeMap,
+    required _OsmMatcher matcher,
+    void Function(DiscoveredPlace place)? onPlaceDiscovered,
+    LatLng? origin,
+    LatLng? destination,
+  }) {
+    final byNotability = [...found]
+      ..sort((a, b) => (b.notability ?? 0).compareTo(a.notability ?? 0));
+    for (final place in byNotability) {
+      final point = LatLng(place.lat, place.lng);
+      if (origin != null && destination != null) {
+        final fromOrigin = _haversineKm(point, origin);
+        if (fromOrigin <= _skipOriginRadiusKm &&
+            fromOrigin < _haversineKm(point, destination)) {
+          continue;
+        }
+      }
+      final onRoute = <int>[];
+      var distance = double.infinity;
+      for (final route in routes) {
+        final d = _minDistanceToPolyline(point, route.polylinePoints);
+        if (d <= (attributionKm[route.index] ?? 0)) {
+          onRoute.add(route.index);
+          distance = min(distance, d);
+        }
+      }
+      if (onRoute.isEmpty) continue;
+      final entry =
+          place.copyWith(onRouteIndices: onRoute, distanceFromRouteKm: distance);
+      if (!matcher.add(entry)) continue;
+      placeMap[entry.placeId] = entry;
+      onPlaceDiscovered?.call(entry);
+    }
+  }
+
+  /// The probes whose stretch already has [minPlaces] OSM places. Each OSM
+  /// place counts for the nearest probe whose circle holds it, so the
+  /// stretches are the ~50 km of road between neighbouring probes.
+  Set<_Probe> _richProbes(
+    List<_Probe> probes,
+    List<DiscoveredPlace> osmPlaces, {
+    required int minPlaces,
+  }) {
+    if (probes.isEmpty || osmPlaces.isEmpty) return const {};
+    final counts = <_Probe, int>{};
+    for (final place in osmPlaces) {
+      final point = LatLng(place.lat, place.lng);
+      _Probe? nearest;
+      var best = double.infinity;
+      for (final probe in probes) {
+        final d = _haversineKm(point, probe.point);
+        if (d <= probe.radiusMeters / 1000 && d < best) {
+          nearest = probe;
+          best = d;
+        }
+      }
+      if (nearest != null) counts[nearest] = (counts[nearest] ?? 0) + 1;
+    }
+    final rich = {
+      for (final entry in counts.entries)
+        if (entry.value >= minPlaces) entry.key,
+    };
+    debugPrint(
+      '[RouteDiscovery] OSM: ${osmPlaces.length} places, '
+      '${rich.length} of ${probes.length} probes need no Google search',
+    );
+    return rich;
   }
 
   Future<RouteDiscoveryResult> _discoverRadial({
@@ -368,19 +678,62 @@ class RouteDiscoveryService {
       ];
     }
 
+    final probes = [
+      for (final p in probePoints) _Probe(p, dummyRoute, probeRadius),
+    ];
+    final attributionKm = {dummyRoute.index: clamped / 1000};
     final placeMap = <String, DiscoveredPlace>{};
+    final osmMatcher = _OsmMatcher();
+    var richProbes = const <_Probe>{};
+    var progressOffset = 0;
+    final osm = _osm;
+    if (osm != null) {
+      onProbeProgress?.call(0, 1);
+      final rows = await _osmNearbyProbes(osm, probePoints, probeRadius);
+      progressOffset = 1;
+      if (rows != null) {
+        _addOsmPlaces(
+          [for (final row in rows) row.toDiscoveredPlace()],
+          routes: [dummyRoute],
+          attributionKm: attributionKm,
+          placeMap: placeMap,
+          matcher: osmMatcher,
+          onPlaceDiscovered: isCancelled() ? null : onPlaceDiscovered,
+        );
+        richProbes = _richProbes(
+          probes,
+          _osmPlacesForVibes(osmMatcher, rows, vibeTags),
+          minPlaces: _minOsmPlacesPerRadialProbe,
+        );
+      }
+      if (isCancelled()) {
+        return RouteDiscoveryResult(
+          routes: [dummyRoute],
+          places: _rankAndBalancePlaces(
+            placeMap.values.toList(),
+            vibeTags: vibeTags,
+            origin: destination,
+            destination: destination,
+          ),
+        );
+      }
+    }
+
     final notice = await _runRequests(
       requests: _planRequests(
-        [for (final p in probePoints) _Probe(p, dummyRoute, probeRadius)],
+        probes,
         searchTypes,
         anchor: destination,
+        richProbes: richProbes,
       ),
       routes: [dummyRoute],
-      attributionKm: {dummyRoute.index: clamped / 1000},
+      attributionKm: attributionKm,
       placeMap: placeMap,
       isCancelled: isCancelled,
       onPlaceDiscovered: onPlaceDiscovered,
       onProbeProgress: onProbeProgress,
+      osmMatcher: osmMatcher,
+      progressOffset: progressOffset,
     );
 
     final places = _rankAndBalancePlaces(
@@ -402,20 +755,34 @@ class RouteDiscoveryService {
   /// [_spreadOrder] (nearest [anchor] first), so when the queue is cut at
   /// [_maxRequestsPerDiscovery] the requests that remain still cover the
   /// whole area and the destination gets every category.
+  ///
+  /// [richProbes] already have enough OSM places: they are searched only
+  /// for [_googleOnlyTypes], which the OSM table can't provide.
   List<_NearbyRequest> _planRequests(
     List<_Probe> probes,
     List<String> searchTypes, {
     required LatLng anchor,
+    Set<_Probe> richProbes = const {},
   }) {
     if (probes.isEmpty || searchTypes.isEmpty) return const [];
+    bool searches(_Probe probe, String type) =>
+        !richProbes.contains(probe) || _googleOnlyTypes.contains(type);
     final ordered = _spreadOrder(probes, anchor);
     final requests = <_NearbyRequest>[
       for (final probe in ordered)
-        _NearbyRequest(probe, searchTypes.first, isPrimary: true),
+        if (searches(probe, searchTypes.first))
+          _NearbyRequest(probe, searchTypes.first, isPrimary: true),
       for (final probe in ordered)
         for (final type in searchTypes.skip(1))
-          _NearbyRequest(probe, type, isPrimary: false),
+          if (searches(probe, type))
+            _NearbyRequest(probe, type, isPrimary: false),
     ];
+    if (richProbes.isNotEmpty) {
+      debugPrint(
+        '[RouteDiscovery] ${requests.length} Nearby Search requests left '
+        'after OSM (${probes.length} probes x ${searchTypes.length} types)',
+      );
+    }
     if (requests.length <= _maxRequestsPerDiscovery) return requests;
     debugPrint(
       '[RouteDiscovery] Nearby Search capped at $_maxRequestsPerDiscovery of '
@@ -470,7 +837,13 @@ class RouteDiscoveryService {
   ///
   /// Returns a user-facing notice when a refusal cut the search short (the
   /// proxy's message), else null. Throws [PlaceSearchUnavailableException]
-  /// when every request that ran failed (and the run was not cancelled).
+  /// when every request that ran failed (and the run was not cancelled),
+  /// unless [placeMap] already held places (from the OSM table) before the
+  /// first request: those are shown instead.
+  ///
+  /// Results that are one of [osmMatcher]'s OSM places are merged into it
+  /// (see [_processPlace]). Progress is reported after [progressOffset]
+  /// steps already done (the OSM call).
   Future<String?> _runRequests({
     required List<_NearbyRequest> requests,
     required List<RouteOption> routes,
@@ -479,8 +852,11 @@ class RouteDiscoveryService {
     required bool Function() isCancelled,
     void Function(DiscoveredPlace place)? onPlaceDiscovered,
     void Function(int done, int total)? onProbeProgress,
+    _OsmMatcher? osmMatcher,
+    int progressOffset = 0,
   }) async {
     final total = requests.length;
+    final hadPlaces = placeMap.isNotEmpty;
     var done = 0;
     var skipped = 0;
     var attempted = 0;
@@ -490,7 +866,7 @@ class RouteDiscoveryService {
     // reason; no request is started after it.
     Object? refusedError;
     ApiProxyException? refusal;
-    onProbeProgress?.call(0, total);
+    onProbeProgress?.call(progressOffset, progressOffset + total);
 
     Future<void> run(_NearbyRequest request) async {
       if (!request.isPrimary && placeMap.length >= _softTotalCap) {
@@ -514,6 +890,7 @@ class RouteDiscoveryService {
               attributionKm: attributionKm,
               placeMap: placeMap,
               onPlaceDiscovered: onPlaceDiscovered,
+              osmMatcher: osmMatcher,
             );
           }
         } catch (e) {
@@ -530,7 +907,7 @@ class RouteDiscoveryService {
       }
       if (isCancelled()) return;
       done++;
-      onProbeProgress?.call(done, total);
+      onProbeProgress?.call(progressOffset + done, progressOffset + total);
     }
 
     await _runBounded(
@@ -561,7 +938,9 @@ class RouteDiscoveryService {
       );
       // The refusal explains the failure; a network error from a request
       // that was in flight alongside it would not.
-      throw PlaceSearchUnavailableException(refusedError ?? lastError);
+      if (!hadPlaces) {
+        throw PlaceSearchUnavailableException(refusedError ?? lastError);
+      }
     }
     if (failed > 0) {
       debugPrint(
@@ -611,14 +990,19 @@ class RouteDiscoveryService {
     return keep.map((e) => e.place).toList();
   }
 
+  /// Composite score. Rating and review volume come from
+  /// [DiscoveredPlace.rankingRating] / [DiscoveredPlace.rankingReviewCount]:
+  /// Google's own, or for an OSM place its notability equivalents, so a
+  /// famous OSM sight (no Google rating) ranks with famous rated places
+  /// instead of below every rated one.
   double _placeScore(
     DiscoveredPlace place,
     List<String> vibeTags,
     LatLng origin,
     LatLng destination,
   ) {
-    final ratingNorm = ((place.rating ?? 0) / 5.0).clamp(0.0, 1.0);
-    final reviews = (place.userRatingsTotal ?? 0).toDouble();
+    final ratingNorm = (place.rankingRating / 5.0).clamp(0.0, 1.0);
+    final reviews = place.rankingReviewCount;
     final reviewsNorm = (log(1 + reviews) / log(1 + 5000)).clamp(0.0, 1.0);
     final distanceNorm = (1 - (place.distanceFromRouteKm / _distanceSoftCapKm))
         .clamp(0.0, 1.0);
@@ -676,6 +1060,10 @@ class RouteDiscoveryService {
   /// to the route whose probe found it and to every other route within that
   /// route's search radius ([attributionKm]), so skipping overlapping probes
   /// of alternative routes doesn't hide places from them.
+  ///
+  /// A result that is one of [osmMatcher]'s OSM places is merged into that
+  /// entry ([PlaceDedupe.mergeGoogleIntoOsm]) instead of being added, and is
+  /// not reported again through [onPlaceDiscovered].
   void _processPlace(
     Map<String, dynamic> place, {
     required RouteOption probeRoute,
@@ -683,9 +1071,14 @@ class RouteDiscoveryService {
     required Map<int, double> attributionKm,
     required Map<String, DiscoveredPlace> placeMap,
     void Function(DiscoveredPlace place)? onPlaceDiscovered,
+    _OsmMatcher? osmMatcher,
   }) {
     final placeId = place['place_id'] as String?;
     if (placeId == null) return;
+    // Found by an earlier probe and merged into an OSM place.
+    if (osmMatcher != null && osmMatcher.mergedGoogleIds.contains(placeId)) {
+      return;
+    }
 
     final name = place['name'] as String? ?? '';
     final types =
@@ -766,6 +1159,20 @@ class RouteDiscoveryService {
       openNow: openNow,
       priceLevel: priceLevel,
     );
+    if (osmMatcher != null) {
+      final i = osmMatcher.indexOf(
+        discovered,
+        exactNameOnly: PlaceDedupe.isNonSight(types),
+      );
+      if (i >= 0) {
+        final merged =
+            PlaceDedupe.mergeGoogleIntoOsm(osmMatcher.places[i], discovered);
+        osmMatcher.places[i] = merged;
+        osmMatcher.mergedGoogleIds.add(placeId);
+        placeMap[merged.placeId] = merged;
+        return;
+      }
+    }
     placeMap[placeId] = discovered;
     onPlaceDiscovered?.call(discovered);
   }
@@ -1016,9 +1423,38 @@ class _NearbyRequest {
   final bool isPrimary;
 }
 
+/// The OSM places of one discovery run: duplicate rows are dropped as they
+/// are added, and Google results are matched against them.
+class _OsmMatcher {
+  final places = <DiscoveredPlace>[];
+  final _keys = <DedupeKey>[];
+
+  /// Google place ids already merged into one of [places].
+  final mergedGoogleIds = <String>{};
+
+  /// Adds [place] unless it is a duplicate of one already added.
+  bool add(DiscoveredPlace place) {
+    final key = DedupeKey.of(place);
+    if (_keys.any((k) => PlaceDedupe.sameOsmPlaces(k, key))) return false;
+    places.add(place);
+    _keys.add(key);
+    return true;
+  }
+
+  /// Index in [places] of the OSM place Google result [google] is, or -1.
+  /// [exactNameOnly]: the result is food, lodging or a shop (see
+  /// [DedupeKey.exactNameOnly]).
+  int indexOf(DiscoveredPlace google, {bool exactNameOnly = false}) {
+    if (_keys.isEmpty) return -1;
+    final key = DedupeKey.of(google, exactNameOnly: exactNameOnly);
+    return _keys.indexWhere((k) => PlaceDedupe.sameOsmAndGoogle(k, key));
+  }
+}
+
 final routeDiscoveryServiceProvider = Provider<RouteDiscoveryService>((ref) {
   return RouteDiscoveryService(
     ref.watch(directionsServiceProvider),
     ref.watch(placesServiceProvider),
+    osm: ref.watch(osmPlacesServiceProvider),
   );
 });

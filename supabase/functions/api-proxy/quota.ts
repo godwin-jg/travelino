@@ -13,12 +13,40 @@ const BUCKET_LABEL: Record<Bucket, string> = {
   gemini_heavy: "AI trip planning",
   gemini_light: "AI assistant requests",
   unsplash: "destination photos",
+  ai_plans: "AI trip plans",
+};
+
+/** Buckets whose user-scope 429 has its own wording (the app's upgrade sheet keys on the bucket). */
+const USER_LIMIT_MESSAGE: Partial<Record<Bucket, string>> = {
+  ai_plans: "You've used today's AI trip plans.",
 };
 
 export const BUSY_MESSAGE = "Travelino is busy right now. Please try again later.";
 
 export function userLimitMessage(bucket: Bucket): string {
-  return `You've reached today's limit for ${BUCKET_LABEL[bucket]}. It resets at midnight UTC.`;
+  return USER_LIMIT_MESSAGE[bucket] ??
+    `You've reached today's limit for ${BUCKET_LABEL[bucket]}. It resets at midnight UTC.`;
+}
+
+/** The 429 for a refused charge: scope 'user' (this user's limit) or 'global'. */
+function quotaExceeded(
+  ctx: Ctx,
+  bucket: Bucket,
+  rawScope: string | null | undefined,
+  rawResetsAt: string | null | undefined,
+): Response {
+  const scope = rawScope === "user" ? "user" : "global";
+  let resetsAt = nextUtcMidnight(ctx.deps.now());
+  if (rawResetsAt) {
+    const parsed = new Date(rawResetsAt);
+    if (!Number.isNaN(parsed.getTime())) resetsAt = parsed;
+  }
+  return errorResponse(
+    429,
+    "quota_exceeded",
+    scope === "user" ? userLimitMessage(bucket) : BUSY_MESSAGE,
+    { bucket, scope, resets_at: resetsAt.toISOString() },
+  );
 }
 
 /**
@@ -37,19 +65,7 @@ export async function charge(ctx: Ctx, bucket: Bucket, units: number): Promise<R
     return errorResponse(503, "upstream_limited", BUSY_MESSAGE);
   }
   if (row?.allowed === true) return null;
-
-  const scope = row?.scope === "user" ? "user" : "global";
-  let resetsAt = nextUtcMidnight(ctx.deps.now());
-  if (row?.resets_at) {
-    const parsed = new Date(row.resets_at);
-    if (!Number.isNaN(parsed.getTime())) resetsAt = parsed;
-  }
-  return errorResponse(
-    429,
-    "quota_exceeded",
-    scope === "user" ? userLimitMessage(bucket) : BUSY_MESSAGE,
-    { bucket, scope, resets_at: resetsAt.toISOString() },
-  );
+  return quotaExceeded(ctx, bucket, row?.scope, row?.resets_at);
 }
 
 /**
@@ -76,4 +92,61 @@ export async function refundAfterFetchError(
 ): Promise<void> {
   if (isAbort(error) || ctx.req.signal.aborted) return;
   await refund(ctx, bucket, units);
+}
+
+// ── AI plan sessions (bucket ai_plans) ────────────────────────────────────────
+
+/** What a heavy Gemini request was charged in the ai_plans bucket. */
+export interface PlanCharge {
+  /** This request started the session (1 unit); false when it joined one. */
+  started: boolean;
+  sessionId: string | null;
+}
+
+/**
+ * Charges the caller's AI plan session (public.consume_ai_plan_quota): a heavy
+ * request starts a session (1 ai_plans unit) or joins the user's open one (0).
+ * Returns the charge, or the response to send (429 bucket ai_plans, 503 when the
+ * quota store is unreachable: fail closed).
+ */
+export async function chargePlanSession(ctx: Ctx): Promise<PlanCharge | Response> {
+  ctx.bucket = "ai_plans";
+  let row;
+  try {
+    row = await ctx.deps.consumePlanQuota(ctx.userId);
+  } catch (e) {
+    console.error(`[api-proxy] plan quota check failed: ${errorName(e)}`);
+    return errorResponse(503, "upstream_limited", BUSY_MESSAGE);
+  }
+  if (row?.allowed !== true) return quotaExceeded(ctx, "ai_plans", row?.scope, row?.resets_at);
+  return {
+    started: row.units === 1,
+    sessionId: typeof row.session_id === "string" ? row.session_id : null,
+  };
+}
+
+/**
+ * Gives back the session [plan] started when its request served nothing
+ * (gemini_heavy refused it, or Gemini answered 5xx / the connection failed). The
+ * database refunds only while nothing has joined the session. Awaited rather than
+ * run after the response: the app retries at once, and the retry must find the
+ * session closed (it then starts, and pays for, its own). Never rejects.
+ */
+export async function refundPlanSession(ctx: Ctx, plan: PlanCharge | null): Promise<void> {
+  if (!plan?.started || !plan.sessionId) return;
+  try {
+    await ctx.deps.refundPlanQuota(ctx.userId, plan.sessionId);
+  } catch (e) {
+    console.error(`[api-proxy] plan refund failed: ${errorName(e)}`);
+  }
+}
+
+/** [refundAfterFetchError]'s rule for the plan session: connection failures only. */
+export async function refundPlanSessionAfterFetchError(
+  ctx: Ctx,
+  plan: PlanCharge | null,
+  error: unknown,
+): Promise<void> {
+  if (isAbort(error) || ctx.req.signal.aborted) return;
+  await refundPlanSession(ctx, plan);
 }

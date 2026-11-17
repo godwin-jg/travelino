@@ -17,6 +17,7 @@ import 'package:travelino/features/plans/data/plan_template.dart';
 import 'package:travelino/features/plans/presentation/providers/plan_template_providers.dart';
 import 'package:travelino/features/plans/presentation/widgets/plan_reviews_section.dart';
 import 'package:travelino/features/plans/presentation/widgets/rating_stars.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 
 /// Read-only preview of a curated plan. Renders from the template's cached
 /// `ai_itinerary` and offers a single "Use this plan" CTA that clones it into
@@ -356,6 +357,12 @@ class _PlanTemplateDetailScreenState
               ],
             ),
           ),
+          // Licence credit for a Wikimedia Commons cover photo, below the
+          // action buttons so it never covers the title.
+          if (PhotoCreditLabel.forImageUrl(template.coverImageUrl,
+                  onPhoto: true)
+              case final credit?)
+            Positioned(top: topPad + 56, right: 12, child: credit),
           Positioned(
             left: 20,
             right: 20,

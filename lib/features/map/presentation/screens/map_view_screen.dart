@@ -26,6 +26,7 @@ import 'package:travelino/features/map/presentation/widgets/route_summary_card.d
 import 'package:travelino/features/map/presentation/widgets/stop_info_card.dart';
 import 'package:travelino/features/map/presentation/utils/custom_marker_painter.dart';
 import 'package:travelino/features/navigation/data/stop_visits_repository.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/core/constants/map_styles.dart';
 import 'package:travelino/core/ui/widgets/app_toast.dart';
@@ -1423,10 +1424,13 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
           stopsResult.fold<int>(-1, (m, s) => math.max(m, s.orderIndex)) + 1;
 
       // Key-less canonical URLs (safe to store). The first one is the URL the
-      // Nearby list showed, so it's already in the image cache.
+      // Nearby list showed, so it's already in the image cache. An OSM
+      // place stores its Commons photo (no Google cost) and its `osm:` id.
+      final isOsm = OsmPlaceMaps.isOsm(place);
+      final osmImage = isOsm ? OsmPlaceMaps.imageUrl(place) : null;
       final photos = place['photos'] as List?;
-      final photoUrls = <String>[];
-      if (photos != null) {
+      final photoUrls = <String>[?osmImage];
+      if (photos != null && photoUrls.isEmpty) {
         for (final photo in photos.take(3)) {
           final photoRef = (photo as Map?)?['photo_reference'] as String?;
           if (photoRef != null) {
@@ -1445,7 +1449,8 @@ class _MapViewScreenState extends ConsumerState<MapViewScreen> {
         name: name,
         lat: lat,
         lng: lng,
-        category: _extractCategory(place),
+        category:
+            isOsm ? OsmPlaceMaps.stopCategory(place) : _extractCategory(place),
         entryFee: 0,
         vibeTags: const [],
         isHiddenGem: false,

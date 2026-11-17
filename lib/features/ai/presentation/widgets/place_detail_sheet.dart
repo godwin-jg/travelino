@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+import 'package:travelino/core/services/osm_places_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
-import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/shared/models/stop.dart';
+import 'package:travelino/shared/widgets/osm_attribution.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PlaceDetailSheet extends ConsumerStatefulWidget {
@@ -36,9 +37,11 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
       '${PlaceFields.withHours},website,formatted_phone_number';
 
   Future<void> _loadDetails() async {
-    // The user's own stops without a Google id can't be looked up; render
-    // what is already in hand instead of a request that always fails.
-    if (!isGooglePlaceId(widget.place.placeId)) {
+    // OSM places (description, Wikipedia, Commons photo already in hand) and
+    // the user's own stops without a Google id are never looked up on
+    // Google: render what is in hand instead of a billed request.
+    if (widget.place.isOsm ||
+        !PlacesService.isGooglePlaceId(widget.place.placeId)) {
       setState(() {
         _details = const <String, dynamic>{};
         _loading = false;
@@ -170,9 +173,12 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
 
   /// Gallery photos (max 4) as canonical URLs, so they reuse the cached
   /// Discover card download and the Landmark Q&A header (each distinct URL
-  /// would be a separately billed Place Photo request).
+  /// would be a separately billed Place Photo request). An OSM place shows
+  /// its Commons photo (free) and is never sent to Place Photo.
   List<String> _photoUrls() {
     final place = widget.place;
+    final direct = place.imageUrl;
+    if (direct != null && direct.isNotEmpty) return [direct];
     final d = _details ?? const <String, dynamic>{};
     final placesService = ref.read(placesServiceProvider);
     final photos = (d['photos'] as List?)?.whereType<Map>() ?? const <Map>[];
@@ -217,8 +223,11 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     final openingHours = _openingHours();
     final website = d['website'] as String?;
     final phone = d['formatted_phone_number'] as String?;
+    // A plain Maps URL (free) unless Details gave the place's own Maps link.
     final mapsUrl = d['url'] as String? ??
-        'https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}';
+        OsmLinks.googleMapsUri(lat: place.lat, lng: place.lng).toString();
+    final credit = place.photoCredit;
+    final description = place.description;
 
     final bottomPadding = MediaQuery.of(context).padding.bottom + 16;
     return SingleChildScrollView(
@@ -230,7 +239,22 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
           const SizedBox(height: 16),
           if (photoUrls.isNotEmpty) ...[
             _buildPhotoGallery(theme, colorScheme, photoUrls),
-            const SizedBox(height: 20),
+            if (credit != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 4),
+                child: PhotoCreditLabel(credit: credit, maxLines: 2),
+              ),
+            const SizedBox(height: 16),
+          ],
+          if (description != null && description.isNotEmpty) ...[
+            Text(
+              _capitalized(description),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurface,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
           if (address != null && address.isNotEmpty)
             _infoRow(theme, colorScheme, Icons.location_on_outlined, address, maxLines: 2),
@@ -248,12 +272,24 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
           ],
           const SizedBox(height: 16),
           _buildActionRow(theme, colorScheme, place.name, mapsUrl),
+          // Shows OSM-derived data: ODbL credit.
+          if (place.isOsm)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: OsmAttribution(),
+            ),
         ],
       ),
     );
   }
 
+  /// Wikidata descriptions are lower-case ("palace in Mysore, India").
+  static String _capitalized(String text) =>
+      text.isEmpty ? text : '${text[0].toUpperCase()}${text.substring(1)}';
+
   Widget _buildHeader(ThemeData theme, ColorScheme colorScheme, DiscoveredPlace place) {
+    final localName = place.localName;
+    final kindLabel = place.isOsm ? OsmCategories.kindLabel(place.kind) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -261,9 +297,25 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(
-                place.name,
-                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    place.name,
+                    style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  // The local-language name under the English one.
+                  if (localName != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        localName,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             if (place.isMustVisit)
@@ -292,7 +344,9 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
           children: [
             if (place.category != null)
               Chip(
-                label: Text(place.displayCategory),
+                label: Text(kindLabel == null
+                    ? place.displayCategory
+                    : '$kindLabel · ${place.displayCategory}'),
                 avatar: Icon(Icons.category_rounded, size: 14, color: colorScheme.primary),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
@@ -448,7 +502,16 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => _openWikipedia(placeName),
+                // An OSM place links its own article; others search for it.
+                onPressed: () {
+                  final article =
+                      OsmLinks.wikipediaUri(widget.place.wikipedia);
+                  if (article != null) {
+                    _openUrl(article.toString());
+                  } else {
+                    _openWikipedia(placeName);
+                  }
+                },
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -487,7 +550,11 @@ class _PlaceDetailSheetState extends ConsumerState<PlaceDetailSheet> {
     final stop = Stop(
       id: place.placeId,
       tripId: '',
-      placeId: isGooglePlaceId(place.placeId) ? place.placeId : null,
+      // Google ids and `osm:` ids are real place ids (PlacesService never
+      // sends the latter to Google); local stop keys are not.
+      placeId: place.isOsm || PlacesService.isGooglePlaceId(place.placeId)
+          ? place.placeId
+          : null,
       name: place.name,
       lat: place.lat,
       lng: place.lng,
