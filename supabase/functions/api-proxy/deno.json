@@ -1,0 +1,14 @@
+{
+  "imports": {
+    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2.118.0",
+    "@std/assert": "jsr:@std/assert@1.0.13"
+  },
+  "lock": false,
+  "tasks": {
+    "check": "deno check index.ts handler.ts deps.ts routes/*.ts *_test.ts",
+    "test": "deno test --allow-env --allow-net=127.0.0.1"
+  },
+  "fmt": {
+    "lineWidth": 100
+  }
+}

@@ -1,18 +1,23 @@
+import 'dart:convert';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:http/http.dart' as http;
+
+import 'api_proxy.dart';
 
 /// Helpers for Google Place Photo URLs.
 ///
 /// Photo URLs are stored and passed around **without** the API key
-/// (`.../maps/api/place/photo?maxwidth=..&photo_reference=..`). The key is
-/// appended only at download time by [KeyInjectingFileService], so:
-///  - the key is never written to the database (where every user could read it),
+/// (`.../maps/api/place/photo?maxwidth=..&photo_reference=..`). They are
+/// resolved only at download time by [KeyInjectingFileService] (through the
+/// API proxy, or with the key in debug direct mode), so:
+///  - no key is ever written to the database (where every user could read it),
 ///  - rotating the key does not break any stored URL,
-///  - the image cache key is stable across key rotations.
+///  - the image cache key is stable across key rotations and modes.
 ///
 /// Legacy rows that still contain `&key=...` keep working: the stale key is
-/// stripped and replaced with the current one at download time.
+/// stripped at download time.
 class PlacePhotoUrls {
   PlacePhotoUrls._();
 
@@ -83,38 +88,120 @@ class PlacePhotoUrls {
   }
 }
 
-/// File service that injects the Maps API key into Place Photo URLs just
-/// before the network request, and keeps Place Photos valid in the cache for
-/// [AppImageCacheManager.placePhotoMaxAge]. Every other URL passes through
-/// untouched.
+/// File service that downloads Place Photos and keeps them valid in the
+/// cache for [AppImageCacheManager.placePhotoMaxAge]. Every other URL passes
+/// through to the delegate untouched.
+///
+/// Proxy mode (always in release): a Place Photo is fetched in two steps.
+///  1. `GET <proxy>/maps/place/photo?maxwidth=800&photo_reference=..` with
+///     the user's auth headers; the proxy answers `{"url": ...}`, the target
+///     of Google's 302 (Google's key stays on the server).
+///  2. The image bytes are fetched from that URL through the delegate,
+///     WITHOUT the auth headers (it is Google's image host, not ours).
+/// Direct mode (debug, `API_MODE=direct`): the Maps key from `.env.direct` is
+/// added to the Place Photo URL just before the request.
+///
+/// The cache key is always the canonical key-less Place Photo URL the
+/// caller asked for, whatever the mode.
 ///
 /// Why the validity override: a Place Photo request is a 302 to
-/// lh3.googleusercontent.com, and the HTTP client follows it, so the cache
+/// lh3.googleusercontent.com, and the image comes from there, so the cache
 /// would take its expiry from that host's `Cache-Control: max-age=86400`.
 /// The cache manager re-downloads an expired entry on its next display, and
 /// that re-download is a new, billed Place Photo request (even when the
 /// redirect target answers 304). The bytes behind a photo reference never
 /// change, so re-checking them daily is pure cost.
 class KeyInjectingFileService extends FileService {
-  /// [delegate] performs the request; defaults to an [HttpFileService].
-  KeyInjectingFileService({FileService? delegate})
-      : _delegate = delegate ?? HttpFileService();
+  /// [delegate] performs the image request; defaults to an
+  /// [HttpFileService]. [proxyClient] performs step 1 in proxy mode.
+  KeyInjectingFileService({FileService? delegate, http.Client? proxyClient})
+      : _delegate = delegate ?? HttpFileService(),
+        _proxyClient = proxyClient;
 
   final FileService _delegate;
+  final http.Client? _proxyClient;
+
+  static http.Client? _sharedProxyClient;
+  http.Client get _client =>
+      _proxyClient ?? (_sharedProxyClient ??= http.Client());
 
   @override
   Future<FileServiceResponse> get(String url,
       {Map<String, String>? headers}) async {
-    final key = dotenv.isInitialized
-        ? (dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '')
-        : '';
+    if (!PlacePhotoUrls.isPlacePhoto(url)) {
+      return _delegate.get(url, headers: headers);
+    }
+    if (ApiProxy.enabled) return _getViaProxy(url, headers);
+
     final response = await _delegate.get(
-      PlacePhotoUrls.withKey(url, key),
+      PlacePhotoUrls.withKey(url, ApiProxy.directKey('GOOGLE_MAPS_API_KEY')),
       headers: headers,
     );
-    if (!PlacePhotoUrls.isPlacePhoto(url)) return response;
     return _PlacePhotoResponse(response, receivedAt: DateTime.now());
   }
+
+  /// The proxy request for a stored Place Photo [url] (any legacy form).
+  static Uri proxyPhotoUri(String url) {
+    final canonical = Uri.parse(PlacePhotoUrls.canonicalize(url));
+    final params = Map<String, String>.from(canonical.queryParameters)
+      ..remove('key');
+    return Uri.parse(ApiProxy.url('maps/place/photo'))
+        .replace(queryParameters: params);
+  }
+
+  Future<FileServiceResponse> _getViaProxy(
+    String url,
+    Map<String, String>? headers,
+  ) async {
+    final resolved = await _client.get(
+      proxyPhotoUri(url),
+      headers: await ApiProxy.authHeaders(),
+    );
+    if (resolved.statusCode != 200) {
+      // The cache manager turns this into HttpExceptionWithStatus (404 =
+      // the photo is gone, 429 = quota) without caching anything.
+      return _StatusOnlyResponse(resolved.statusCode);
+    }
+    final imageUrl = _imageUrlFrom(resolved.bodyBytes);
+    if (imageUrl == null) return const _StatusOnlyResponse(502);
+
+    // [headers] are the cache's own (e.g. If-None-Match for the image);
+    // the proxy's auth headers are never sent to the image host.
+    final response = await _delegate.get(imageUrl, headers: headers);
+    return _PlacePhotoResponse(response, receivedAt: DateTime.now());
+  }
+
+  static String? _imageUrlFrom(List<int> body) {
+    try {
+      final decoded = jsonDecode(utf8.decode(body));
+      final value = decoded is Map ? decoded['url']?.toString() : null;
+      final uri = value == null ? null : Uri.tryParse(value);
+      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+        return null;
+      }
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// A failed proxy step: no content, never cached.
+class _StatusOnlyResponse implements FileServiceResponse {
+  const _StatusOnlyResponse(this.statusCode);
+
+  @override
+  final int statusCode;
+  @override
+  Stream<List<int>> get content => const Stream.empty();
+  @override
+  int? get contentLength => 0;
+  @override
+  DateTime get validTill => DateTime.now();
+  @override
+  String? get eTag => null;
+  @override
+  String get fileExtension => '';
 }
 
 /// A Place Photo response whose [validTill] is a fixed
@@ -145,7 +232,7 @@ class _PlacePhotoResponse implements FileServiceResponse {
 /// App-wide on-disk image cache. Installed as
 /// [CachedNetworkImageProvider.defaultCacheManager] in `main()` so every
 /// `CachedNetworkImage` / `CachedNetworkImageProvider` without an explicit
-/// cache manager uses it (and gets key injection for Place Photos).
+/// cache manager uses it (and gets Place Photos through the proxy).
 class AppImageCacheManager {
   AppImageCacheManager._();
 

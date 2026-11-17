@@ -1,5 +1,4 @@
 // ignore_for_file: avoid_print
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travelino/core/services/unsplash_service.dart';
 
@@ -41,15 +40,17 @@ void main() {
   });
 
   group('UnsplashService Live Test', () {
-    setUpAll(loadLiveEnv);
+    setUpAll(() {
+      // Calls Unsplash directly with the .env.direct key (debug-only direct
+      // mode); the proxy path needs a signed-in Supabase session.
+      loadLiveEnv(directMode: true);
+    });
 
     test('fetches a random photo URL for a given query', () async {
       final service = UnsplashService();
 
-      // Ensure the key is loaded
-      final key = dotenv.env['UNSPLASH_ACCESS_KEY'];
-      expect(key, isNotNull, reason: 'UNSPLASH_ACCESS_KEY must be defined in .env');
-      expect(key, isNotEmpty, reason: 'UNSPLASH_ACCESS_KEY must not be empty');
+      // Ensure the key is loaded (fails with a clear message otherwise).
+      requireLiveEnv('UNSPLASH_ACCESS_KEY');
 
       final url = await service.getRandomPhotoUrl(query: 'Paris');
       print('Fetched URL: $url');

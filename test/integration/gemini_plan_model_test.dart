@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:travelino/core/services/api_proxy.dart';
 import 'package:travelino/core/services/gemini_service.dart';
 
 import '../support/live_tests.dart';
@@ -22,7 +22,7 @@ String _extractJson(String text) {
 /// Real API test for the plan generation model. Run with:
 ///   RUN_LIVE_TESTS=1 flutter test test/integration/gemini_plan_model_test.dart
 ///
-/// Requires .env with GEMINI_API_KEY set; fails with a clear message when the
+/// Requires .env, and .env.direct with GEMINI_API_KEY set; fails with a clear message when the
 /// file or the key is missing.
 void main() {
   late String apiKey;
@@ -32,7 +32,8 @@ void main() {
     if (!runLiveTests) return;
     loadLiveEnv();
     apiKey = requireLiveEnv('GEMINI_API_KEY');
-    modelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
+    final plan = ApiProxy.directSetting('MODEL_PLAN');
+    modelId = plan.isEmpty ? kDefaultPlanModel : plan;
   });
 
   test('plan model responds to a minimal streaming request', () async {

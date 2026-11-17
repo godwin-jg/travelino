@@ -1,10 +1,10 @@
 // coverage:ignore-file
 
 import 'package:dio/dio.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_polyline_points/flutter_polyline_points.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:travelino/core/services/api_proxy.dart';
 
 class RouteInfo {
   const RouteInfo({
@@ -60,18 +60,43 @@ class ZeroResultsException implements Exception {
   String toString() => 'ZeroResultsException';
 }
 
+/// Directions and Distance Matrix (legacy web services), through the API
+/// proxy; Google directly with the `.env.direct` key in debug direct mode.
 class DirectionsService {
   DirectionsService({Dio? dio})
-      : _dio = dio ?? Dio(),
-        _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
+      : _dio = ApiProxyInterceptor.install(
+          dio ?? Dio(),
+          ApiProxyInterceptor.maps,
+        );
 
   final Dio _dio;
-  final String _apiKey;
   final _polylinePoints = PolylinePoints();
 
-  static const _baseUrl = 'https://maps.googleapis.com/maps/api/directions/json';
-  static const _distanceMatrixBaseUrl =
-      'https://maps.googleapis.com/maps/api/distancematrix/json';
+  static String get _baseUrl => ApiProxy.enabled
+      ? ApiProxy.url('maps/directions/json')
+      : 'https://maps.googleapis.com/maps/api/directions/json';
+  static String get _distanceMatrixBaseUrl => ApiProxy.enabled
+      ? ApiProxy.url('maps/distancematrix/json')
+      : 'https://maps.googleapis.com/maps/api/distancematrix/json';
+
+  /// GET [url]. The proxy's own refusals (daily quota, signed out) become
+  /// an `Exception` with its user-facing message, like the other routing
+  /// failures; anything else is rethrown unchanged.
+  Future<Response<Map<String, dynamic>>> _get(
+    String url,
+    Map<String, dynamic> query,
+  ) async {
+    try {
+      return await _dio.get<Map<String, dynamic>>(
+        url,
+        queryParameters: query,
+      );
+    } on DioException catch (e) {
+      final proxyError = ApiProxy.errorFrom(e);
+      if (proxyError != null) throw Exception(proxyError.message);
+      rethrow;
+    }
+  }
 
   // Cache directions / matrix results for 1 hour. Insertion-ordered, so the
   // oldest entries are evicted first once the cap is reached.
@@ -184,10 +209,7 @@ class DirectionsService {
   Future<DirectionsResult> _requestDirections(
     Map<String, dynamic> query,
   ) async {
-    final response = await _dio.get<Map<String, dynamic>>(
-      _baseUrl,
-      queryParameters: {...query, 'key': _apiKey},
-    );
+    final response = await _get(_baseUrl, query);
 
     final data = response.data;
     if (data == null) {
@@ -298,13 +320,9 @@ class DirectionsService {
           destinations.map((d) => '${d.latitude},${d.longitude}').join('|'),
       'mode': 'driving',
       'units': 'metric',
-      'key': _apiKey,
     };
 
-    final response = await _dio.get<Map<String, dynamic>>(
-      _distanceMatrixBaseUrl,
-      queryParameters: params,
-    );
+    final response = await _get(_distanceMatrixBaseUrl, params);
     final data = response.data;
     if (data == null) {
       throw Exception('Empty response from Distance Matrix API');

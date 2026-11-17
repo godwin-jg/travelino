@@ -5,16 +5,30 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:http/http.dart' as http;
+
+import 'api_proxy.dart';
 
 class GeminiException implements Exception {
   GeminiException(
     this.message, {
     this.isTimeout = false,
     this.isTruncated = false,
+    this.isQuotaExceeded = false,
+    this.isProxyRefusal = false,
   });
+
+  /// An error the API proxy reported ([ApiProxyException]): its user-facing
+  /// message. Everything but an upstream failure (`upstream_error`) is a
+  /// refusal that no retry can get past.
+  factory GeminiException.fromProxy(ApiProxyException e) => GeminiException(
+        e.message,
+        isQuotaExceeded: e is ApiQuotaExceededException,
+        isProxyRefusal: !e.isTransient,
+      );
+
   final String message;
 
   /// The request was abandoned client-side after a timeout. The server may
@@ -24,6 +38,16 @@ class GeminiException implements Exception {
 
   /// The model stopped at maxOutputTokens: the output is incomplete.
   final bool isTruncated;
+
+  /// The API proxy's daily AI quota is used up. Any retry (another model,
+  /// the non-streaming fallback) hits the same quota, so callers must not
+  /// retry; [message] says when it resets.
+  final bool isQuotaExceeded;
+
+  /// The API proxy refused the request (daily quota, signed out, quota store
+  /// or server key unavailable, invalid request). Retrying cannot succeed,
+  /// so callers must not.
+  final bool isProxyRefusal;
 
   // Plain message: UI surfaces show `error.toString()` directly.
   @override
@@ -49,6 +73,19 @@ const String kDefaultPlanBackupModel = 'gemini-2.5-flash-lite';
 /// break when a preview model is retired.
 const String kDefaultWorkhorseModel = 'gemini-2.5-flash';
 
+/// Logical model names the API proxy maps to real model ids (function
+/// secrets AI_MODEL_PLAN, AI_MODEL_PLAN_BACKUP, AI_MODEL_EXPERT,
+/// AI_MODEL_WORKHORSE, AI_MODEL_BUDGET), so ids change without an app update.
+const String kProxyPlanModel = 'plan';
+const String kProxyPlanBackupModel = 'plan_backup';
+const String kProxyExpertModel = 'expert';
+const String kProxyWorkhorseModel = 'workhorse';
+const String kProxyBudgetModel = 'budget';
+
+/// API key handed to the SDK in proxy mode. Never sent:
+/// [ProxyGenerativeHttpClient] removes the header and adds the user's auth.
+const String kProxyPlaceholderApiKey = 'proxy';
+
 /// Shown when one plan generation (all attempts together) ran past the
 /// caller's deadline.
 const String kPlanDeadlineMessage =
@@ -73,24 +110,33 @@ class GeminiService {
     required this.planBackupModelId,
     GenerativeModel? plan,
     GenerativeModel? planBackup,
+    this.viaProxy = false,
   }) : plan = plan ?? workhorse,
        planBackup = planBackup ?? plan ?? workhorse;
 
+  /// Proxy mode (always in release builds), else direct mode with the key
+  /// and model ids from `.env.direct` (debug builds run with
+  /// `--dart-define-from-file=.env.direct` and `API_MODE=direct`).
   factory GeminiService.fromEnv() {
-    final apiKey = dotenv.env['GEMINI_API_KEY'] ?? '';
-    final planModelId = dotenv.env['MODEL_PLAN'] ?? kDefaultPlanModel;
+    if (ApiProxy.enabled) return GeminiService.proxied();
+    String setting(String name, String fallback) {
+      final value = ApiProxy.directSetting(name);
+      return value.isEmpty ? fallback : value;
+    }
+
+    final apiKey = ApiProxy.directKey('GEMINI_API_KEY');
+    final planModelId = setting('MODEL_PLAN', kDefaultPlanModel);
     final planBackupModelId =
-        dotenv.env['MODEL_PLAN_BACKUP'] ?? kDefaultPlanBackupModel;
-    final workhorseModel =
-        dotenv.env['MODEL_WORKHORSE'] ?? kDefaultWorkhorseModel;
+        setting('MODEL_PLAN_BACKUP', kDefaultPlanBackupModel);
+    final workhorseModel = setting('MODEL_WORKHORSE', kDefaultWorkhorseModel);
     return GeminiService(
       expert: GenerativeModel(
-        model: dotenv.env['MODEL_EXPERT'] ?? planModelId,
+        model: setting('MODEL_EXPERT', planModelId),
         apiKey: apiKey,
       ),
       workhorse: GenerativeModel(model: workhorseModel, apiKey: apiKey),
       budget: GenerativeModel(
-        model: dotenv.env['MODEL_BUDGET'] ?? planBackupModelId,
+        model: setting('MODEL_BUDGET', planBackupModelId),
         apiKey: apiKey,
       ),
       planModelId: planModelId,
@@ -99,6 +145,40 @@ class GeminiService {
       planBackup: GenerativeModel(model: planBackupModelId, apiKey: apiKey),
     );
   }
+
+  /// Every model goes through the API proxy under its logical name (the
+  /// proxy picks the real model id and holds the key). [httpClient]
+  /// defaults to a [ProxyGenerativeHttpClient] shared by all models.
+  factory GeminiService.proxied({http.Client? httpClient}) {
+    final client = httpClient ?? ProxyGenerativeHttpClient();
+    GenerativeModel model(String name) => GenerativeModel(
+          model: name,
+          apiKey: kProxyPlaceholderApiKey,
+          httpClient: client,
+        );
+    return GeminiService(
+      expert: model(kProxyExpertModel),
+      workhorse: model(kProxyWorkhorseModel),
+      budget: model(kProxyBudgetModel),
+      planModelId: kProxyPlanModel,
+      planBackupModelId: kProxyPlanBackupModel,
+      plan: model(kProxyPlanModel),
+      planBackup: model(kProxyPlanBackupModel),
+      viaProxy: true,
+    );
+  }
+
+  /// Requests go through the API proxy: each request is bounded by the Edge
+  /// Function limits ([ApiProxy.maxStreamDuration], and
+  /// [ApiProxy.maxResponseStart] for a non-streaming plan).
+  final bool viaProxy;
+
+  /// The overall limit for one plan generation whose direct-mode limit is
+  /// [deadline]: through the proxy at most AI_PROXY_MAX_STREAM_SECONDS
+  /// (default 140 s, under the Free plan's 150 s wall clock; 380 on a paid
+  /// plan), so the stream ends before the Edge Function is stopped.
+  Duration planDeadline(Duration deadline) =>
+      viaProxy ? ApiProxy.capPlanDeadline(deadline) : deadline;
 
   final GenerativeModel expert;
   final GenerativeModel workhorse;
@@ -238,6 +318,8 @@ class GeminiService {
       final candidate = candidates[attempt % candidates.length];
       final canRetry = attempt < _planRetryDelays.length;
       _throwIfPastDeadline(deadline, margin: _minPlanAttemptTime);
+      // One proxied request must end within the Edge Function wall clock.
+      final requestDeadline = _requestDeadline(deadline);
       debugPrint('[Gemini] $label using model=${candidate.id}');
 
       final chunks = StreamIterator(
@@ -258,7 +340,7 @@ class GeminiService {
         while (await chunks.moveNext().timeout(
           _capToDeadline(
             emittedAnyChunk ? _streamIdleTimeout : firstChunkTimeout,
-            deadline,
+            requestDeadline,
           ),
         )) {
           final chunk = chunks.current;
@@ -274,6 +356,15 @@ class GeminiService {
         return;
       } on GeminiException {
         rethrow;
+      } on ApiProxyException catch (e) {
+        // A refusal (quota, signed out, quota store or key unavailable)
+        // hits the backup model too; only an upstream failure is retried.
+        if (!e.isTransient || emittedAnyChunk || !canRetry) {
+          throw GeminiException.fromProxy(e);
+        }
+        debugPrint(
+          '[Gemini] $label model=${candidate.id} proxy upstream error before first chunk',
+        );
       } on TimeoutException {
         _throwIfPastDeadline(deadline);
         if (emittedAnyChunk || timedOut || !canRetry) {
@@ -351,14 +442,28 @@ class GeminiService {
       e.message.startsWith('Unhandled format for Content');
 
   /// Dropped connections, socket/DNS and TLS failures: worth another attempt
-  /// when nothing was received yet. package:http's ClientException (it wraps
-  /// e.g. "Connection closed before full header was received") is matched by
-  /// its message, since `http` is not a direct dependency.
+  /// when nothing was received yet. package:http's ClientException wraps
+  /// e.g. "Connection closed before full header was received".
   static bool _isTransientNetworkError(Object e) =>
       e is SocketException ||
       e is HttpException ||
       e is TlsException ||
-      e.toString().startsWith('ClientException');
+      e is http.ClientException;
+
+  /// [deadline], or in proxy mode no later than [ApiProxy.maxStreamDuration]
+  /// from now: the Edge Function ends a request at its wall clock.
+  DateTime? _requestDeadline(DateTime? deadline) {
+    if (!viaProxy) return deadline;
+    final cap = DateTime.now().add(ApiProxy.maxStreamDuration);
+    return deadline == null || cap.isBefore(deadline) ? cap : deadline;
+  }
+
+  /// A non-streaming response only starts once generation is done; through
+  /// the proxy it must start within [ApiProxy.maxResponseStart].
+  Duration _unstreamedTimeout(Duration timeout) =>
+      viaProxy && timeout > ApiProxy.maxResponseStart
+          ? ApiProxy.maxResponseStart
+          : timeout;
 
   /// [timeout], shortened so it ends no later than [deadline].
   static Duration _capToDeadline(Duration timeout, DateTime? deadline) {
@@ -969,6 +1074,7 @@ class GeminiService {
       final candidate = candidates[attempt % candidates.length];
       final canRetry = attempt < retries;
       _throwIfPastDeadline(deadline, margin: _minPlanAttemptTime);
+      final requestDeadline = _requestDeadline(deadline);
       debugPrint('[Gemini] generatePlan using model=${candidate.id}');
       try {
         final stopwatch = Stopwatch()..start();
@@ -984,7 +1090,10 @@ class GeminiService {
               ),
             )
             .timeout(
-              _capToDeadline(_planResponseTimeout(tokenLimit), deadline),
+              _capToDeadline(
+                _unstreamedTimeout(_planResponseTimeout(tokenLimit)),
+                requestDeadline,
+              ),
             );
         stopwatch.stop();
         debugPrint(
@@ -1014,6 +1123,12 @@ class GeminiService {
         return result;
       } on GeminiException {
         rethrow;
+      } on ApiProxyException catch (e) {
+        // Same as the stream: only an upstream failure is worth a retry.
+        if (!e.isTransient || !canRetry) throw GeminiException.fromProxy(e);
+        debugPrint(
+          '[Gemini] generatePlan model=${candidate.id} proxy upstream error',
+        );
       } on TimeoutException {
         _throwIfPastDeadline(deadline);
         if (timedOut || !canRetry) {
@@ -1194,6 +1309,8 @@ class GeminiService {
           .whereType<Map>()
           .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
           .toList();
+    } on ApiProxyException catch (e) {
+      throw GeminiException.fromProxy(e);
     } on TimeoutException {
       throw GeminiException('Vibe matching timed out. Please try again.');
     } on GenerativeAIException catch (e) {
@@ -1237,6 +1354,8 @@ class GeminiService {
         visibleTokens: 1024,
       );
       return answer.text;
+    } on ApiProxyException catch (e) {
+      throw GeminiException.fromProxy(e);
     } on TimeoutException {
       throw GeminiException('Reroute suggestion timed out. Please try again.');
     } catch (e) {
@@ -1273,6 +1392,8 @@ class GeminiService {
       );
       if (answer.complete) _putCache(key, answer.text);
       return answer.text;
+    } on ApiProxyException catch (e) {
+      throw GeminiException.fromProxy(e);
     } on TimeoutException {
       throw GeminiException('Journal summary timed out. Please try again.');
     } catch (e) {
@@ -1317,6 +1438,8 @@ class GeminiService {
       );
       if (answer.complete) _putCache(key, answer.text);
       return answer.text;
+    } on ApiProxyException catch (e) {
+      throw GeminiException.fromProxy(e);
     } on TimeoutException {
       throw GeminiException('Landmark Q&A timed out. Please try again.');
     } catch (e) {
@@ -1422,6 +1545,11 @@ class GeminiService {
             .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
             .take(n)
             .toList();
+      } on ApiProxyException catch (e) {
+        if (!e.isTransient || attempt >= _planRetryDelays.length) {
+          throw GeminiException.fromProxy(e);
+        }
+        await Future.delayed(_planRetryDelays[attempt]);
       } on TimeoutException {
         // Not retried: the abandoned request is still billed, and the caller
         // gives up after 30 s anyway.

@@ -214,10 +214,17 @@ class RouteDiscoveryResult {
   const RouteDiscoveryResult({
     required this.routes,
     required this.places,
+    this.notice,
   });
 
   final List<RouteOption> routes;
   final List<DiscoveredPlace> places;
+
+  /// User-facing note when the search was cut short, e.g. the daily
+  /// place-search limit was reached part-way (the API proxy's message), so
+  /// fewer places than usual came back. Null for a complete search. Only
+  /// describes the run that produced it, so it is not serialized.
+  final String? notice;
 
   factory RouteDiscoveryResult.fromJson(Map<String, dynamic> json) {
     return RouteDiscoveryResult(

@@ -18,7 +18,8 @@
 // that comes back into the list is re-published. 'flagged'/'rejected' are
 // moderator decisions and are never changed by a reseed.
 //
-// Requires GEMINI_API_KEY in the project's .env file.
+// Requires GEMINI_API_KEY in the environment or in .env.direct (not in .env,
+// which is bundled into the app).
 
 // ignore_for_file: avoid_print
 
@@ -551,24 +552,43 @@ Future<void> main(List<String> args) async {
 Future<void> _generate(List<String> args) async {
   final dryRun = args.contains('--dry-run');
 
-  // Load GEMINI_API_KEY from .env
-  final envFile = File('.env');
-  if (!envFile.existsSync()) {
-    stderr.writeln('ERROR: .env file not found. Run from the project root.');
-    exit(1);
-  }
-  final envLines = envFile.readAsLinesSync();
+  // Keys come from the environment, then `.env.direct` (git-ignored, never
+  // bundled into the app). The app's `.env` is an app asset and must not hold
+  // them any more; it is read last only so an old setup still works, with a
+  // warning.
   final envMap = <String, String>{};
-  for (final line in envLines) {
-    final trimmed = line.trim();
-    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
-    final idx = trimmed.indexOf('=');
-    if (idx < 0) continue;
-    envMap[trimmed.substring(0, idx).trim()] = trimmed.substring(idx + 1).trim();
+  void readEnvFile(String path) {
+    final file = File(path);
+    if (!file.existsSync()) return;
+    for (final line in file.readAsLinesSync()) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+      final idx = trimmed.indexOf('=');
+      if (idx < 0) continue;
+      final name = trimmed.substring(0, idx).trim();
+      final value = trimmed.substring(idx + 1).trim();
+      if (value.isNotEmpty) envMap.putIfAbsent(name, () => value);
+    }
   }
+
+  for (final name in const ['GEMINI_API_KEY', 'GOOGLE_MAPS_API_KEY']) {
+    final value = Platform.environment[name];
+    if (value != null && value.isNotEmpty) envMap[name] = value;
+  }
+  readEnvFile('.env.direct');
+  final before = Map.of(envMap);
+  readEnvFile('.env');
+  for (final name in const ['GEMINI_API_KEY', 'GOOGLE_MAPS_API_KEY']) {
+    if (!before.containsKey(name) && envMap.containsKey(name)) {
+      stderr.writeln('[seed] WARNING: $name was read from .env, which is bundled '
+          'into the app. Move it to .env.direct and delete it from .env.');
+    }
+  }
+
   final apiKey = envMap['GEMINI_API_KEY'];
   if (apiKey == null || apiKey.isEmpty) {
-    stderr.writeln('ERROR: GEMINI_API_KEY not found in .env');
+    stderr.writeln('ERROR: GEMINI_API_KEY not set. Export it or put it in '
+        '.env.direct (run from the project root).');
     exit(1);
   }
 

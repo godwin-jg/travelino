@@ -16,6 +16,7 @@ import 'package:travelino/core/services/supabase_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/core/ui/ui.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
+import 'package:travelino/features/ai/data/route_discovery_service.dart';
 import 'package:travelino/features/ai/presentation/providers/route_discovery_providers.dart';
 import 'package:travelino/features/ai/presentation/widgets/place_detail_sheet.dart';
 import 'package:travelino/features/home/presentation/providers/home_providers.dart';
@@ -520,6 +521,10 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
       ref
           .read(selectedPlacesProvider(widget.trip.id).notifier)
           .setPlaces(_seedPlaces(result));
+      // The search was cut short (e.g. the daily place-search limit): say
+      // why fewer places came back.
+      final notice = result.notice;
+      if (notice != null && mounted) context.showInfoToast(notice);
     });
 
     return Scaffold(
@@ -529,13 +534,24 @@ class _RouteDiscoveryScreenState extends ConsumerState<RouteDiscoveryScreen> {
           trip: widget.trip,
           onCancel: () => context.pop(),
         ),
-        error: (e, _) => _ErrorView(
-          theme: theme,
-          colorScheme: colorScheme,
-          error: e.toString(),
-          onRetry: _startDiscovery,
-          onBack: () => context.pop(),
-        ),
+        error: (e, _) {
+          // A used-up daily quota: retrying before it resets cannot work.
+          final quotaExceeded =
+              e is PlaceSearchUnavailableException && e.isQuotaExceeded;
+          return _ErrorView(
+            theme: theme,
+            colorScheme: colorScheme,
+            title: quotaExceeded
+                ? 'Daily search limit reached'
+                : 'Something went wrong',
+            icon: quotaExceeded
+                ? Icons.hourglass_bottom_rounded
+                : Icons.cloud_off_rounded,
+            error: e.toString(),
+            onRetry: quotaExceeded ? null : _startDiscovery,
+            onBack: () => context.pop(),
+          );
+        },
         data: (result) {
           if (result == null) {
             return const Center(child: CircularProgressIndicator());
@@ -2334,12 +2350,19 @@ class _ErrorView extends StatelessWidget {
     required this.error,
     required this.onRetry,
     required this.onBack,
+    this.title = 'Something went wrong',
+    this.icon = Icons.cloud_off_rounded,
   });
   final ThemeData theme;
   final ColorScheme colorScheme;
   final String error;
-  final VoidCallback onRetry;
+
+  /// Null when a retry cannot help (e.g. the daily quota is used up): the
+  /// view then offers only Go back.
+  final VoidCallback? onRetry;
   final VoidCallback onBack;
+  final String title;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -2357,12 +2380,12 @@ class _ErrorView extends StatelessWidget {
             ),
             const Spacer(),
             Icon(
-              Icons.cloud_off_rounded,
+              icon,
               size: 56,
               color: colorScheme.error.withAlpha(180),
             ),
             const SizedBox(height: 16),
-            Text('Something went wrong', style: theme.textTheme.titleMedium),
+            Text(title, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
               error,
@@ -2374,11 +2397,18 @@ class _ErrorView extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Try Again'),
-            ),
+            if (onRetry != null)
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try Again'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('Go back'),
+              ),
             const Spacer(),
           ],
         ),

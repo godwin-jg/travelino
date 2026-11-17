@@ -8,6 +8,8 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:travelino/core/router/back_navigation.dart';
+import 'package:travelino/core/services/api_proxy.dart';
+import 'package:travelino/core/services/gemini_service.dart';
 import 'package:travelino/core/theme/app_theme.dart';
 import 'package:travelino/features/ai/data/ai_repository.dart';
 import 'package:travelino/features/ai/data/plan_application_service.dart';
@@ -52,6 +54,15 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
 
   _Stage _stage = _Stage.setup;
   String? _createdTripId;
+
+  /// Why the last attempt failed, when the error carries a user-facing
+  /// reason (e.g. the API proxy's daily-limit message); null shows the
+  /// generic text.
+  String? _errorMessage;
+
+  /// The last attempt hit a daily quota: a retry before it resets cannot
+  /// succeed, so the error view offers none.
+  bool _errorIsQuota = false;
 
   /// The user reached (or chose to open) the created trip — keep it.
   bool _keepTrip = false;
@@ -314,11 +325,30 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
       if (!mounted) return;
       setState(() => _stage = _Stage.done);
       _openTrip(trip.id);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _stage = _Stage.error);
+      setState(() {
+        _stage = _Stage.error;
+        _errorMessage = _userFacingReason(e);
+        _errorIsQuota = _isQuotaError(e);
+      });
     }
   }
+
+  /// The user-facing reason carried by [error], or null when it has none
+  /// worth showing (the view then says the servers may be busy).
+  static String? _userFacingReason(Object error) {
+    if (error is PlaceSearchUnavailableException) return error.toString();
+    final proxyError = RouteDiscoveryService.proxyErrorOf(error);
+    if (proxyError != null) return proxyError.message;
+    if (error is GeminiException && error.isProxyRefusal) return error.message;
+    return null;
+  }
+
+  static bool _isQuotaError(Object error) =>
+      (error is PlaceSearchUnavailableException && error.isQuotaExceeded) ||
+      (error is GeminiException && error.isQuotaExceeded) ||
+      RouteDiscoveryService.proxyErrorOf(error) is ApiQuotaExceededException;
 
   /// Ranks discovered places by review-weighted rating and takes the top [n].
   /// Rating is weighted by log of review volume so a well-loved, well-reviewed
@@ -367,7 +397,8 @@ class _TeaserGenerateScreenState extends ConsumerState<TeaserGenerateScreen> {
           body: _stage == _Stage.error
               ? _ErrorView(
                   cityName: widget.teaser.cityName,
-                  onRetry: _craft,
+                  message: _errorMessage,
+                  onRetry: _errorIsQuota ? null : _craft,
                   onOpenTrip: _createdTripId != null
                       ? () => _openTrip(_createdTripId!)
                       : null,
@@ -621,12 +652,18 @@ class _ErrorView extends StatelessWidget {
     required this.cityName,
     required this.onRetry,
     required this.onHome,
+    this.message,
     this.onOpenTrip,
   });
 
   final String cityName;
-  final VoidCallback onRetry;
+
+  /// Null when a retry cannot help (a used-up daily quota).
+  final VoidCallback? onRetry;
   final VoidCallback onHome;
+
+  /// Why it failed; null shows the generic "servers may be busy" text.
+  final String? message;
   final VoidCallback? onOpenTrip;
 
   @override
@@ -651,22 +688,23 @@ class _ErrorView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'The AI servers may be busy. Please try again.',
+              message ?? 'The AI servers may be busy. Please try again.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 28),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Try again'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                backgroundColor: AppTheme.terracotta,
+            if (onRetry != null)
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Try again'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  backgroundColor: AppTheme.terracotta,
+                ),
               ),
-            ),
             if (onOpenTrip != null) ...[
               const SizedBox(height: 12),
               OutlinedButton(

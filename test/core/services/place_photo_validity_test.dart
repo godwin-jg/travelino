@@ -1,7 +1,8 @@
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travelino/core/services/app_image_cache.dart';
+
+import '../../support/api_proxy_fakes.dart';
 
 /// What the HTTP client hands back after following a Place Photo's 302 to
 /// lh3.googleusercontent.com: FIFE's `max-age=86400`, i.e. valid for 24 h.
@@ -42,7 +43,9 @@ class _RecordingFileService extends FileService {
 
 void main() {
   setUpAll(() {
-    dotenv.testLoad(fileInput: 'GOOGLE_MAPS_API_KEY=TESTKEY');
+    // Direct mode (debug builds only): the key from .env.direct is injected. Proxy
+    // mode is covered in place_photo_proxy_test.dart.
+    useDirectMode(mapsKey: 'TESTKEY');
   });
 
   group('KeyInjectingFileService', () {

@@ -1,27 +1,39 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'api_proxy.dart';
+
 /// Reverse-geocodes lat/lng → ISO 3166-1 alpha-2 country code via Google
-/// Geocoding. Used to infer the trip's currency from its start location.
+/// Geocoding (through the API proxy; Google directly with the `.env.direct`
+/// key in debug direct mode). Used to infer the trip's currency from its start
+/// location.
 class GeocodingService {
   GeocodingService({Dio? dio})
-    : _dio = dio ??
-          Dio(
-            BaseOptions(
-              // A stalled network must not leave callers (publishing, the
-              // home teasers) waiting for the OS to drop the connection.
-              connectTimeout: const Duration(seconds: 8),
-              receiveTimeout: const Duration(seconds: 8),
+    : _dio = ApiProxyInterceptor.install(
+        dio ??
+            Dio(
+              BaseOptions(
+                // A stalled network must not leave callers (publishing, the
+                // home teasers) waiting for the OS to drop the connection.
+                connectTimeout: const Duration(seconds: 8),
+                receiveTimeout: const Duration(seconds: 8),
+              ),
             ),
-          ),
-      _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
+        ApiProxyInterceptor.maps,
+      );
 
   final Dio _dio;
-  final String _apiKey;
 
-  static const _baseUrl = 'https://maps.googleapis.com/maps/api/geocode/json';
+  static const _googleUrl = 'https://maps.googleapis.com/maps/api/geocode/json';
+
+  static String get _baseUrl =>
+      ApiProxy.enabled ? ApiProxy.url('maps/geocode/json') : _googleUrl;
+
+  /// Log line for a failed lookup; the proxy's own errors (daily quota,
+  /// signed out) by their message, never the coordinates.
+  static String _failure(DioException e) =>
+      ApiProxy.errorFrom(e)?.message ?? '${e.message}';
 
   /// Coarse in-memory cache. Rounded to 1° (~111km) — country borders rarely
   /// move at that resolution and most trip endpoints are well inside.
@@ -62,7 +74,6 @@ class GeocodingService {
         queryParameters: {
           'latlng': '$lat,$lng',
           'result_type': 'country',
-          'key': _apiKey,
         },
       );
       final results = response.data?['results'] as List? ?? [];
@@ -72,7 +83,7 @@ class GeocodingService {
       }
       return code;
     } on DioException catch (e) {
-      debugPrint('[GeocodingService] reverse geocode failed: ${e.message}');
+      debugPrint('[GeocodingService] reverse geocode failed: ${_failure(e)}');
       return null;
     }
   }
@@ -87,7 +98,7 @@ class GeocodingService {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         _baseUrl,
-        queryParameters: {'latlng': '$lat,$lng', 'key': _apiKey},
+        queryParameters: {'latlng': '$lat,$lng'},
       );
       final results = response.data?['results'] as List? ?? [];
       final name = _cityFrom(results);
@@ -96,7 +107,7 @@ class GeocodingService {
       }
       return name;
     } on DioException catch (e) {
-      debugPrint('[GeocodingService] city lookup failed: ${e.message}');
+      debugPrint('[GeocodingService] city lookup failed: ${_failure(e)}');
       return null;
     }
   }
@@ -119,7 +130,7 @@ class GeocodingService {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         _baseUrl,
-        queryParameters: {'latlng': '$lat,$lng', 'key': _apiKey},
+        queryParameters: {'latlng': '$lat,$lng'},
       );
       final results = response.data?['results'] as List? ?? [];
       final city = _cityFrom(results);
@@ -133,7 +144,9 @@ class GeocodingService {
       }
       return (city: city, countryCode: countryCode);
     } on DioException catch (e) {
-      debugPrint('[GeocodingService] city/country lookup failed: ${e.message}');
+      debugPrint(
+        '[GeocodingService] city/country lookup failed: ${_failure(e)}',
+      );
       return (city: null, countryCode: null);
     }
   }

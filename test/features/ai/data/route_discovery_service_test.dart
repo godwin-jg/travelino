@@ -1,6 +1,8 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:travelino/core/services/api_proxy.dart';
+import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/ai/data/route_discovery_service.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
@@ -42,6 +44,61 @@ class FakePlacesService extends PlacesService {
     return results;
   }
 }
+
+/// Fake places whose every call is answered by [respond] (call index from 0).
+class ScriptedPlacesService extends PlacesService {
+  ScriptedPlacesService(this.respond);
+
+  final List<Map<String, dynamic>> Function(int call) respond;
+  var calls = 0;
+
+  @override
+  Future<List<Map<String, dynamic>>> searchNearby({
+    required double lat,
+    required double lng,
+    required double radius,
+    String? category,
+    List<String>? types,
+    int maxPages = 1,
+  }) async =>
+      respond(calls++);
+}
+
+const _quotaMessage =
+    "You've reached today's limit for place searches. It resets at midnight UTC.";
+
+/// What PlacesService throws when the proxy answers its quota 429.
+PlacesException _quotaRefusal() => PlacesException(
+      _quotaMessage,
+      proxyError: ApiQuotaExceededException(
+        bucket: 'places_nearby',
+        scope: 'user',
+        resetsAt: DateTime.utc(2026, 11, 18),
+        message: _quotaMessage,
+      ),
+    );
+
+Map<String, dynamic> _palace(int i) => {
+      'place_id': 'palace-$i',
+      'name': 'Palace $i',
+      'geometry': {
+        'location': {'lat': 12.9716 + i * 0.001, 'lng': 77.5946},
+      },
+      'types': ['tourist_attraction'],
+      'rating': 4.5,
+      'user_ratings_total': 900,
+    };
+
+/// A radial (city) discovery: 5 probes x 4 base types = 20 requests.
+Future<RouteDiscoveryResult> _discoverCity(PlacesService places) =>
+    RouteDiscoveryService(
+      FakeDirectionsService(const DirectionsResult(routes: [])),
+      places,
+    ).discoverAlongRoute(
+      origin: const LatLng(12.9716, 77.5946),
+      destination: const LatLng(12.9716, 77.5946),
+      searchRadiusMeters: 75000,
+    );
 
 void main() {
   setUpAll(() {
@@ -342,6 +399,79 @@ void main() {
       expect(result.places, hasLength(1));
       expect(result.places.first.onRouteIndices, containsAll([0, 1]));
       expect(result.places.first.category, 'nature');
+    });
+  });
+
+  group('RouteDiscoveryService and the API proxy quota', () {
+    test('a complete search has no notice', () async {
+      final places = ScriptedPlacesService((i) => [_palace(i)]);
+
+      final result = await _discoverCity(places);
+
+      expect(places.calls, 20);
+      expect(result.notice, isNull);
+    });
+
+    test('quota used up: the proxy message, no Retry, no further requests',
+        () async {
+      final places = ScriptedPlacesService((_) => throw _quotaRefusal());
+
+      await expectLater(
+        _discoverCity(places),
+        throwsA(
+          isA<PlaceSearchUnavailableException>()
+              .having((e) => e.toString(), 'message', _quotaMessage)
+              .having((e) => e.isQuotaExceeded, 'isQuotaExceeded', isTrue),
+        ),
+      );
+      // Only the requests already in flight (5 at a time) were sent, not
+      // all 20: every later one would be refused too.
+      expect(places.calls, lessThanOrEqualTo(5));
+    });
+
+    test('quota runs out part-way: places so far plus the proxy message',
+        () async {
+      final places = ScriptedPlacesService(
+        (i) => i < 6 ? [_palace(i)] : throw _quotaRefusal(),
+      );
+
+      final result = await _discoverCity(places);
+
+      expect(result.places, hasLength(6));
+      expect(result.notice, contains(_quotaMessage));
+      expect(places.calls, lessThan(20));
+    });
+
+    test('network failures: the generic message, Retry offered, all tried',
+        () async {
+      final places = ScriptedPlacesService(
+        (_) => throw PlacesException('Nearby search failed: offline'),
+      );
+
+      await expectLater(
+        _discoverCity(places),
+        throwsA(
+          isA<PlaceSearchUnavailableException>()
+              .having((e) => e.toString(), 'message',
+                  PlaceSearchUnavailableException.defaultMessage)
+              .having((e) => e.isQuotaExceeded, 'isQuotaExceeded', isFalse),
+        ),
+      );
+      expect(places.calls, 20);
+    });
+
+    test('the quota message wins over a concurrent network error', () async {
+      final places = ScriptedPlacesService(
+        (i) => i == 0
+            ? throw _quotaRefusal()
+            : throw PlacesException('Nearby search failed: offline'),
+      );
+
+      await expectLater(
+        _discoverCity(places),
+        throwsA(isA<PlaceSearchUnavailableException>()
+            .having((e) => e.toString(), 'message', _quotaMessage)),
+      );
     });
   });
 }

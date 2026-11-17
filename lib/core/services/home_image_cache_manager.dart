@@ -16,8 +16,9 @@ class HomeImageCacheManager {
       stalePeriod: const Duration(days: 14),
       maxNrOfCacheObjects: 140,
       // Home cards show stop Place Photos that plan and map views show too.
-      // Those come from the app-wide cache (which injects the API key), so a
-      // photo is downloaded and billed once per device, not once per cache.
+      // Those come from the app-wide cache (which fetches them through the
+      // API proxy), so a photo is downloaded and billed once per device, not
+      // once per cache.
       fileService: _AppCacheFirstFileService(),
     ),
   );

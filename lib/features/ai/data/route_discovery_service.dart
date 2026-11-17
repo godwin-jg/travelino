@@ -3,24 +3,40 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:travelino/core/services/api_proxy.dart';
 import 'package:travelino/core/services/places_service.dart';
 import 'package:travelino/features/ai/data/route_discovery_models.dart';
 import 'package:travelino/features/map/data/directions_service.dart';
 
 /// Discovery could not search at all: every Nearby Search request failed
-/// (offline, quota exhausted, key denied). When only some requests fail,
-/// discovery returns what the others found instead.
+/// (offline, daily quota used up, signed out). When only some requests
+/// fail, discovery returns what the others found instead (with a
+/// [RouteDiscoveryResult.notice] when the proxy refused the rest).
 class PlaceSearchUnavailableException implements Exception {
   const PlaceSearchUnavailableException(this.cause);
 
-  /// The last request's error, for logs.
-  final Object? cause;
-
-  /// User-facing: Discover shows it in its error view, next to Retry.
-  @override
-  String toString() =>
+  static const defaultMessage =
       'We couldn\'t search for places right now. Check your connection and '
       'try again.';
+
+  /// The error that stopped the search (a proxy refusal when there was
+  /// one, else the last request's error).
+  final Object? cause;
+
+  /// The API proxy's own error behind [cause] (daily quota, signed out,
+  /// ...), or null for a network or Google error.
+  ApiProxyException? get proxyError =>
+      RouteDiscoveryService.proxyErrorOf(cause);
+
+  /// The daily place-search quota is used up: a retry before it resets
+  /// (midnight UTC) cannot succeed, so don't offer one.
+  bool get isQuotaExceeded => proxyError is ApiQuotaExceededException;
+
+  /// User-facing: Discover shows it in its error view. The proxy's own
+  /// message when it refused the search (e.g. "You've reached today's limit
+  /// for place searches. It resets at midnight UTC.").
+  @override
+  String toString() => proxyError?.message ?? defaultMessage;
 }
 
 class RouteDiscoveryService {
@@ -170,6 +186,13 @@ class RouteDiscoveryService {
 
   static bool _notCancelled() => false;
 
+  /// The API proxy's own error behind a failed Places request, if any.
+  static ApiProxyException? proxyErrorOf(Object? error) {
+    if (error is PlacesException) return error.proxyError;
+    if (error is ApiProxyException) return error;
+    return null;
+  }
+
   /// Discovers places along the route(s) from [origin] to [destination] (or
   /// around [destination] when both are equal).
   ///
@@ -178,9 +201,14 @@ class RouteDiscoveryService {
   /// response: once it returns true no further request is issued, no
   /// callback is invoked, and the places found so far are returned.
   ///
+  /// Once the API proxy refuses one request for the whole bucket (daily
+  /// quota used up, signed out), no further request is sent; the places
+  /// found so far are returned with the proxy's message as
+  /// [RouteDiscoveryResult.notice].
+  ///
   /// Throws [PlaceSearchUnavailableException] when every Nearby Search
-  /// request failed, so the caller can offer a retry rather than report
-  /// that nothing was found.
+  /// request failed, so the caller can explain why (and offer a retry when
+  /// one can help) rather than report that nothing was found.
   Future<RouteDiscoveryResult> discoverAlongRoute({
     required LatLng origin,
     required LatLng destination,
@@ -270,7 +298,7 @@ class RouteDiscoveryService {
     }
 
     final placeMap = <String, DiscoveredPlace>{};
-    await _runRequests(
+    final notice = await _runRequests(
       requests: _planRequests(probes, searchTypes, anchor: destination),
       routes: routes,
       attributionKm: attributionKm,
@@ -291,7 +319,7 @@ class RouteDiscoveryService {
     // (We used to auto-select isMustVisit here, but it made the map feel
     // pre-decided and fought the Google Maps-style "tap to add" mental model.)
 
-    return RouteDiscoveryResult(routes: routes, places: places);
+    return RouteDiscoveryResult(routes: routes, places: places, notice: notice);
   }
 
   Future<RouteDiscoveryResult> _discoverRadial({
@@ -341,7 +369,7 @@ class RouteDiscoveryService {
     }
 
     final placeMap = <String, DiscoveredPlace>{};
-    await _runRequests(
+    final notice = await _runRequests(
       requests: _planRequests(
         [for (final p in probePoints) _Probe(p, dummyRoute, probeRadius)],
         searchTypes,
@@ -362,7 +390,11 @@ class RouteDiscoveryService {
       destination: destination,
     );
 
-    return RouteDiscoveryResult(routes: [dummyRoute], places: places);
+    return RouteDiscoveryResult(
+      routes: [dummyRoute],
+      places: places,
+      notice: notice,
+    );
   }
 
   /// Builds the request queue: the primary type at every probe first, then
@@ -432,9 +464,14 @@ class RouteDiscoveryService {
   /// [_softTotalCap] places: ranking trims anything beyond that, so further
   /// calls could only feed the trimmed tail. Stops issuing requests, and
   /// stops calling back, as soon as [isCancelled] returns true. A failed
-  /// request is skipped; throws [PlaceSearchUnavailableException] when every
-  /// request that ran failed (and the run was not cancelled).
-  Future<void> _runRequests({
+  /// request is skipped. A proxy refusal ([ApiProxyException.isRefusal]:
+  /// daily quota used up, signed out) stops the queue, since every later
+  /// request would be refused too.
+  ///
+  /// Returns a user-facing notice when a refusal cut the search short (the
+  /// proxy's message), else null. Throws [PlaceSearchUnavailableException]
+  /// when every request that ran failed (and the run was not cancelled).
+  Future<String?> _runRequests({
     required List<_NearbyRequest> requests,
     required List<RouteOption> routes,
     required Map<int, double> attributionKm,
@@ -449,6 +486,10 @@ class RouteDiscoveryService {
     var attempted = 0;
     var failed = 0;
     Object? lastError;
+    // The first request the proxy refused for the whole bucket, and its
+    // reason; no request is started after it.
+    Object? refusedError;
+    ApiProxyException? refusal;
     onProbeProgress?.call(0, total);
 
     Future<void> run(_NearbyRequest request) async {
@@ -480,6 +521,11 @@ class RouteDiscoveryService {
           // error, see below).
           failed++;
           lastError = e;
+          final proxyError = proxyErrorOf(e);
+          if (refusal == null && proxyError != null && proxyError.isRefusal) {
+            refusal = proxyError;
+            refusedError = e;
+          }
         }
       }
       if (isCancelled()) return;
@@ -490,7 +536,8 @@ class RouteDiscoveryService {
     await _runBounded(
       [for (final request in requests) () => run(request)],
       _maxConcurrentRequests,
-      isCancelled,
+      // Requests already in flight finish (and keep their results).
+      () => isCancelled() || refusal != null,
     );
 
     if (isCancelled()) {
@@ -498,14 +545,23 @@ class RouteDiscoveryService {
         '[RouteDiscovery] Cancelled after $done of $total requests '
         '(${placeMap.length} places)',
       );
-      return;
+      return null;
+    }
+    final refused = refusal;
+    if (refused != null) {
+      debugPrint(
+        '[RouteDiscovery] Proxy refused a request (${refused.reason}); '
+        'stopped after $attempted of $total requests',
+      );
     }
     if (attempted > 0 && failed == attempted) {
       debugPrint(
         '[RouteDiscovery] All $attempted Nearby Search requests failed: '
         '$lastError',
       );
-      throw PlaceSearchUnavailableException(lastError);
+      // The refusal explains the failure; a network error from a request
+      // that was in flight alongside it would not.
+      throw PlaceSearchUnavailableException(refusedError ?? lastError);
     }
     if (failed > 0) {
       debugPrint(
@@ -519,6 +575,9 @@ class RouteDiscoveryService {
         '$skipped of $total requests',
       );
     }
+    return refused == null
+        ? null
+        : 'Some places may be missing. ${refused.message}';
   }
 
   /// Rank everything that survived filtering by composite score, then trim

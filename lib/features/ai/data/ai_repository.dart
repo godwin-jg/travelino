@@ -24,7 +24,11 @@ class AIRepository {
   /// Wall-clock limit for one plan generation, across the stream, its
   /// retries and the non-streaming fallback. Past it the user gets
   /// [kPlanDeadlineMessage] instead of a spinner that can run ~10 minutes.
-  static const _planDeadline = Duration(minutes: 5);
+  /// Through the API proxy it is at most AI_PROXY_MAX_STREAM_SECONDS
+  /// (default 140 s), so a plan stream ends before the Edge Function's
+  /// wall clock (150 s on the Free plan; 380 suits a paid plan's 400 s).
+  Duration get _planDeadline =>
+      _gemini.planDeadline(const Duration(minutes: 5));
 
   /// Prefix route discovery gives the user's own stops that have no Google
   /// place_id (see `existingStopPlaceIdPrefix`).
@@ -183,8 +187,9 @@ class AIRepository {
     } on GeminiException catch (e) {
       // A timed-out request is still being generated (and billed) server-side
       // and the service already retried it once — don't stack another. This
-      // also covers the overall deadline.
-      if (e.isTimeout) rethrow;
+      // also covers the overall deadline. A proxy refusal (daily quota,
+      // signed out) would refuse the fallback too.
+      if (e.isTimeout || e.isProxyRefusal) rethrow;
       streamTruncated = e.isTruncated;
       debugPrint(
         '[Perf][AIRepo] generatePlanStream:streamFailed trip=${trip.id} error=$e',

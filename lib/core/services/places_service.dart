@@ -2,13 +2,16 @@
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'api_proxy.dart';
 import 'app_image_cache.dart';
 
 /// Places API client — wraps the **legacy** Nearby Search, Details, and
-/// Autocomplete endpoints under `maps.googleapis.com/maps/api/place`.
+/// Autocomplete endpoints under `maps.googleapis.com/maps/api/place`, called
+/// through the API proxy (`<proxy>/maps/place/...`, no key in the app). In
+/// debug direct mode (`API_MODE=direct`) Google is called with the key from
+/// `.env.direct`, added by [ApiProxyInterceptor].
 ///
 /// The legacy API supports pagination (up to 60 results across 3 pages),
 /// which is essential for route discovery where we need dense coverage.
@@ -52,13 +55,21 @@ class PlaceFields {
 
 class PlacesService {
   PlacesService({Dio? dio})
-    : _dio = dio ?? Dio(),
-      _apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'] ?? '';
+    : _dio = ApiProxyInterceptor.install(
+        dio ?? Dio(),
+        ApiProxyInterceptor.maps,
+      );
 
   final Dio _dio;
-  final String _apiKey;
 
-  static const _baseUrl = 'https://maps.googleapis.com/maps/api/place';
+  static const _googleBaseUrl = 'https://maps.googleapis.com/maps/api/place';
+
+  /// The proxy's Places routes, or Google's in debug direct mode.
+  static String get _baseUrl =>
+      ApiProxy.enabled ? ApiProxy.url('maps/place') : _googleBaseUrl;
+
+  /// Legacy Nearby Search rejects a larger radius (and so does the proxy).
+  static const _maxNearbyRadius = 50000.0;
 
   // --- In-memory caches with TTL ---
   static final _nearbyCache =
@@ -177,8 +188,7 @@ class PlacesService {
   }) async {
     final params = <String, dynamic>{
       'location': '$lat,$lng',
-      'radius': radius,
-      'key': _apiKey,
+      'radius': radius.clamp(1.0, _maxNearbyRadius),
     };
     if (category != null && category.isNotEmpty && category != 'other') {
       final query = _categoryToQuery[category];
@@ -218,7 +228,7 @@ class PlacesService {
         try {
           final nextResponse = await _dio.get<Map<String, dynamic>>(
             '$_baseUrl/nearbysearch/json',
-            queryParameters: {'pagetoken': nextPageToken, 'key': _apiKey},
+            queryParameters: {'pagetoken': nextPageToken},
           );
           _ensureOk(nextResponse.data, operation: 'Nearby search');
           allResults.addAll(
@@ -243,7 +253,7 @@ class PlacesService {
     } on DioException catch (e) {
       if (cached != null) return cached.data;
       debugPrint('[PlacesService] Nearby search failed: ${e.message}');
-      throw PlacesException('Nearby search failed: ${e.message}');
+      throw _failure('Nearby search', e);
     } on PlacesException {
       if (cached != null) return cached.data;
       rethrow;
@@ -378,7 +388,6 @@ class PlacesService {
           'place_id': placeId,
           'fields': fields,
           if (sessionToken != null) 'sessiontoken': sessionToken,
-          'key': _apiKey,
         },
       );
       _ensureOk(response.data, operation: 'Place details');
@@ -392,7 +401,7 @@ class PlacesService {
       return result;
     } on DioException catch (e) {
       if (cached != null) return cached.data;
-      throw PlacesException('Place details failed: ${e.message}');
+      throw _failure('Place details', e);
     }
   }
 
@@ -413,7 +422,7 @@ class PlacesService {
     final cached = _autocompleteCache[cacheKey];
     if (cached != null && !cached.isExpired) return cached.data;
 
-    final params = <String, dynamic>{'input': query, 'key': _apiKey};
+    final params = <String, dynamic>{'input': query};
     if (sessionToken != null) {
       params['sessiontoken'] = sessionToken;
     }
@@ -439,7 +448,7 @@ class PlacesService {
       return results;
     } on DioException catch (e) {
       if (cached != null) return cached.data;
-      throw PlacesException('Autocomplete failed: ${e.message}');
+      throw _failure('Autocomplete', e);
     }
   }
 
@@ -447,8 +456,8 @@ class PlacesService {
   // Photos
   // ---------------------------------------------------------------------------
 
-  /// Returns a **key-less** Place Photo URL that is safe to persist. The key
-  /// is injected at download time by the app image cache (see
+  /// Returns a **key-less** Place Photo URL that is safe to persist. The app
+  /// image cache resolves it at download time through the API proxy (see
   /// [AppImageCacheManager]); render it with `CachedNetworkImage` /
   /// `CachedNetworkImageProvider`, never `Image.network` / `NetworkImage`.
   /// Always the one canonical width ([PlacePhotoUrls.canonicalWidth]), so
@@ -476,6 +485,17 @@ class PlacesService {
     }
   }
 
+  /// A [PlacesException] for a failed request: the proxy's user-facing
+  /// message for its own errors (daily quota, signed out), else the
+  /// operation and Dio's message as before.
+  static PlacesException _failure(String operation, DioException e) {
+    final proxyError = ApiProxy.errorFrom(e);
+    if (proxyError != null) {
+      return PlacesException(proxyError.message, proxyError: proxyError);
+    }
+    return PlacesException('$operation failed: ${e.message}');
+  }
+
   void _ensureOk(Map<String, dynamic>? data, {required String operation}) {
     final status = data?['status'] as String?;
     if (status == null || status == 'OK' || status == 'ZERO_RESULTS') return;
@@ -496,8 +516,15 @@ class PlacesService {
 }
 
 class PlacesException implements Exception {
-  PlacesException(this.message);
+  PlacesException(this.message, {this.proxyError});
   final String message;
+
+  /// Set when the API proxy refused the request, e.g. an
+  /// [ApiQuotaExceededException]; [message] is then the proxy's
+  /// user-facing text.
+  final ApiProxyException? proxyError;
+
+  bool get isQuotaExceeded => proxyError is ApiQuotaExceededException;
 
   @override
   String toString() => 'PlacesException: $message';

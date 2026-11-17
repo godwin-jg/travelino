@@ -2,9 +2,10 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'api_proxy.dart';
 
 /// A photo from Unsplash plus the attribution the Unsplash API guidelines
 /// require wherever it is shown: "Photo by `photographer` on Unsplash", both
@@ -55,15 +56,25 @@ class UnsplashPhoto {
 /// Demo-tier keys allow 50 requests/hour for the WHOLE app (all users share
 /// one key), so results are cached on device per query for [_cacheTtl] and
 /// the API is hit at most once per query per device per day.
+///
+/// Calls go through the API proxy (`<proxy>/unsplash/random`), which holds
+/// the access key, caches each query server-side for 24 h and triggers the
+/// download endpoint itself. In debug direct mode (`API_MODE=direct`)
+/// Unsplash is called with `UNSPLASH_ACCESS_KEY` from `.env.direct`, and this
+/// client triggers the download endpoint.
 class UnsplashService {
-  UnsplashService({Dio? dio}) : _dio = dio ?? Dio() {
-    _accessKey = dotenv.env['UNSPLASH_ACCESS_KEY'] ?? '';
-  }
+  UnsplashService({Dio? dio})
+      : _dio = ApiProxyInterceptor.install(
+          dio ?? Dio(),
+          ApiProxyInterceptor.unsplash,
+        );
 
   final Dio _dio;
-  late final String _accessKey;
 
   static const _baseUrl = 'https://api.unsplash.com/photos/random';
+
+  /// The proxy accepts queries of 1–100 characters.
+  static const _maxQueryLength = 100;
   static const _utm = 'utm_source=travelino&utm_medium=referral';
   static const unsplashHomeUrl = 'https://unsplash.com/?$_utm';
   static const _cachePrefix = 'unsplash_photo_v1:';
@@ -103,7 +114,10 @@ class UnsplashService {
     final cached = await _readCache(query);
     if (cached != null) return cached;
 
-    if (_accessKey.isEmpty) {
+    final viaProxy = ApiProxy.enabled;
+    // The proxy rejects an empty query; don't spend a request on it.
+    if (viaProxy && query.isEmpty) return null;
+    if (!viaProxy && ApiProxy.directKey('UNSPLASH_ACCESS_KEY').isEmpty) {
       debugPrint(
         '[UnsplashService] Missing UNSPLASH_ACCESS_KEY, skipping photo fetch.',
       );
@@ -115,14 +129,21 @@ class UnsplashService {
     }
 
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
-        _baseUrl,
-        queryParameters: {
-          'query': query,
-          'orientation': 'landscape',
-          'client_id': _accessKey,
-        },
-      );
+      final response = viaProxy
+          ? await _dio.get<Map<String, dynamic>>(
+              ApiProxy.url('unsplash/random'),
+              queryParameters: {
+                // The proxy counts characters (code points), not UTF-16 units.
+                'query': String.fromCharCodes(
+                  query.runes.take(_maxQueryLength),
+                ).trim(),
+              },
+            )
+          : await _dio.get<Map<String, dynamic>>(
+              _baseUrl,
+              // client_id is added by ApiProxyInterceptor in direct mode.
+              queryParameters: {'query': query, 'orientation': 'landscape'},
+            );
       final data = response.data;
       final urls = data?['urls'] as Map<String, dynamic>?;
       // 'regular' is good quality for our home teaser cards.
@@ -141,30 +162,51 @@ class UnsplashService {
       );
 
       // API guideline: trigger the download endpoint when a photo is used.
+      // The proxy does that itself on a cache miss (and strips the link).
       final links = data?['links'] as Map<String, dynamic>?;
       final downloadLocation = links?['download_location'] as String?;
-      if (downloadLocation != null) {
-        _dio
-            .get<void>(
-              downloadLocation,
-              queryParameters: {'client_id': _accessKey},
-            )
-            .ignore();
+      if (!viaProxy && downloadLocation != null) {
+        // client_id is added by ApiProxyInterceptor (api.unsplash.com).
+        _dio.get<void>(downloadLocation).ignore();
       }
 
       await _writeCache(query, photo);
       return photo;
     } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      if (status == 401 || status == 403 || status == 429) {
-        _blockedUntil = DateTime.now().add(_rateLimitBackoff);
-      }
-      debugPrint('[UnsplashService] Failed to fetch photo: ${e.message}');
+      final proxyError = viaProxy ? ApiProxy.errorFrom(e) : null;
+      final backoff = _backoffFor(e, proxyError);
+      if (backoff != null) _blockedUntil = backoff;
+      debugPrint(
+        '[UnsplashService] Failed to fetch photo: '
+        '${proxyError?.message ?? e.message}',
+      );
       return null;
     } catch (e) {
       debugPrint('[UnsplashService] Unknown error: $e');
       return null;
     }
+  }
+
+  /// Until when to stop calling after [e], or null to keep trying.
+  static DateTime? _backoffFor(DioException e, ApiProxyException? proxyError) {
+    final now = DateTime.now();
+    final fallback = now.add(_rateLimitBackoff);
+    if (proxyError is ApiQuotaExceededException) {
+      // This user's daily Unsplash quota: nothing succeeds before it resets.
+      final resetsAt = proxyError.resetsAt;
+      if (!proxyError.isGlobal && resetsAt != null && resetsAt.isAfter(now)) {
+        return resetsAt;
+      }
+      return fallback;
+    }
+    // Signed out / session expired: not a rate limit, try again later.
+    if (proxyError is ApiAuthException) return null;
+    // Direct: Unsplash's 401/403/429. Proxy: 503 upstream_limited (the same
+    // limits, reported by the proxy).
+    final status = e.response?.statusCode;
+    if (status == 401 || status == 403 || status == 429) return fallback;
+    if (proxyError?.reason == 'upstream_limited') return fallback;
+    return null;
   }
 
   Future<UnsplashPhoto?> _readCache(String query) async {

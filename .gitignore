@@ -66,6 +66,8 @@ ios/Pods/
 # Environment files with secrets
 .env
 .env.*
+# The template holds no values and is meant to be committed.
+!.env.example
 
 # Test / debug scripts (contain or load secrets)
 test-*.sh

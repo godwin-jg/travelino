@@ -31,6 +31,9 @@ dependencies:
 
   # Networking
   dio: ^5.7.0
+  # Proxied Gemini client (ProxyGenerativeHttpClient) and the Place Photo
+  # proxy step; already resolved transitively, pinned to the locked version.
+  http: ^1.6.0
 
   # Environment
   flutter_dotenv: ^5.2.1

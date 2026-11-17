@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/router/app_router.dart';
 import 'core/services/analytics.dart';
+import 'core/services/api_proxy.dart';
 import 'core/services/app_image_cache.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/supabase_service.dart';
@@ -31,8 +32,18 @@ Future<void> main() async {
 
   try {
     await dotenv.load(fileName: '.env');
+    // `.env` ships inside every build: a release/profile build that bundles
+    // a third-party key stops here (init error screen) instead of quietly
+    // leaking it. Debug builds only warn.
+    ApiProxy.checkBundledEnv(dotenv.env);
+    if (!ApiProxy.enabled) {
+      // Only possible in debug builds; release always uses the proxy.
+      debugPrint(
+        '[ApiProxy] API_MODE=direct: calling Gemini/Maps/Unsplash with .env.direct keys',
+      );
+    }
     // Every CachedNetworkImage without an explicit cacheManager now uses the
-    // app cache, which appends the Maps key to stored key-less photo URLs.
+    // app cache, which resolves stored key-less photo URLs via the proxy.
     AppImageCacheManager.install();
     await SupabaseService.init();
     await _initPostHog();
